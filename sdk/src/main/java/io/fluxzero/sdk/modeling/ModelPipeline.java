@@ -2034,15 +2034,20 @@ final class ModelPipeline {
 
         private List<MutationPlan.ResolvedModel> canonicalTargets(List<MutationPlan.ResolvedModel> targets) {
             if (aliasResolutions.isEmpty()) { return targets; }
-            return targets.stream().map(target -> {
+            Map<String, MutationPlan.ResolvedModel> result = new LinkedHashMap<>();
+            for (MutationPlan.ResolvedModel target : targets) {
                 String resolved = aliasResolutions.get(target.modelId());
-                if (resolved == null || resolved.equals(target.modelId())) { return target; }
-                if (target.access().writes()) {
-                    throw new EventSourcingException("Writable model target '%s' resolved through alias to '%s'"
-                            .formatted(target.modelId(), resolved));
+                if (resolved != null && !resolved.equals(target.modelId())) {
+                    if (target.access().writes()) {
+                        throw new EventSourcingException("Writable model target '%s' resolved through alias to '%s'"
+                                .formatted(target.modelId(), resolved));
+                    }
+                    target = new MutationPlan.ResolvedModel(
+                            resolved, target.modelType(), target.access(), target.sourceProperties());
                 }
-                return new MutationPlan.ResolvedModel(resolved, target.modelType(), target.access(), target.sourceProperties());
-            }).toList();
+                MutationPlan.merge(result, target);
+            }
+            return List.copyOf(result.values());
         }
 
         @Override

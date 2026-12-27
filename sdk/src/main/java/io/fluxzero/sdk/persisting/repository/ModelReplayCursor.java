@@ -1385,8 +1385,7 @@ final class ModelReplayCursor {
         }
 
         LinkedHashMap<String, Entity<?>> canonicalLoaded = new LinkedHashMap<>(loaded.size());
-        List<MutationPlan.ResolvedModel> canonicalTargets =
-                new ArrayList<>(resolution.models().size());
+        Map<String, MutationPlan.ResolvedModel> canonicalTargets = new LinkedHashMap<>(resolution.models().size());
         boolean aliasesResolved = false;
         Map<String, String> aliasReads = null;
         for (MutationPlan.ResolvedModel target : resolution.models()) {
@@ -1408,14 +1407,12 @@ final class ModelReplayCursor {
                 target = new MutationPlan.ResolvedModel(
                         resolvedId, target.modelType(), target.access(), target.sourceProperties());
             }
-            if (canonicalLoaded.put(resolvedId, entity) != null) {
-                throw new EventSourcingException(
-                        "Multiple requested model IDs resolve to " + resolvedId);
-            }
-            canonicalTargets.add(target);
+            // The ID and the aliases of a Model can each be requested.
+            canonicalLoaded.put(resolvedId, entity);
+            MutationPlan.merge(canonicalTargets, target);
         }
         if (aliasesResolved) {
-            resolution = resolution.withResolvedModels(canonicalTargets);
+            resolution = resolution.withResolvedModels(List.copyOf(canonicalTargets.values()));
             loaded = canonicalLoaded;
         }
 
@@ -3546,26 +3543,25 @@ final class ModelReplayCursor {
             if (!aliased) {
                 return reconstructCanonical(targets, window, cacheAtBoundary, probe, heads, readTokens, preparedBases);
             }
-            List<MutationPlan.ResolvedModel> canonicalTargets = new ArrayList<>(targets.size());
+            List<String> canonicalIds = new ArrayList<>(targets.size());
+            Map<String, MutationPlan.ResolvedModel> canonicalTargets = new LinkedHashMap<>();
             Map<String, ModelHeadState> canonicalHeads = new LinkedHashMap<>();
             for (MutationPlan.ResolvedModel target : targets) {
                 ModelHeadState head = heads.get(target.modelId());
                 if (aliasOfOtherModel(target, target.modelId(), head)) { head = null; }
                 String id = head == null ? target.modelId() : head.getModelId();
-                if (canonicalHeads.containsKey(id)) {
-                    throw new EventSourcingException("Multiple requested model IDs resolve to " + id);
-                }
+                canonicalIds.add(id);
                 canonicalHeads.put(id, head);
-                canonicalTargets.add(new MutationPlan.ResolvedModel(id, target.modelType(),
-                        target.access(), target.sourceProperties()));
+                MutationPlan.merge(canonicalTargets, new MutationPlan.ResolvedModel(
+                        id, target.modelType(), target.access(), target.sourceProperties()));
             }
             // Alias ownership is current metadata. Once selected, load the canonical stream at the pinned boundary.
             // Keep the original read fences: an owner discovered after I/O cannot receive a new publication token.
-            ReconstructionBatch loaded = reconstructCanonical(canonicalTargets, window, cacheAtBoundary, probe,
+            ReconstructionBatch loaded = reconstructCanonical(List.copyOf(canonicalTargets.values()), window, cacheAtBoundary, probe,
                     canonicalHeads, readTokens, preparedBases);
             Map<String, Entity<?>> requested = new LinkedHashMap<>();
             for (int i = 0; i < targets.size(); i++) {
-                requested.put(targets.get(i).modelId(), loaded.entities().get(canonicalTargets.get(i).modelId()));
+                requested.put(targets.get(i).modelId(), loaded.entities().get(canonicalIds.get(i)));
             }
             return new ReconstructionBatch(loaded.stateIndex(), requested, loaded.cachePublications());
         }

@@ -34,6 +34,8 @@ import jakarta.annotation.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
@@ -42,6 +44,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static java.util.stream.Collectors.joining;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -49,6 +52,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 class AliasSelectionReplayTest {
     private static final String EMAIL = "someone@example.com";
@@ -333,6 +337,33 @@ class AliasSelectionReplayTest {
 
         forgetSelections("receipt");
         assertEquals("b2 b2", rebuilt("receipt", Seen.class).value());
+    }
+
+    static Stream<Arguments> updatesWithAnIdAndAnAliasOfOneModel() {
+        Object injectByAlias = new InjectMember("receipt", EMAIL);
+        return Stream.of(
+                arguments(new Updates(List.of(new PutMember("member", EMAIL, 2), injectByAlias)), "member2"),
+                arguments(new Updates(List.of(injectByAlias, new PutMember("member", EMAIL, 2))), "member1"),
+                arguments(new Updates(List.of(new PutMember("member", null, 2), injectByAlias)), "-"),
+                arguments(new Updates(List.of(new InjectMember("other", "member"), injectByAlias)), "member1"),
+                arguments(new Updates(List.of(injectByAlias, new InjectMemberGraph("other", "member"))), "member1"),
+                arguments(new InjectMembers("receipt", List.of("member", EMAIL)), "member1 member1"),
+                arguments(new Updates(List.of(new InjectMember("other", EMAIL),
+                                              new InjectMembers("receipt", List.of(EMAIL, "member")))), "member1 member1"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("updatesWithAnIdAndAnAliasOfOneModel")
+    void anUpdateCanUseAnIdAndAnAliasOfOneModel(Object update, String expected) {
+        for (boolean cached : List.of(true, false)) {
+            run(new PutMember("member", EMAIL, 1));
+            if (!cached) { app.cache().clear(); }
+            run(update);
+            assertEquals(expected, app.apply(fc -> Fluxzero.loadModel("receipt", Seen.class).get().value()));
+            assertEquals(expected, rebuilt("receipt", Seen.class).value());
+            tearDown();
+            app = app(false);
+        }
     }
 
     private static String sameKey(UnaryOperator<String> key, String expected) {

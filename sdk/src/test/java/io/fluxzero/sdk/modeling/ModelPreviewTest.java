@@ -111,8 +111,8 @@ class ModelPreviewTest {
                     assertEquals(13, named.apply(new AppendAllNamed("named", List.of("other"))).get().number());
                     assertEquals(17, inMemory(Fluxzero.loadModel("fourth", Named.class))
                             .apply(new AppendAny("fourth", "numbered")).get().number());
-                    assertThrows(RuntimeException.class, () -> inMemory(Fluxzero.loadModel("third", Named.class))
-                            .apply(new AppendAllNamed("third", List.of("name"))));
+                    assertEquals(55, inMemory(Fluxzero.loadModel("third", Named.class))
+                            .apply(new AppendAllNamed("third", List.of("name"))).get().number());
                 }).expectSuccessfulResult().expectNoErrors();
     }
 

@@ -1117,13 +1117,18 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
 
     private CommitAttempt loadAllContext(List<String> ids, Class<?> modelType) {
         String idProperty = EntityMetadata.of(modelType).entityId().orElseThrow().name();
-        return loadContext(new MutationPlan.Resolution(ids.stream()
+        CommitAttempt context = loadContext(new MutationPlan.Resolution(ids.stream()
                 .map(modelId -> new MutationPlan.ResolvedModel(
                         modelId,
                         modelType,
                         MutationPlan.Access.READ_ONLY,
                         List.of(idProperty)))
                 .toList(), List.of()));
+        if (context.modelIds().size() < ids.size()) {
+            // The result has one Model for each requested ID, in that order.
+            throw new EventSourcingException("Several of the requested model IDs %s are of the same Model".formatted(ids));
+        }
+        return context;
     }
 
     @Override
