@@ -82,7 +82,11 @@ application clock at the start of live Model evaluation, independently of the co
 retained through in-process retries/rebase and used for related documents and snapshots. Transport retries resend the
 prepared envelope; a process restart still relies on durable commit deduplication, not a process-local timestamp cache.
 Incoming source/target, request ID and log index do not carry over to a new event. `$modelCommitId` carries commit causality (the incoming command
-ID for automatic handling); use metadata rather than equal message IDs to join a command and event.
+ID for automatic handling); use metadata rather than equal message IDs to join a command and event. When an upcaster
+splits one stored command, each result is a commit of its own: the first keeps the command ID and later results add
+`$split-1`, `$split-2` and so on. A repeated command is then recognized per result. Do not read a command again
+that was already handled before its splitting upcaster existed: the later results have no commit yet and are applied
+again.
 
 In Kotlin, annotation arrays use `[ModelPersistence.EVENT_SOURCED, ModelPersistence.DOCUMENT]` and nested annotations
 omit `@`, for example `searchSettings = SearchSettings(includeDescendants = false)`.
