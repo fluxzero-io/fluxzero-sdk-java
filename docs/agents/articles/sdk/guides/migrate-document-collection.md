@@ -11,7 +11,7 @@ stored ones along. The example is a collection of release notes whose field `tit
 
 The guide is about collections of the application's own; see `/docs/sdk/manuals/documents`.
 
-## Give stored documents a new shape
+## Migrate documents to a new revision
 
 ### 1. Raise the revision and add an upcaster
 
@@ -56,7 +56,7 @@ current revision, and from then on a search on `headline` finds it.
   the new revision, for example `IndexUtils.indexFromTimestamp(...)` of the time the release went live. Every
   document after that already has the new shape. This is optional.
 
-### A new `@Facet` or `@Sortable`
+### Add `@Facet` or `@Sortable`
 
 The steps are the same, without the upcaster: put the annotation on the field, raise `@Revision`, and add the
 handler of step 2. Without a higher revision the handler does not store the documents again, and a search on the

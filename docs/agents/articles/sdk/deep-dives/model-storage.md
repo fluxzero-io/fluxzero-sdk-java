@@ -1,4 +1,4 @@
-# How a Model is stored and found
+# Model storage
 
 `io.fluxzero.sdk.modeling.Model#persistence`, `io.fluxzero.sdk.modeling.ModelPersistence`,
 `io.fluxzero.sdk.modeling.Model#eventPublication`, `io.fluxzero.sdk.modeling.SearchSettings`,
@@ -10,7 +10,7 @@ By default a Model is stored as the list of commands that were applied to it, an
 right for almost every Model, so leave these options alone unless a requirement names one. Read this article when a
 Model must be stored another way, or when it is unclear which Models a search of an owner finds.
 
-## Three ways to store a Model
+## Persistence options
 
 | `persistence` | Loaded from | Events | Earlier states |
 | --- | --- | --- | --- |
@@ -28,7 +28,7 @@ With all three, an event handler gets every applied command and the earlier stat
 is where the current state comes from. Choose `DOCUMENT` for a Model with very many changes of which only the
 latest counts, such as a rate or a counter: loading it does not replay its history.
 
-## A Model without events
+## Models without events
 
 ```java
 @Model(persistence = ModelPersistence.DOCUMENT, eventPublication = EventPublication.NEVER)
@@ -51,7 +51,7 @@ The command itself still goes through the command log, so this does not keep a v
 | `conflictPolicy` | Choose what happens when two commands change the Model at the same moment; see `/docs/sdk/deep-dives/concurrent-commands` |
 | `searchSettings` | Choose the collection, the time fields and whether children are part of the search |
 
-## Which Models a search of an owner finds
+## Children in the search of a parent
 
 `searchable = true` on an owner starts a search that takes in the Models below it. A child is part of it only when
 its `@Parent` gives its place in the owner.

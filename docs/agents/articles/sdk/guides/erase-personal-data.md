@@ -9,7 +9,7 @@ removes the Model together with the protected values of its events. The Models b
 `@Parent`, go in the same way. It works the same for every kind of Model persistence. The example is a customer
 with addresses.
 
-It needs `fluxzero.defaults.version` at `2026.12.20` or later; see [Keep in mind](#keep-in-mind).
+It needs `fluxzero.defaults.version` at `2026.12.20` or later; see [Notes](#notes).
 
 ## 1. Protect the personal data
 
@@ -68,7 +68,7 @@ public record AddAddress(@NotNull AddressId addressId, @NotNull CustomerId custo
 }
 ```
 
-## 2. Delete the Model and the Models below it on request
+## 2. Delete the Model and its descendants
 
 ```java
 public record EraseCustomer(@NotNull CustomerId customerId) {
@@ -130,7 +130,7 @@ TestFixture.create(new CustomerErasure())
 event with its details, as a handler gets it; `fluxzero.test.restoreProtectedData=false` on the fixture compares
 what is stored instead, with `null`.
 
-## Keep in mind
+## Notes
 
 - **The ID cannot be used again.** A command that creates a Model with the ID of a deleted one fails with
   `IllegalStateException`. Give a customer who comes back a new ID.

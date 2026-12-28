@@ -12,7 +12,7 @@ sender receives the error.
 It is not for the shape of a command (use validation annotations such as `@NotNull`), not for access by role alone
 (use `@RequiresRole`), and not for whether the Model exists (that check is automatic).
 
-## A rule in the command
+## Rules in the command
 
 Put the rule in the command, next to its `@Apply`. Take the Model as parameter and throw the error of that rule.
 
@@ -53,7 +53,7 @@ fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
 
 Every rule gets a test that expects its error, and a test in which the command passes.
 
-## What a rule can use
+## Parameters
 
 A rule method takes what it needs as parameters. Nothing is loaded by hand.
 
@@ -108,7 +108,7 @@ public record MergeOrders(OrderId orderId, OrderId intoOrderId) {
 }
 ```
 
-## A rule about another Model
+## Rules on another Model
 
 A Model that the command only reads may not exist. A rule that takes it without `@Nullable` is then skipped, so a
 rule about its state needs no `null` check. That the Model must exist is a rule of its own, with its own error and
@@ -142,7 +142,7 @@ Without `assertCouponExists` a command with an unknown coupon would pass. When t
 rule out and take the Model as `@Nullable` in the rules that use it. When `@Apply` takes the Model as parameter
 without `@Nullable`, it must exist anyway and the command is refused with a `NotFoundException`.
 
-## A rule that several commands share
+## Shared rules on the Model
 
 Put the rule on the Model instead of repeating it in each command. Without a command parameter it applies to every
 command that changes the Model. To select commands, take an interface of those commands as parameter, or name it in
@@ -169,7 +169,7 @@ to one of its shipments:
 void assertNotCancelled() { ... }
 ```
 
-## Rules that `@Parent` already gives
+## Rules built into `@Parent`
 
 That the parent must exist, that a parent has at most a number of these children, or that a parent cannot be deleted
 while it has them, needs no `@AssertLegal`. These are options on the `@Parent` field of the child: `required`,

@@ -365,7 +365,7 @@
         },
         {
           "path": "/docs/sdk/guides/start-a-project",
-          "description": "No project yet"
+          "description": "Start a project"
         },
         {
           "path": "/docs/sdk/guides/run-and-test-locally",
@@ -1585,7 +1585,7 @@
         },
         {
           "path": "/docs/sdk/manuals/users",
-          "description": "Users and the sender of a message"
+          "description": "Users and senders"
         }
       ]
     },
@@ -1710,11 +1710,11 @@
         },
         {
           "path": "/docs/sdk/manuals/users",
-          "description": "Users and the sender of a message"
+          "description": "Users and senders"
         },
         {
           "path": "/docs/sdk/manuals/authorization",
-          "description": "Who may do what"
+          "description": "Authorization"
         }
       ]
     },
@@ -1886,7 +1886,7 @@
         },
         {
           "path": "/docs/sdk/manuals/web-requests",
-          "description": "Call another HTTP service"
+          "description": "Outgoing web requests"
         },
         {
           "path": "/docs/sdk/manuals/handlers",
@@ -1894,7 +1894,7 @@
         },
         {
           "path": "/docs/sdk/manuals/local-handling",
-          "description": "Handle a message where it is sent"
+          "description": "Local handling"
         }
       ]
     },
@@ -2666,7 +2666,7 @@
       "links": [
         {
           "path": "/docs/sdk/manuals/web-requests",
-          "description": "Call another HTTP service"
+          "description": "Outgoing web requests"
         },
         {
           "path": "/docs/sdk/manuals/errors",
@@ -4922,7 +4922,7 @@
         },
         {
           "path": "/docs/sdk/deep-dives/model-storage",
-          "description": "How a Model is stored and found"
+          "description": "Model storage"
         }
       ]
     },
@@ -5570,7 +5570,7 @@
         },
         {
           "path": "/docs/sdk/manuals/web-requests",
-          "description": "Call another HTTP service"
+          "description": "Outgoing web requests"
         },
         {
           "path": "/docs/sdk/testing/http-stubs",
@@ -7477,7 +7477,7 @@
         },
         {
           "path": "/docs/sdk/deep-dives/model-storage",
-          "description": "How a Model is stored and found"
+          "description": "Model storage"
         },
         {
           "path": "/docs/sdk/models/recipes-java",
@@ -7546,7 +7546,7 @@
         },
         {
           "path": "/docs/sdk/deep-dives/model-storage",
-          "description": "How a Model is stored and found"
+          "description": "Model storage"
         },
         {
           "path": "/docs/sdk/models/recipes-java",
@@ -7630,7 +7630,7 @@
     {
       "path": "/docs/sdk/deep-dives/apply",
       "title": "@Apply in depth",
-      "summary": "The less common forms of @Apply: a number of Models that is not fixed, two Models of the same type, a parent without its ID in the command, @Apply on the Model, and the options.",
+      "summary": "Less common forms of @Apply: a variable number of Models, two parameters of the same Model type, a parent parameter without its ID in the command, @Apply on the Model, and the options.",
       "source": "articles/sdk/deep-dives/apply.md",
       "symbols": [
         "collection of Models",
@@ -7669,14 +7669,14 @@
         },
         {
           "path": "/docs/sdk/deep-dives/concurrent-commands",
-          "description": "Two commands at the same moment"
+          "description": "Concurrent commands on a Model"
         }
       ]
     },
     {
       "path": "/docs/sdk/deep-dives/assert-legal",
       "title": "@AssertLegal in depth",
-      "summary": "The less common forms of @AssertLegal: a rule about the result, on a field or a returned value, a child that ignores cascade, the order of rules, and checking a command without executing it.",
+      "summary": "Less common forms of @AssertLegal: rules on the new state with afterHandler, on a field or a returned object, excluding a child from cascade, rule order, and Fluxzero.assertLegal.",
       "source": "articles/sdk/deep-dives/assert-legal.md",
       "symbols": [
         "@AssertLegal(afterHandler = true)",
@@ -7699,14 +7699,14 @@
         },
         {
           "path": "/docs/sdk/deep-dives/concurrent-commands",
-          "description": "Two commands at the same moment"
+          "description": "Concurrent commands on a Model"
         }
       ]
     },
     {
       "path": "/docs/sdk/deep-dives/handlers",
       "title": "Handlers in depth",
-      "summary": "The less common situations around handlers: a handler that runs a second time, several handlers for one command, a passive handler, a result that comes later, and how certain a sent message is.",
+      "summary": "Less common situations around handlers: repeated handling, multiple handlers for one command, passive handlers, asynchronous results, and delivery guarantees.",
       "source": "articles/sdk/deep-dives/handlers.md",
       "symbols": [
         "idempotency",
@@ -7726,11 +7726,11 @@
         },
         {
           "path": "/docs/sdk/manuals/consumers",
-          "description": "Give handlers their own consumer"
+          "description": "Consumers"
         },
         {
           "path": "/docs/sdk/manuals/sending",
-          "description": "Send messages"
+          "description": "Sending messages"
         },
         {
           "path": "/docs/sdk/manuals/errors",
@@ -7738,14 +7738,14 @@
         },
         {
           "path": "/docs/sdk/guides/replay-while-live",
-          "description": "Handle the past again"
+          "description": "Replay old messages without delaying new ones"
         }
       ]
     },
     {
       "path": "/docs/sdk/deep-dives/stateful",
       "title": "@Stateful in depth",
-      "summary": "The less common forms of a stateful handler: what a method returns, splitting an instance, parts with @Member, and asking again until an outside system is ready.",
+      "summary": "Less common forms of @Stateful: return values, splitting an instance, @Member parts, and polling an external system.",
       "source": "articles/sdk/deep-dives/stateful.md",
       "symbols": [
         "@Member in @Stateful",
@@ -7756,7 +7756,7 @@
       "links": [
         {
           "path": "/docs/sdk/manuals/stateful",
-          "description": "Handlers that remember"
+          "description": "@Stateful"
         },
         {
           "path": "/docs/sdk/deep-dives/scheduling",
@@ -7771,7 +7771,7 @@
     {
       "path": "/docs/sdk/deep-dives/scheduling",
       "title": "Deadlines and scheduling in depth",
-      "summary": "The less common forms of delayed and repeating work: a cron expression, a deadline that depends on the parent, a schedule that ends with a Model, what a @HandleSchedule method returns, repeating work after an error, and periodic schedules in a test.",
+      "summary": "Less common forms of scheduling: cron expressions, a deadline that depends on the parent, cancelling a schedule when a Model is deleted, return values of @HandleSchedule, periodic work after an error, and testing.",
       "source": "articles/sdk/deep-dives/scheduling.md",
       "symbols": [
         "@Deadline(cron)",
@@ -7804,8 +7804,8 @@
     },
     {
       "path": "/docs/sdk/deep-dives/concurrent-commands",
-      "title": "Two commands on the same Model at the same time",
-      "summary": "What happens when two commands read the same Model, the three conflict policies, and which reads make a command run again.",
+      "title": "Concurrent commands on a Model",
+      "summary": "Concurrent commands on a Model: when they conflict, the default conflict handling, the conflict policies, and the read dependencies that make a command run again.",
       "source": "articles/sdk/deep-dives/concurrent-commands.md",
       "symbols": [
         "ModelConflictPolicy",
@@ -7839,7 +7839,7 @@
         },
         {
           "path": "/docs/sdk/manuals/routing-key",
-          "description": "Handle messages about the same thing in order"
+          "description": "@RoutingKey"
         }
       ]
     },
@@ -7917,7 +7917,7 @@
         },
         {
           "path": "/docs/sdk/deep-dives/model-storage",
-          "description": "How a Model is stored and found"
+          "description": "Model storage"
         },
         {
           "path": "/docs/sdk/models/recipes-kotlin",
@@ -8180,7 +8180,7 @@
         },
         {
           "path": "/docs/sdk/deep-dives/model-storage",
-          "description": "How a Model is stored and found"
+          "description": "Model storage"
         },
         {
           "path": "/docs/sdk/models/migration-testing",
@@ -8315,8 +8315,8 @@
     },
     {
       "path": "/docs/sdk/deep-dives/model-storage",
-      "title": "How a Model is stored and found",
-      "summary": "The three ways to store a Model, a Model without events, and which Models a search of an owner finds.",
+      "title": "Model storage",
+      "summary": "Persistence options of a Model, Models without events, and which children are included in the search of a parent.",
       "source": "articles/sdk/deep-dives/model-storage.md",
       "symbols": [
         "Model#persistence",
@@ -8366,14 +8366,14 @@
         },
         {
           "path": "/docs/sdk/deep-dives/concurrent-commands",
-          "description": "Two commands on the same Model at the same time"
+          "description": "Concurrent commands on a Model"
         }
       ]
     },
     {
       "path": "/docs/sdk/deep-dives/web",
       "title": "Web endpoints in depth",
-      "summary": "The less common forms of a web endpoint: how the paths of package, class and method combine, patterns in a path, cookies, forms and files, downloads, and a stricter JSON body with a size limit.",
+      "summary": "Less common forms of a web endpoint: combined paths, path patterns, headers, cookies and forms, file upload and download, and strict body binding with a size limit.",
       "source": "articles/sdk/deep-dives/web.md",
       "symbols": [
         "@Path on a package",
@@ -8408,7 +8408,7 @@
     {
       "path": "/docs/sdk/deep-dives/graph",
       "title": "Graph<T> in depth",
-      "summary": "The less common forms of a graph: computed fields with @GraphProperty, a value from outside the graph, returning a part of a graph, what a handler of every change gets for a move or a deletion, and the moment that a graph shows.",
+      "summary": "Less common forms of Graph<T>: computed fields with @GraphProperty, context values, returning a part of a graph, values in a Graph<T> event handler after a move or deletion, and the point in time of a graph.",
       "source": "articles/sdk/deep-dives/graph.md",
       "symbols": [
         "GraphProperty",
@@ -8448,7 +8448,7 @@
     {
       "path": "/docs/sdk/deep-dives/search",
       "title": "Search in depth",
-      "summary": "The less common forms of a search: how text is compared, sorting on more fields, a page with a total, facet counts and totals per category, search through relations, and which children a search covers.",
+      "summary": "Less common forms of search: text matching, sorting on several fields, paging with a total count, facet counts and aggregations, search through relations, and the children included in a search.",
       "source": "articles/sdk/deep-dives/search.md",
       "symbols": [
         "facetStats",
@@ -8486,8 +8486,8 @@
     },
     {
       "path": "/docs/sdk/deep-dives/documents",
-      "title": "Search collections in depth",
-      "summary": "The less common ways to store, read and delete documents in a collection of your own: many documents at once, deleting what a search finds, documents that disappear by themselves, a period, fields in and out of the search, metadata, and what a @HandleDocument method gets and returns.",
+      "title": "Documents in depth",
+      "summary": "Less common ways to store, read and delete documents: bulk updates, deleting the results of a search, retention, start and end times, @SearchExclude and @SearchInclude, metadata, and @HandleDocument behavior.",
       "source": "articles/sdk/deep-dives/documents.md",
       "symbols": [
         "IndexOperation",
@@ -8509,7 +8509,7 @@
       "links": [
         {
           "path": "/docs/sdk/manuals/documents",
-          "description": "Store a searchable document that is not a Model"
+          "description": "Documents"
         },
         {
           "path": "/docs/sdk/deep-dives/search",
@@ -8528,7 +8528,7 @@
     {
       "path": "/docs/sdk/deep-dives/consumers",
       "title": "Consumers in depth",
-      "summary": "The less common settings of a consumer: how the work is divided over threads, another order with ignoreSegment and @RoutingKey on a handler, one tracker for everything, waiting for a returned future, an error handler of your own, a part of the log, and handlers without @Consumer.",
+      "summary": "Less common settings of a consumer: distribution over threads and instances, message order with ignoreSegment and @RoutingKey, a single tracker, waiting for a CompletableFuture, custom error handlers, an index range, and handlers without @Consumer.",
       "source": "articles/sdk/deep-dives/consumers.md",
       "symbols": [
         "ignoreSegment",
@@ -8546,11 +8546,11 @@
       "links": [
         {
           "path": "/docs/sdk/manuals/consumers",
-          "description": "Give handlers their own consumer"
+          "description": "Consumers"
         },
         {
           "path": "/docs/sdk/manuals/routing-key",
-          "description": "Handle messages about one thing in order"
+          "description": "@RoutingKey"
         },
         {
           "path": "/docs/sdk/manuals/websocket",
@@ -8570,14 +8570,14 @@
         },
         {
           "path": "/docs/sdk/guides/replay-while-live",
-          "description": "Handle the past again while new messages go on"
+          "description": "Replay old messages without delaying new ones"
         }
       ]
     },
     {
       "path": "/docs/sdk/deep-dives/parent",
       "title": "@Parent in depth",
-      "summary": "The less common relations between Models: a set of owners, an owner of one type or another, two owners of the same type with @Association, a tree of one type, what the rules on the relation check exactly, and what stays when an owner is deleted.",
+      "summary": "Less common relations with @Parent: a set of parents, a parent of several possible types, two parents of the same type with @Association, recursive relations, relation constraints, and keeping a child after its parent is deleted.",
       "source": "articles/sdk/deep-dives/parent.md",
       "symbols": [
         "@Parent(types)",
@@ -8617,7 +8617,7 @@
     {
       "path": "/docs/sdk/deep-dives/ids",
       "title": "Typed IDs in depth",
-      "summary": "The less common forms of an ID: unique only below its owner, one companion Model per owner, a field that points to several types with Id<?>, a list of aliases and a prefix on an alias.",
+      "summary": "Less common forms of an ID: parent-scoped IDs, one-to-one Models, references to several Model types with Id<?>, and alias options.",
       "source": "articles/sdk/deep-dives/ids.md",
       "symbols": [
         "parentScoped",
@@ -8649,7 +8649,7 @@
     {
       "path": "/docs/sdk/deep-dives/test-fixture",
       "title": "TestFixture in depth",
-      "summary": "The less common forms of a test: a result in the next step, generated IDs, a stand-in for an outside system, one field or the metadata of a message, beans and properties, errors in a test, and the synchronous versus the asynchronous fixture.",
+      "summary": "Less common forms of a test: using a result in the next step, generated IDs, stubs for external systems, checking a field or metadata, beans and properties, errors, and the synchronous and asynchronous fixtures.",
       "source": "articles/sdk/deep-dives/test-fixture.md",
       "symbols": [
         "TestFixture.createAsync",
@@ -8670,11 +8670,11 @@
         },
         {
           "path": "/docs/sdk/manuals/web-requests",
-          "description": "Call another HTTP service"
+          "description": "Outgoing web requests"
         },
         {
           "path": "/docs/sdk/manuals/test-json",
-          "description": "Test data in JSON files"
+          "description": "JSON test files"
         },
         {
           "path": "/docs/sdk/testing/http-authentication",
@@ -8685,7 +8685,7 @@
     {
       "path": "/docs/sdk/deep-dives/authorization",
       "title": "Authorization in depth",
-      "summary": "The less common forms of authorization: another answer for one role, an annotation with the roles of the application, a command only without a user, what a handler may send, and skipping instead of refusing.",
+      "summary": "Less common forms of authorization: different handling per role, custom role annotations, @ForbidsUser, the sender of messages from a handler, and skipping instead of refusing.",
       "source": "articles/sdk/deep-dives/authorization.md",
       "symbols": [
         "ForbidsUser",
@@ -8699,22 +8699,22 @@
       "links": [
         {
           "path": "/docs/sdk/manuals/authorization",
-          "description": "Who may do what"
+          "description": "Authorization"
         },
         {
           "path": "/docs/sdk/manuals/users",
-          "description": "Users and the sender of a message"
+          "description": "Users and senders"
         },
         {
           "path": "/docs/sdk/manuals/sending",
-          "description": "Send messages"
+          "description": "Sending messages"
         }
       ]
     },
     {
       "path": "/docs/sdk/deep-dives/downcasting",
       "title": "Downcasting",
-      "summary": "How to keep giving a reader outside the application an older shape: @Downcast and Fluxzero.downcast for an old version of a web API, a list or nested value, a message to a partner, the old shape as input, filtering before downcasting, and a test.",
+      "summary": "Downcasting for a reader outside the application: @Downcast and Fluxzero.downcast for old API versions, lists and nested values, requests to external systems, input in the old shape, filtering before downcasting, and testing.",
       "source": "articles/sdk/deep-dives/downcasting.md",
       "symbols": [
         "Downcast",
@@ -8848,7 +8848,7 @@
     },
     {
       "path": "/docs/sdk/essentials",
-      "title": "What to use for what",
+      "title": "Fluxzero essentials",
       "summary": "One page naming the standard construct for each common need, with a do-not list and links to the example application and guides.",
       "source": "articles/sdk/essentials.md",
       "symbols": [
@@ -8959,19 +8959,19 @@
         },
         {
           "path": "/docs/sdk/manuals/web-requests",
-          "description": "Call another HTTP service"
+          "description": "Outgoing web requests"
         },
         {
           "path": "/docs/sdk/manuals/sending",
-          "description": "Send messages"
+          "description": "Sending messages"
         },
         {
           "path": "/docs/sdk/manuals/parameters",
-          "description": "What a method can receive"
+          "description": "Method parameters"
         },
         {
           "path": "/docs/sdk/manuals/consumers",
-          "description": "Give handlers their own consumer"
+          "description": "Consumers"
         },
         {
           "path": "/docs/sdk/manuals/errors",
@@ -8979,11 +8979,11 @@
         },
         {
           "path": "/docs/sdk/manuals/graph-history",
-          "description": "Earlier states of a Model"
+          "description": "Model history"
         },
         {
           "path": "/docs/sdk/manuals/websocket",
-          "description": "Keep a browser up to date over a WebSocket"
+          "description": "WebSocket endpoints"
         },
         {
           "path": "/docs/sdk/manuals/stateful",
@@ -9007,19 +9007,19 @@
         },
         {
           "path": "/docs/sdk/manuals/authorization",
-          "description": "Who may do what"
+          "description": "Authorization"
         },
         {
           "path": "/docs/sdk/manuals/users",
-          "description": "Users and the sender of a message"
+          "description": "Users and senders"
         },
         {
           "path": "/docs/sdk/manuals/filter-content",
-          "description": "Show each user what they may see"
+          "description": "@FilterContent"
         },
         {
           "path": "/docs/sdk/manuals/versioning",
-          "description": "Change the shape of stored data"
+          "description": "Versioning and upcasting"
         },
         {
           "path": "/docs/sdk/manuals/test-fixture",
@@ -9027,67 +9027,67 @@
         },
         {
           "path": "/docs/sdk/manuals/test-json",
-          "description": "Test data in JSON files"
+          "description": "JSON test files"
         },
         {
           "path": "/docs/sdk/manuals/configuration",
-          "description": "Read configuration values"
+          "description": "Configuration values"
         },
         {
           "path": "/docs/sdk/manuals/json-utils",
-          "description": "Convert objects to and from JSON"
+          "description": "JsonUtils"
         },
         {
           "path": "/docs/sdk/manuals/decimal",
-          "description": "Money and other exact decimal values"
+          "description": "Decimal"
         },
         {
           "path": "/docs/sdk/manuals/constraints",
-          "description": "Constraints that come with the SDK"
+          "description": "Validation constraints of the SDK"
         },
         {
           "path": "/docs/sdk/manuals/intercept-apply",
-          "description": "Change a command before it is applied"
+          "description": "@InterceptApply"
         },
         {
           "path": "/docs/sdk/manuals/routing-key",
-          "description": "Handle messages about one thing in order"
+          "description": "@RoutingKey"
         },
         {
           "path": "/docs/sdk/manuals/local-handling",
-          "description": "Handle a message where it is sent"
+          "description": "Local handling"
         },
         {
           "path": "/docs/sdk/manuals/custom-topics",
-          "description": "Messages on a topic of your own"
+          "description": "Custom topics"
         },
         {
           "path": "/docs/sdk/manuals/interceptors",
-          "description": "Add behavior around every message"
+          "description": "Interceptors"
         },
         {
           "path": "/docs/sdk/manuals/memoize",
-          "description": "Remember a computed value for a while"
+          "description": "Memoization"
         },
         {
           "path": "/docs/sdk/manuals/documents",
-          "description": "Store a searchable document that is not a Model"
+          "description": "Documents"
         },
         {
           "path": "/docs/sdk/manuals/serve-static",
-          "description": "Serve a frontend or other static files"
+          "description": "Static files"
         },
         {
           "path": "/docs/sdk/manuals/api-doc",
-          "description": "Document endpoints with OpenAPI"
+          "description": "OpenAPI documentation"
         },
         {
           "path": "/docs/sdk/manuals/protected-data",
-          "description": "Keep sensitive values out of the message log"
+          "description": "Protected data"
         },
         {
           "path": "/docs/sdk/manuals/metrics",
-          "description": "Publish and handle metrics"
+          "description": "Metrics"
         },
         {
           "path": "/docs/sdk/guides/receive-webhooks",
@@ -9103,7 +9103,7 @@
         },
         {
           "path": "/docs/sdk/guides/replay-while-live",
-          "description": "Handle the past again while new messages go on"
+          "description": "Replay old messages without delaying new ones"
         },
         {
           "path": "/docs/sdk/guides/migrate-document-collection",
@@ -9155,7 +9155,7 @@
         },
         {
           "path": "/docs/sdk/deep-dives/concurrent-commands",
-          "description": "Two commands at the same moment"
+          "description": "Concurrent commands on a Model"
         },
         {
           "path": "/docs/sdk/deep-dives/search",
@@ -9211,7 +9211,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/apply",
@@ -9252,7 +9252,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/assert-legal",
@@ -9298,7 +9298,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/apply",
@@ -9310,7 +9310,7 @@
         },
         {
           "path": "/docs/sdk/manuals/versioning",
-          "description": "Change the shape of stored data"
+          "description": "Versioning and upcasting"
         },
         {
           "path": "/docs/sdk/manuals/ids",
@@ -9330,11 +9330,11 @@
         },
         {
           "path": "/docs/sdk/deep-dives/model-storage",
-          "description": "How a Model is stored and found"
+          "description": "Model storage"
         },
         {
           "path": "/docs/sdk/deep-dives/concurrent-commands",
-          "description": "Two commands on the same Model at the same time"
+          "description": "Concurrent commands on a Model"
         },
         {
           "path": "/docs/sdk/manuals/search",
@@ -9362,7 +9362,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/parent",
@@ -9399,7 +9399,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/assert-legal",
@@ -9461,7 +9461,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/parent",
@@ -9518,7 +9518,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/graph",
@@ -9538,11 +9538,11 @@
         },
         {
           "path": "/docs/sdk/manuals/authorization",
-          "description": "Who may do what"
+          "description": "Authorization"
         },
         {
           "path": "/docs/sdk/manuals/filter-content",
-          "description": "Show each user what they may see"
+          "description": "@FilterContent"
         }
       ]
     },
@@ -9570,11 +9570,11 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/test-json",
-          "description": "Test data in JSON files"
+          "description": "JSON test files"
         },
         {
           "path": "/docs/sdk/manuals/web",
@@ -9620,7 +9620,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/deep-dives/handlers",
@@ -9628,7 +9628,7 @@
         },
         {
           "path": "/docs/sdk/manuals/parameters",
-          "description": "What a method can receive"
+          "description": "Method parameters"
         },
         {
           "path": "/docs/sdk/manuals/apply",
@@ -9648,7 +9648,7 @@
         },
         {
           "path": "/docs/sdk/manuals/consumers",
-          "description": "Give handlers their own consumer"
+          "description": "Consumers"
         },
         {
           "path": "/docs/sdk/web/outbound-requests",
@@ -9656,7 +9656,7 @@
         },
         {
           "path": "/docs/sdk/manuals/web-requests",
-          "description": "Call another HTTP service"
+          "description": "Outgoing web requests"
         },
         {
           "path": "/docs/sdk/manuals/errors",
@@ -9666,7 +9666,7 @@
     },
     {
       "path": "/docs/sdk/manuals/parameters",
-      "title": "What a method can receive",
+      "title": "Method parameters",
       "summary": "Manual for method parameters in handlers, @Apply and @AssertLegal: payload, Model, owner, Graph, sender, sender ID, time, metadata, the whole message, @Nullable, what happens when a Model is missing, metadata with a message.",
       "source": "articles/sdk/manuals/parameters.md",
       "symbols": [
@@ -9687,7 +9687,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/handlers",
@@ -9715,7 +9715,7 @@
         },
         {
           "path": "/docs/sdk/manuals/users",
-          "description": "Users and the sender of a message"
+          "description": "Users and senders"
         }
       ]
     },
@@ -9740,7 +9740,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/assert-legal",
@@ -9748,7 +9748,7 @@
         },
         {
           "path": "/docs/sdk/manuals/authorization",
-          "description": "Who may do what"
+          "description": "Authorization"
         },
         {
           "path": "/docs/sdk/manuals/model",
@@ -9766,7 +9766,7 @@
     },
     {
       "path": "/docs/sdk/manuals/authorization",
-      "title": "Who may do what",
+      "title": "Authorization",
       "summary": "Manual for authorization: a role or signed-in user declared on the payload or package, ownership as an @AssertLegal rule with the sender, limiting a query to the sender, what is open when nothing is declared, order of the checks.",
       "source": "articles/sdk/manuals/authorization.md",
       "symbols": [
@@ -9784,7 +9784,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/assert-legal",
@@ -9792,7 +9792,7 @@
         },
         {
           "path": "/docs/sdk/manuals/parameters",
-          "description": "What a method can receive"
+          "description": "Method parameters"
         },
         {
           "path": "/docs/sdk/manuals/test-fixture",
@@ -9812,7 +9812,7 @@
         },
         {
           "path": "/docs/sdk/manuals/users",
-          "description": "Users and the sender of a message"
+          "description": "Users and senders"
         },
         {
           "path": "/docs/sdk/deep-dives/authorization",
@@ -9822,7 +9822,7 @@
     },
     {
       "path": "/docs/sdk/manuals/users",
-      "title": "Users and the sender of a message",
+      "title": "Users and senders",
       "summary": "Manual for users: the application's Sender type, its UserId with @SenderId and the user provider that resolves a sender by ID; role changes, an unknown ID, the system user, and the sender in a test.",
       "source": "articles/sdk/manuals/users.md",
       "symbols": [
@@ -9840,7 +9840,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/ids",
@@ -9848,11 +9848,11 @@
         },
         {
           "path": "/docs/sdk/manuals/sending",
-          "description": "Send messages"
+          "description": "Sending messages"
         },
         {
           "path": "/docs/sdk/manuals/authorization",
-          "description": "Who may do what"
+          "description": "Authorization"
         },
         {
           "path": "/docs/sdk/authentication/authorization",
@@ -9893,7 +9893,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/deep-dives/stateful",
@@ -9925,7 +9925,7 @@
         },
         {
           "path": "/docs/sdk/manuals/consumers",
-          "description": "Give handlers their own consumer"
+          "description": "Consumers"
         }
       ]
     },
@@ -9952,7 +9952,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/deep-dives/scheduling",
@@ -9972,7 +9972,7 @@
         },
         {
           "path": "/docs/sdk/manuals/parameters",
-          "description": "What a method can receive"
+          "description": "Method parameters"
         },
         {
           "path": "/docs/sdk/manuals/test-fixture",
@@ -10012,7 +10012,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/handlers",
@@ -10020,7 +10020,7 @@
         },
         {
           "path": "/docs/sdk/manuals/authorization",
-          "description": "Who may do what"
+          "description": "Authorization"
         },
         {
           "path": "/docs/sdk/manuals/graph",
@@ -10052,7 +10052,7 @@
         },
         {
           "path": "/docs/sdk/manuals/web-requests",
-          "description": "Call another HTTP service"
+          "description": "Outgoing web requests"
         },
         {
           "path": "/docs/sdk/manuals/serve-static",
@@ -10109,7 +10109,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/model",
@@ -10176,7 +10176,7 @@
     },
     {
       "path": "/docs/sdk/manuals/web-requests",
-      "title": "Call another HTTP service",
+      "title": "Outgoing web requests",
       "summary": "Manual for calling the HTTP API of another party: one command or query per call that handles itself with Fluxzero.sendWebRequestAndWait, where a call is made, a stub handler in a test, edge cases and what not to do.",
       "source": "articles/sdk/manuals/web-requests.md",
       "symbols": [
@@ -10190,7 +10190,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/handlers",
@@ -10228,7 +10228,7 @@
     },
     {
       "path": "/docs/sdk/manuals/sending",
-      "title": "Send messages",
+      "title": "Sending messages",
       "summary": "Manual for sending commands, queries and events from a handler: wait or forget, the result type from Request, what the sender gets when the other side fails, metadata, timeouts, who the sender of a sent message is, edge cases and what not to do.",
       "source": "articles/sdk/manuals/sending.md",
       "symbols": [
@@ -10245,7 +10245,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/apply",
@@ -10265,17 +10265,17 @@
         },
         {
           "path": "/docs/sdk/manuals/local-handling",
-          "description": "Handle a message where it is sent"
+          "description": "Local handling"
         },
         {
           "path": "/docs/sdk/manuals/custom-topics",
-          "description": "Messages on a topic of your own"
+          "description": "Custom topics"
         }
       ]
     },
     {
       "path": "/docs/sdk/manuals/versioning",
-      "title": "Change the shape of stored data",
+      "title": "Versioning and upcasting",
       "summary": "Manual for changing a stored command, event or document type: @Revision on the class, an @Upcast method per old revision, renaming a class, splitting or dropping a message, changing metadata, testing with a JSON file of the old shape, and the result without a correct upcaster.",
       "source": "articles/sdk/manuals/versioning.md",
       "symbols": [
@@ -10297,7 +10297,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/guides/upcast-stored-data",
@@ -10323,7 +10323,7 @@
     },
     {
       "path": "/docs/sdk/manuals/filter-content",
-      "title": "Show each user what they may see",
+      "title": "@FilterContent",
       "summary": "Manual for @FilterContent: a filter method on the type that is shown, switched on per handler, class or package; what the method returns, counts next to a filtered list, edge cases and what not to do.",
       "source": "articles/sdk/manuals/filter-content.md",
       "symbols": [
@@ -10334,7 +10334,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/search",
@@ -10352,7 +10352,7 @@
     },
     {
       "path": "/docs/sdk/manuals/consumers",
-      "title": "Give handlers their own consumer",
+      "title": "Consumers",
       "summary": "Manual for @Consumer: when a handler class needs its own consumer, threads, handling the past again with minIndex, the error handlers, edge cases such as waiting on the own consumer and a renamed consumer, and what not to do.",
       "source": "articles/sdk/manuals/consumers.md",
       "symbols": [
@@ -10367,11 +10367,11 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/sending",
-          "description": "Send messages"
+          "description": "Sending messages"
         },
         {
           "path": "/docs/sdk/manuals/errors",
@@ -10383,7 +10383,7 @@
         },
         {
           "path": "/docs/sdk/guides/replay-while-live",
-          "description": "Handle the past again while new messages go on"
+          "description": "Replay old messages without delaying new ones"
         },
         {
           "path": "/docs/sdk/deep-dives/consumers",
@@ -10393,7 +10393,7 @@
     },
     {
       "path": "/docs/sdk/manuals/configuration",
-      "title": "Read configuration values",
+      "title": "Configuration values",
       "summary": "Manual for ApplicationProperties: required values, values with a standard, numbers and switches, environment variables and properties files, values in a test, encrypted values, placeholders, edge cases and what not to do.",
       "source": "articles/sdk/manuals/configuration.md",
       "symbols": [
@@ -10409,7 +10409,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/configuration",
@@ -10431,7 +10431,7 @@
     },
     {
       "path": "/docs/sdk/manuals/protected-data",
-      "title": "Keep sensitive values out of the message log",
+      "title": "Protected data",
       "summary": "Manual for @ProtectData and @DropProtectedData: a field that is stored apart from the message, the handler that deletes it, use in a command with @Apply, edge cases such as a second attempt that gets null, and what not to do.",
       "source": "articles/sdk/manuals/protected-data.md",
       "symbols": [
@@ -10443,7 +10443,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/validation/protected-data",
@@ -10461,7 +10461,7 @@
     },
     {
       "path": "/docs/sdk/manuals/intercept-apply",
-      "title": "Change a command before it is applied",
+      "title": "@InterceptApply",
       "summary": "Manual for @InterceptApply: split a command into several events, replace or correct it; what the method returns, the rules that are checked, edge cases and what not to do.",
       "source": "articles/sdk/manuals/intercept-apply.md",
       "symbols": [
@@ -10471,7 +10471,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/apply",
@@ -10493,7 +10493,7 @@
     },
     {
       "path": "/docs/sdk/manuals/test-json",
-      "title": "Test data in JSON files",
+      "title": "JSON test files",
       "summary": "Manual for JSON files in tests: a file for what a test gives and expects, @class, @extends for a variant, several commands in one file, a request body, edge cases and what not to do.",
       "source": "articles/sdk/manuals/test-json.md",
       "symbols": [
@@ -10507,7 +10507,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/test-fixture",
@@ -10529,7 +10529,7 @@
     },
     {
       "path": "/docs/sdk/manuals/websocket",
-      "title": "Keep a browser up to date over a WebSocket",
+      "title": "WebSocket endpoints",
       "summary": "Manual for @SocketEndpoint: one instance per open connection, sending the state on open, passing every change of a Model on with @HandleNotification and Graph<T>, @Association for the connections an event concerns, testing with WS_OPEN and WS_MESSAGE requests, edge cases and what not to do.",
       "source": "articles/sdk/manuals/websocket.md",
       "symbols": [
@@ -10546,7 +10546,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/stateful",
@@ -10576,7 +10576,7 @@
     },
     {
       "path": "/docs/sdk/manuals/custom-topics",
-      "title": "Messages on a topic of your own",
+      "title": "Custom topics",
       "summary": "Manual for custom topics: publish with customGateway(topic), handle with @HandleCustom, request and reply, testing with whenCustom and expectCustom, edge cases and what not to do.",
       "source": "articles/sdk/manuals/custom-topics.md",
       "symbols": [
@@ -10590,7 +10590,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/consumers",
@@ -10608,7 +10608,7 @@
     },
     {
       "path": "/docs/sdk/manuals/metrics",
-      "title": "Publish and handle metrics",
+      "title": "Metrics",
       "summary": "Manual for metrics: publish with Fluxzero.publishMetrics from an event handler, handle with @HandleMetrics, built-in metrics, DisableMetrics, testing with expectMetrics, edge cases and what not to do.",
       "source": "articles/sdk/manuals/metrics.md",
       "symbols": [
@@ -10623,7 +10623,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/consumers",
@@ -10641,7 +10641,7 @@
     },
     {
       "path": "/docs/sdk/manuals/interceptors",
-      "title": "Add behavior around every message",
+      "title": "Interceptors",
       "summary": "Manual for dispatch, handler and batch interceptors: what the return value does, registering for the application, a consumer or a test, edge cases and what not to do.",
       "source": "articles/sdk/manuals/interceptors.md",
       "symbols": [
@@ -10657,7 +10657,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/consumers",
@@ -10675,7 +10675,7 @@
     },
     {
       "path": "/docs/sdk/manuals/local-handling",
-      "title": "Handle a message where it is sent",
+      "title": "Local handling",
       "summary": "Manual for local handling: payloads that handle themselves, @LocalHandler on a class, method, package or payload, logMessage and logMetrics, schedules that handle themselves, @TrackSelf and @LocalOnly as options, and edge cases.",
       "source": "articles/sdk/manuals/local-handling.md",
       "symbols": [
@@ -10694,7 +10694,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/queries",
@@ -10710,7 +10710,7 @@
         },
         {
           "path": "/docs/sdk/manuals/web-requests",
-          "description": "Call another HTTP service"
+          "description": "Outgoing web requests"
         },
         {
           "path": "/docs/sdk/messages/commands/self-handling",
@@ -10724,7 +10724,7 @@
     },
     {
       "path": "/docs/sdk/manuals/routing-key",
-      "title": "Handle messages about one thing in order",
+      "title": "@RoutingKey",
       "summary": "Manual for @RoutingKey: messages with one key on one thread in order, keys from a field, a property or metadata, Model commands and events routed by Model ID, edge cases and what not to do.",
       "source": "articles/sdk/manuals/routing-key.md",
       "symbols": [
@@ -10736,7 +10736,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/consumers",
@@ -10750,7 +10750,7 @@
     },
     {
       "path": "/docs/sdk/manuals/memoize",
-      "title": "Remember a computed value for a while",
+      "title": "Memoization",
       "summary": "Manual for Fluxzero.memoizeIfAbsent: keep a costly value in memory for a lifespan, scoped per class or globally, per running application, edge cases and what not to do.",
       "source": "articles/sdk/manuals/memoize.md",
       "symbols": [
@@ -10763,7 +10763,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/queries",
@@ -10773,7 +10773,7 @@
     },
     {
       "path": "/docs/sdk/manuals/serve-static",
-      "title": "Serve a frontend or other static files",
+      "title": "Static files",
       "summary": "Manual for @ServeStatic: serve a frontend from resources/static with clean URLs, a fallback for single-page apps and cache headers, options, edge cases and what not to do.",
       "source": "articles/sdk/manuals/serve-static.md",
       "symbols": [
@@ -10787,7 +10787,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/web",
@@ -10801,7 +10801,7 @@
     },
     {
       "path": "/docs/sdk/manuals/api-doc",
-      "title": "Document endpoints with OpenAPI",
+      "title": "OpenAPI documentation",
       "summary": "Manual for @ApiDoc and @ApiDocInfo: generate an OpenAPI document from the endpoints, serve it with a reference page, required fields, excluded endpoints, edge cases and what not to do.",
       "source": "articles/sdk/manuals/api-doc.md",
       "symbols": [
@@ -10816,7 +10816,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/web",
@@ -10838,7 +10838,7 @@
     },
     {
       "path": "/docs/sdk/manuals/graph-history",
-      "title": "Earlier states of a Model",
+      "title": "Model history",
       "summary": "Manual for earlier states of a Model: the state before a change in an event handler with previous() and hasChanged, a history in a query with revisions(), and loading the state at a saved moment.",
       "source": "articles/sdk/manuals/graph-history.md",
       "symbols": [
@@ -10855,7 +10855,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/graph",
@@ -10899,7 +10899,7 @@
         },
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/scheduling",
@@ -10914,7 +10914,7 @@
     {
       "path": "/docs/sdk/guides/receive-webhooks",
       "title": "Receive webhooks",
-      "summary": "Guide for a webhook: an open endpoint that checks a signature over the raw body and publishes an event, a stateful process that knows both identifiers, a delivery that comes twice, and the tests.",
+      "summary": "Guide for webhooks: an endpoint that checks a signature over the raw body and publishes an event, a @Stateful process that matches the event to its own ID, duplicate deliveries, and the tests.",
       "source": "articles/sdk/guides/receive-webhooks.md",
       "symbols": [
         "webhook",
@@ -10930,7 +10930,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/web",
@@ -10938,11 +10938,11 @@
         },
         {
           "path": "/docs/sdk/manuals/users",
-          "description": "Users and the sender of a message"
+          "description": "Users and senders"
         },
         {
           "path": "/docs/sdk/manuals/configuration",
-          "description": "Read configuration values"
+          "description": "Configuration values"
         },
         {
           "path": "/docs/sdk/manuals/stateful",
@@ -11011,7 +11011,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/documents",
@@ -11023,7 +11023,7 @@
         },
         {
           "path": "/docs/sdk/manuals/consumers",
-          "description": "Give handlers their own consumer"
+          "description": "Consumers"
         },
         {
           "path": "/docs/sdk/operations/search-maintenance",
@@ -11056,22 +11056,22 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/consumers",
-          "description": "Give handlers their own consumer"
+          "description": "Consumers"
         },
         {
           "path": "/docs/sdk/guides/replay-while-live",
-          "description": "Handle the past again while new messages go on"
+          "description": "Replay old messages without delaying new ones"
         }
       ]
     },
     {
       "path": "/docs/sdk/guides/replay-while-live",
-      "title": "Handle the past again while new messages go on",
-      "summary": "Guide for a handler that handles old messages again in a second, non-exclusive consumer while its own consumer goes on with new messages, and for when the simple way with a new consumer name is enough.",
+      "title": "Replay old messages without delaying new ones",
+      "summary": "Guide for replaying old messages in a second, non-exclusive consumer while the existing consumer handles new messages, and when a new consumer name is enough.",
       "source": "articles/sdk/guides/replay-while-live.md",
       "symbols": [
         "@Consumer",
@@ -11085,11 +11085,11 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/consumers",
-          "description": "Give handlers their own consumer"
+          "description": "Consumers"
         },
         {
           "path": "/docs/sdk/guides/move-handler-between-consumers",
@@ -11120,7 +11120,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/protected-data",
@@ -11173,7 +11173,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/entities/kotlin-models",
@@ -11183,7 +11183,7 @@
     },
     {
       "path": "/docs/sdk/manuals/constraints",
-      "title": "Constraints that come with the SDK",
+      "title": "Validation constraints of the SDK",
       "summary": "Manual for constraints on a command or query: when they are checked, @Length, @Range, @URL, @UUID, @UniqueElements and @CreditCardNumber on a details value, a check over several fields with @AssertTrue or @Null and ${validatedValue}, fields before methods, the message for the end user and the 400 of a web request, and when to write a constraint of your own.",
       "source": "articles/sdk/manuals/constraints.md",
       "symbols": [
@@ -11205,7 +11205,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/validation",
@@ -11231,7 +11231,7 @@
     },
     {
       "path": "/docs/sdk/manuals/documents",
-      "title": "Store a searchable document that is not a Model",
+      "title": "Documents",
       "summary": "Manual for search collections of your own in the document store: Fluxzero.index, prepareIndex and @HandleDocument, store, replace, find with paging and delete a document that is not a Model, @Searchable and @EntityId, when a handler has to wait, testing through a query.",
       "source": "articles/sdk/manuals/documents.md",
       "symbols": [
@@ -11249,7 +11249,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/model",
@@ -11265,7 +11265,7 @@
         },
         {
           "path": "/docs/sdk/manuals/versioning",
-          "description": "Change the shape of stored data"
+          "description": "Versioning and upcasting"
         },
         {
           "path": "/docs/sdk/guides/migrate-document-collection",
@@ -11279,7 +11279,7 @@
     },
     {
       "path": "/docs/sdk/manuals/decimal",
-      "title": "Money and other exact decimal values",
+      "title": "Decimal",
       "summary": "Manual for Decimal: a BigDecimal whose equal numbers are equal, for money and other exact values; JSON form, constraints, and the pitfalls of double and division.",
       "source": "articles/sdk/manuals/decimal.md",
       "symbols": [
@@ -11291,7 +11291,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/search",
@@ -11301,7 +11301,7 @@
     },
     {
       "path": "/docs/sdk/manuals/json-utils",
-      "title": "Convert objects to and from JSON",
+      "title": "JsonUtils",
       "summary": "Manual for JsonUtils: write and read JSON as Fluxzero does, convert between types, trees, merge, JSON files with @class and @extends, edge cases and what not to do.",
       "source": "articles/sdk/manuals/json-utils.md",
       "symbols": [
@@ -11319,11 +11319,11 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/test-json",
-          "description": "Test data in JSON files"
+          "description": "JSON test files"
         },
         {
           "path": "/docs/sdk/manuals/test-fixture",
@@ -11348,7 +11348,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/guides/run-and-test-locally",
@@ -11391,7 +11391,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/guides/start-a-project",
@@ -11407,7 +11407,7 @@
         },
         {
           "path": "/docs/sdk/manuals/test-json",
-          "description": "Test data in JSON files"
+          "description": "JSON test files"
         }
       ]
     },
@@ -11428,7 +11428,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/guides/start-a-project",
@@ -11468,7 +11468,7 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/guides/start-a-project",
@@ -11508,11 +11508,11 @@
       "links": [
         {
           "path": "/docs/sdk/essentials",
-          "description": "What to use for what"
+          "description": "Fluxzero essentials"
         },
         {
           "path": "/docs/sdk/manuals/users",
-          "description": "Users and the sender of a message"
+          "description": "Users and senders"
         },
         {
           "path": "/docs/sdk/manuals/authorization",
@@ -11539,7 +11539,7 @@
       "links": [
         {
           "path": "/docs/sdk/manuals/web-requests",
-          "description": "Call another HTTP service"
+          "description": "Outgoing web requests"
         },
         {
           "path": "/docs/sdk/manuals/errors",

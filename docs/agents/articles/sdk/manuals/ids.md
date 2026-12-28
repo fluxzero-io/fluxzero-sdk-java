@@ -8,7 +8,7 @@ Every Model has an ID of its own type, such as `OrderId` for `Order`. The type s
 Fluxzero uses it to find the Model for a command, a rule or a query, and the compiler refuses an `OrderId` where a
 `ShipmentId` is expected. A `String` or `UUID` gives neither.
 
-## An ID class
+## ID class
 
 One small class per Model that extends `Id<T>`, with a constructor that takes a `String`. The Model marks its ID
 field with `@EntityId`.
@@ -42,9 +42,9 @@ In JSON an ID is a string: `{"orderId": "o1"}`.
 The value of an ID is unique over all Models of the application, not only within its own type. Generated IDs are.
 A create with an ID that a Model of another type has is refused with `ID 'o1' is already used by an order.`, and an
 ID without a value with a `ValidationException`.
-For IDs with a meaning, see "An ID with a meaning".
+For IDs with a meaning, see "IDs from domain values".
 
-## A new ID
+## Generate an ID
 
 Generate the ID where the command is created, such as a web endpoint or a handler. The command carries it.
 
@@ -57,7 +57,7 @@ OrderId placeOrder(OrderDetails details) {
 }
 ```
 
-## An ID with a meaning
+## IDs from domain values
 
 An ID can be a value from the domain, such as an email address or an order number. Pass `false` as second argument
 when upper and lower case are the same ID:
@@ -85,7 +85,7 @@ public class InvoiceId extends Id<Invoice> {
 }
 ```
 
-## A second identifier
+## Aliases
 
 A field with `@Alias` also finds the Model, next to its ID. Use it for a number that people use, such as an invoice
 number, while the Model keeps its generated ID.
@@ -106,7 +106,7 @@ public record GetInvoiceByNumber(@NotBlank String invoiceNumber) implements Requ
 An alias is unique over all Models, like an ID. When the value of the field changes, the old value no longer finds
 the Model.
 
-## Point to another Model
+## References to other Models
 
 A field of another ID type is a reference. A reference in a command lets `@Apply` and `@AssertLegal` take that Model
 as parameter. A reference in a Model says nothing about ownership; put `@Parent` on it when the Model belongs to
@@ -119,7 +119,7 @@ public record ApplyCoupon(@NotNull OrderId orderId, @NotNull CouponId couponId) 
 }
 ```
 
-## The ID of the sender
+## Sender ID
 
 The ID class of users carries `@SenderId`. A parameter of that type in `@Apply`, `@AssertLegal` or a handler method
 then receives the ID of the user who sent the message. Never put the sender's ID in a command or query.

@@ -1,4 +1,4 @@
-# Document endpoints with OpenAPI
+# OpenAPI documentation
 
 `io.fluxzero.sdk.web.ApiDoc`, `io.fluxzero.sdk.web.ApiDocInfo`
 

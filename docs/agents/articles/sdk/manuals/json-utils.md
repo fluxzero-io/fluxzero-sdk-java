@@ -1,4 +1,4 @@
-# Convert objects to and from JSON
+# JsonUtils
 
 `io.fluxzero.common.serialization.JsonUtils`
 

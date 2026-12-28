@@ -16,7 +16,7 @@ in the command are enough for most cases.
 | One change for several commands | `@Apply` on the Model |
 | Another way of publishing, storing or handling conflicts | An option of `@Apply` |
 
-## A number of Models that is not fixed
+## Change a variable number of Models
 
 Return a collection. All Models in it are stored together, with one event.
 
@@ -46,7 +46,7 @@ public record RemoveShipments(OrderId orderId) {
 This also publishes one event, `RemoveShipments`. When every shipment needs an event of its own, split the command
 into `RemoveShipment` commands; see `/docs/sdk/manuals/intercept-apply`.
 
-## Two Models of the same type
+## Two parameters of the same Model type
 
 The parameter without `@Association` is the Model that the command changes. The other one names the property of the
 command that has its ID.
@@ -60,7 +60,7 @@ public record CopyDetails(OrderId orderId, OrderId fromOrderId) {
 }
 ```
 
-## The parent without its ID in the command
+## Parent parameter without its ID in the command
 
 A command that has only the ID of a child can also change the parent. The parent is found through the `@Parent`
 field of the child, also when the same command deletes that child.
@@ -79,7 +79,7 @@ public record RemoveShipment(ShipmentId shipmentId) {
 }
 ```
 
-## A change on the Model
+## `@Apply` on the Model
 
 `@Apply` can be a method of the Model that takes the command. Use it when several commands share one change through
 an interface. A method that creates the Model is `static`.

@@ -5,7 +5,7 @@
 What the `build.gradle.kts` of a Fluxzero application must contain. A project from `fz init --build gradle` has all
 of it; use this page to check or repair a build, or to add Fluxzero to an existing one.
 
-## The parts
+## Build file
 
 ```kotlin
 plugins {

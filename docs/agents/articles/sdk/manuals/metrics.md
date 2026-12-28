@@ -1,4 +1,4 @@
-# Publish and handle metrics
+# Metrics
 
 `io.fluxzero.sdk.tracking.handling.HandleMetrics`
 
@@ -11,7 +11,7 @@ Runtime, so an application rarely needs metrics of its own. Publish one only whe
 see a fact that the built-in metrics do not show. Metrics have their own log, are kept for a short time, and no
 business rule may depend on them.
 
-## Publish after a change
+## Publish a metric from an event handler
 
 ```java
 public record OrderPlacedMetric(OrderId orderId, Decimal amount) {
@@ -45,7 +45,7 @@ public class MetricsSink {
 | See how a consumer keeps up | The built-in `ProcessBatchEvent`, published for every batch |
 | Publish no metrics from a consumer | `@Consumer(handlerInterceptors = DisableMetrics.class)` |
 
-## In a test
+## Testing
 
 ```java
 TestFixture.create(new OrderMetrics())

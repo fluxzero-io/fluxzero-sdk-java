@@ -1,4 +1,4 @@
-# Keep sensitive values out of the message log
+# Protected data
 
 `io.fluxzero.sdk.publishing.dataprotection.ProtectData`
 
@@ -9,7 +9,7 @@ a password, must not be part of what is stored. `@ProtectData` on the field stor
 message: the message in the log has `null` there, and a handler still gets the value. The value can then be
 thrown away while the message stays.
 
-## A protected field
+## Protect a field
 
 ```java
 public record PayOrder(@NotNull OrderId orderId, @ProtectData @NotBlank String cardNumber) {
@@ -34,7 +34,7 @@ last throws the value away: after this handler it is gone for good.
 | A handler of the message | Gets the value back in the field |
 | `@DropProtectedData` on a handler method | Deletes the value when this handler gets the message |
 
-## What a Model keeps
+## Protected values in a Model
 
 ```java
 public record RegisterCard(@NotNull WalletId walletId, @ProtectData @NotBlank String cardNumber) {

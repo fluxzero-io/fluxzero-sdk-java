@@ -13,7 +13,7 @@ This article has the less common relations between Models. Start with `/docs/sdk
 | Two owners of the same type, each with its own meaning | Two `@Parent` fields, each with a `pathInParent` |
 | A tree, such as folders in folders | A `@Parent` with its own type |
 
-## Several owners of one type
+## A set of parents
 
 ```java
 @Model
@@ -27,7 +27,7 @@ The document is a child of each project in the set. Adding or removing an ID in 
 `deleteOnParentDeletion = false` the document is deleted as soon as **one** of its projects is deleted. In a graph,
 `parents()` gives all owners; `parentModel(Project.class)` fails when there is more than one.
 
-## An owner of one type or another
+## A parent of several possible types
 
 ```java
 @Model
@@ -45,7 +45,7 @@ says so itself:
 
 A method that takes the owner as parameter marks it `@Nullable`, because it is only there for one of the types.
 
-## Two owners of the same type
+## Two parents of the same type
 
 ```java
 @Model
@@ -73,7 +73,7 @@ public record ConfirmTransfer(@NotNull TransferId transferId) {
 `@Association` names the `pathInParent`, not the field. Without it the command fails, because both accounts fit. In a
 graph, name the list: `graph.childModels("incoming", Transfer.class)`.
 
-## A tree of one type
+## Recursive relations
 
 ```java
 @Model
@@ -85,7 +85,7 @@ A folder without a `parentId` is a root. Deleting a folder deletes everything be
 itself: Fluxzero refuses that change with a technical error. Add an `@AssertLegal` when users can move folders, so
 that they get a clear message.
 
-## What the rules check exactly
+## Relation constraints
 
 The rules look at the state after the command:
 
@@ -97,7 +97,7 @@ The rules look at the state after the command:
 
 `preventParentDeletion` is stronger than `deleteOnParentDeletion`: the child is not deleted along with its owner.
 
-## An owner that is deleted while the child stays
+## Keep a child after its parent is deleted
 
 With `deleteOnParentDeletion = false` the field of the child keeps the ID of the deleted owner, but
 `parentModel(Product.class)` is empty. To clear the field, send a command that changes the child.

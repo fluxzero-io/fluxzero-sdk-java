@@ -15,7 +15,7 @@ This article has the less common forms of authorization. Start with `/docs/sdk/m
 | A command only for someone who is not signed in | `@ForbidsUser` |
 | A command from a handler with the rights of the sender | `new Message(command).addUser(sender)` |
 
-## Another answer for one role
+## Different handling per role
 
 ```java
 public record GetPrice(@NotNull ProductId productId) implements Request<Price> {
@@ -41,7 +41,7 @@ sender goes first, whatever the order in the class. Keep the two methods in one 
 In two classes this works only when both have a role annotation with `throwIfUnauthorized = false`: one with
 `@RequiresAnyRole`, the other with `@ForbidsAnyRole`. Otherwise the class that does not fit refuses the sender.
 
-## An annotation with your own roles
+## Custom role annotations
 
 `@RequiresRole` in the starter application is an annotation of the application. `@RequiresAnyRole` on it makes it
 work; the names in the enum are compared with `User.hasRole`:
@@ -60,7 +60,7 @@ In the same way, `@ForbidsAnyRole` makes an annotation such as `@ForbidsRole`, `
 `@SignedIn`, and `@NoUserRequired` one such as `@PublicAccess`. On a method, such an annotation replaces the one on
 the class.
 
-## Only without a user
+## `@ForbidsUser`
 
 ```java
 @ForbidsUser
@@ -75,7 +75,7 @@ public record RequestAccount(@NotNull AccountRequestId requestId, @NotBlank Stri
 A signed-in sender is refused with an `UnauthorizedException`, and so is the system user. A handler can therefore not
 send this command by itself, and a test sends it with `whenCommandByUser((User) null, command)`.
 
-## What a handler may send
+## Messages sent by a handler
 
 A command that a command or event handler sends has the system user as its sender, not the user of the message that it
 handles. The requirement of the first command is then the only one that guards the sender:

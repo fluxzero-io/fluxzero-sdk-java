@@ -16,13 +16,13 @@ no `@Consumer` at all.
 | Handle only a part of the log | `minIndex` and `maxIndexExclusive` |
 | Every instance of the application gets every message | `@HandleNotification`; see `/docs/sdk/manuals/websocket` |
 
-## How the work is divided
+## Distribution over threads and instances
 
 The messages of a log are divided over the threads of a consumer by their routing key, over all running instances
 together. With `threads = 4` and two instances there are eight threads. Messages with the same key go to one thread,
 in order. A thread handles many keys, so a slow message also holds up other keys on that thread.
 
-## Another order than the message has
+## Message order with `ignoreSegment`
 
 `BookingMade` has the booking as its key, but this handler must handle the bookings of one hotel in order:
 
@@ -46,7 +46,7 @@ use this for one consumer and not as a habit.
 
 When no key gives the right order, `singleTracker = true` lets one thread do everything, also with more instances.
 
-## A returned future
+## Handlers that return a `CompletableFuture`
 
 ```java
 @Consumer(name = "carrier-labels", awaitAsyncResults = true)
@@ -66,7 +66,7 @@ each message must be finished before the next one starts, do not return the futu
 
 What a handler stores or sends itself needs no setting: the consumer waits until that is stored.
 
-## An error handler of your own
+## Custom error handlers
 
 `RetryingErrorHandler` and `ForeverRetryingErrorHandler` have constructors for other choices. `errorHandler` takes a
 class, so extend one and give the choices in a constructor without parameters:
@@ -95,7 +95,7 @@ stops when it does not succeed, and whether functional errors are logged. The fi
   stops the thread at once. `ThrowingErrorHandler` does the same for every error. Handling goes on after a restart of
   the application, with the same message first.
 
-## A part of the log
+## Limit a consumer to an index range
 
 ```java
 @Consumer(name = "refund-correction", minIndex = RefundCorrection.FROM, maxIndexExclusive = RefundCorrection.UNTIL)

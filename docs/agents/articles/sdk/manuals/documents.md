@@ -1,4 +1,4 @@
-# Store a searchable document that is not a Model
+# Documents
 
 `io.fluxzero.sdk.Fluxzero#index`, `io.fluxzero.sdk.Fluxzero#prepareIndex`,
 `io.fluxzero.sdk.tracking.handling.HandleDocument`
@@ -73,7 +73,7 @@ TestFixture.create(new ReleaseNotes())
         .expectResult("/releases/build-42-notes.json");
 ```
 
-## React to stored documents
+## Handle stored documents
 
 ```java
 public class ReleaseNoteWatcher {

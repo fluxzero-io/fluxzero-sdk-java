@@ -1,4 +1,4 @@
-# Send messages
+# Sending messages
 
 `io.fluxzero.sdk.Fluxzero`
 
@@ -36,7 +36,7 @@ give one.
 A command that changes a Model publishes its own event; see `/docs/sdk/manuals/apply`. `publishEvent` is for a
 fact that no Model owns.
 
-## When the other side fails
+## Errors from the handler
 
 | What happens at the other side | What the sender gets |
 | --- | --- |

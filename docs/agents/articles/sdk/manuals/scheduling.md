@@ -18,7 +18,7 @@ Nearly all delayed work in a domain is of the first kind. Scheduling by hand is 
 | Belongs to a process in a stateful handler | `Fluxzero.schedule` in that handler; see `/docs/sdk/manuals/stateful` |
 | Something else that no Model owns | `Fluxzero.scheduleCommand` |
 
-## A deadline on a Model
+## `@Deadline` on a Model
 
 ```java
 @Model(searchable = true)
@@ -63,7 +63,7 @@ rule, so a paid order cannot be cancelled by a delayed expiry.
 
 The method only reads the Model. It does not send, load or look at the clock.
 
-## Options of a deadline
+## Deadline options
 
 | Need | Use |
 | --- | --- |
@@ -71,7 +71,7 @@ The method only reads the Model. It does not send, load or look at the clock.
 | More than one deadline on a Model | A method and a name for each: `@Deadline("expire")`, `@Deadline("remind")`. The name tells them apart when the Model changes; two without a name stop the application at start |
 | A cron expression, a parent or the children in the decision | See `/docs/sdk/deep-dives/scheduling` |
 
-## Work that repeats
+## Periodic work
 
 ```java
 @Periodic(delay = 1, timeUnit = TimeUnit.HOURS)
@@ -90,7 +90,7 @@ Repeating work has no Model behind it: the application polls another party for n
 The schedule starts by itself when the application has a handler for it, and repeats after every run. Use
 `@Periodic(cron = "0 3 * * *")` for fixed moments.
 
-## Delayed work that no Model owns
+## Schedules without a Model
 
 ```java
 public class Surveys {
@@ -110,7 +110,7 @@ public class Surveys {
 `@HandleSchedule` method instead. The schedule ID makes it possible to cancel or replace the schedule; scheduling
 again with the same ID replaces it.
 
-## In a test
+## Testing
 
 ```java
 fixture.givenCommandsByUser(customer, "/ordering/place-order.json")

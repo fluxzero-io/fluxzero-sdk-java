@@ -1,4 +1,4 @@
-# Handle the past again while new messages go on
+# Replay old messages without delaying new ones
 
 This guide shows how to let a handler handle old messages again without holding up the new ones. Use it when a
 view must be filled again, or a changed handler must see the past again, and the handler may not fall behind on
@@ -8,7 +8,7 @@ what happens now.
 again and then goes on with new messages; see `/docs/sdk/manuals/consumers`. Until it has caught up, new messages
 wait. Follow this guide only when that wait is a problem.
 
-## 1. Give the handler a second consumer for the past
+## 1. Add a replay consumer
 
 ```java
 @Consumer(name = "customer-index-rebuild", minIndex = 0, maxIndexExclusive = Rebuild.UNTIL, exclusive = false)
@@ -33,7 +33,7 @@ public class Rebuild {
 - An annotation needs a constant, so the index is written as a number: the time in milliseconds, shifted 16
   bits. `IndexUtils.indexFromTimestamp(instant)` gives the same number.
 
-## 2. Make sure the handler may run twice
+## 2. Check that the handler can run twice
 
 The messages before the moment of the release are handled twice: once in the past by the first consumer, and
 once now by the second. The two consumers also run at the same time, so an old message can be handled after a
@@ -45,7 +45,7 @@ newer one.
 - A handler whose result depends on the order of messages can end with an old value over a newer one. Use the
   simple way for it.
 
-## 3. Clean up
+## 3. Remove the replay consumer
 
 When the second consumer has reached its end, remove the `@Consumer` annotation, or put back the one the class had.
 

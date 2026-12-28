@@ -39,7 +39,7 @@ public record ExpireBookingHold(HoldId holdId) {
 The rule is needed. A confirmation cancels the deadline, but a command that was already sent at that moment still
 arrives, and without the rule it would expire a confirmed hold.
 
-## What changes the schedule
+## Changes that update the schedule
 
 | Model change | Effect |
 | --- | --- |
@@ -49,7 +49,7 @@ arrives, and without the rule it would expire a confirmed hold.
 | The hold is deleted | The deadline is cancelled |
 | Any other field changes | Nothing |
 
-## A fixed delay instead of a stored time
+## Deadlines with a fixed delay
 
 Return the payload and put the timing on the annotation. The delay counts from the change that first produced the
 payload.
@@ -80,7 +80,7 @@ after confirmation and expect `BookingErrors.alreadyConfirmed` and no events.
 Assert the complete set of active scheduled commands after creation, after a change and after cancellation. Use
 `whenTimeElapses(...)` to prove that the command arrives.
 
-## Keep in mind
+## Notes
 
 - The method must be pure: derive the time from Model state, not from the clock.
 - Give the deadline command an `@AssertLegal` rule for the state it needs, as above. Fluxzero does not check that
@@ -88,7 +88,7 @@ Assert the complete set of active scheduled commands after creation, after a cha
 - A deadline whose time has passed is not rescheduled by a later change. Return `null` first and a payload later to
   start a new one.
 
-## When no Model owns the work
+## Schedules without a Model
 
 Use `Fluxzero.scheduleCommand(command, scheduleId, deadline)` and `Fluxzero.cancelSchedule(scheduleId)`, with a
 stable schedule ID. For recurring work, put `@Periodic` on the payload. See `/docs/sdk/manuals/scheduling`.

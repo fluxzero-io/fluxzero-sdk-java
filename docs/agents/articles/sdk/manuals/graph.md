@@ -11,7 +11,7 @@ A Model parameter is the standard. A method that needs the order takes an `Order
 shipment takes the `Order` next to the `Shipment`. Take a `Graph<T>` only for what a Model parameter cannot give:
 the children, a Model further down, or what the Model was before the change.
 
-## The children in a rule or a change
+## Children in `@AssertLegal` and `@Apply`
 
 ```java
 public record CancelOrder(@NotNull OrderId orderId) {
@@ -33,7 +33,7 @@ The graph is found like a Model parameter: by the ID in the command that has the
 Model. Children are loaded when they are asked for. An `@Apply` method can take a graph too and return the changed
 children; see `/docs/sdk/deep-dives/apply`.
 
-## The Models around a Model in a query
+## Related Models in a query
 
 ```java
 public record GetShipments(@NotNull OrderId orderId) implements Request<List<Shipment>> {
@@ -56,7 +56,7 @@ public record GetShipments(@NotNull OrderId orderId) implements Request<List<Shi
 The methods without `Models` in the name (`children`, `descendants`, `parent`, `ancestor`) give graphs instead of
 Models, to go on from there.
 
-## The Model with its children as JSON
+## Graph as JSON
 
 ```java
 public class OrderEndpoint {
@@ -88,7 +88,7 @@ this document with `@ApiDocResponse(status = 200, modelGraph = Order.class)` on 
 A field in this document that comes from another Model, or only a part of the document, is in
 `/docs/sdk/deep-dives/graph`.
 
-## What changed, in an event handler
+## Changed values in an event handler
 
 ```java
 public class OrderNotifier {
@@ -105,7 +105,7 @@ public class OrderNotifier {
 In a handler of an applied command the graph is the Model after that change. `hasChanged(selector)` says whether
 that change touched a value, and `previous()` is the Model before it.
 
-## Every change of a Model and the Models below it
+## Handle every change in a graph
 
 ```java
 public class OrderProjector {

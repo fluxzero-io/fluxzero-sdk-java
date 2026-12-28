@@ -1,4 +1,4 @@
-# Change a command before it is applied
+# @InterceptApply
 
 `io.fluxzero.sdk.persisting.eventsourcing.InterceptApply`
 
@@ -9,7 +9,7 @@ command to discontinue a product may come down to a rename. `@InterceptApply` lo
 applied and decides what is recorded: the command as it is, another one, several, or nothing. The event log then
 holds what happened and not what was asked.
 
-## One command, several events
+## Split a command into several events
 
 ```java
 public record TagProduct(@NotNull ProductId productId, List<String> tags) {
@@ -35,7 +35,7 @@ none is stored.
 | Another instance of the same type | That instance, such as the command with the code in capitals |
 | `null` or an empty list | Nothing: no event, and the sender gets no error |
 
-## A command that is corrected
+## Modify a command
 
 ```java
 public record ChangeProductCode(@NotNull ProductId productId, @NotBlank String code) {

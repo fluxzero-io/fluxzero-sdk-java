@@ -14,7 +14,7 @@ wraps or logs errors is rarely needed.
 | Functional | `IllegalCommandException` from a rule, `NotFoundException` for a missing Model, `ValidationException`, `UnauthorizedException`, `UnauthenticatedException` | The error with its message |
 | Technical | Any other exception | A `TechnicalException` without the details |
 
-## A functional error
+## Functional errors
 
 ```java
 public interface OrderErrors {
@@ -41,7 +41,7 @@ Some functional errors come without code: a missing Model gives `Not found` (a `
 `IllegalCommandException`), an ID that is in use gives an error that says so, a broken constraint gives a
 `ValidationException`.
 
-## React to a failure
+## Handle failures with `@HandleError`
 
 ```java
 @Component
@@ -61,7 +61,7 @@ its log output to Fluxzero, as the starter application does, also gets an entry 
 with only the trigger is called for both, so twice for one failure. A `Throwable` parameter limits it to the
 exception.
 
-## Repair failures afterwards
+## Repair earlier failures
 
 After fixing the cause, run a temporary error consumer over a fixed historical range. Filter by the original
 payload, message type and failing consumer. Wait for the repaired operation to finish. Keep new failures outside

@@ -10,7 +10,7 @@ user of the application gets.
 
 Every business rule gets a test for the case that it refuses and for the case that it passes.
 
-## A test
+## Test structure
 
 ```java
 class OrderTest {
@@ -92,7 +92,7 @@ Bring a Model into a state with the commands that lead to it, never by putting t
 An expected message is an object, a class, a JSON file or a predicate. Expectations can be chained, and
 `andThen()` starts the next step of the same test with everything that happened still in place.
 
-## The state after a change
+## Check the state after a change
 
 ```java
 fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
@@ -105,7 +105,7 @@ fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
 
 A test checks state the way a user sees it: through a query. It does not load the Model or read the store.
 
-## Something that happens later
+## Deadlines and schedules
 
 ```java
 fixture.givenCommandsByUser(customer, "/ordering/place-order.json")

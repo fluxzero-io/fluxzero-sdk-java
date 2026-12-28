@@ -1,4 +1,4 @@
-# Serve a frontend or other static files
+# Static files
 
 `io.fluxzero.sdk.web.ServeStatic`
 

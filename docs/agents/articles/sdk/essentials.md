@@ -1,4 +1,4 @@
-# What to use for what
+# Fluxzero essentials
 
 The standard way to build each part of a Fluxzero application. Every row names one construct and the article that
 documents it. Where several routes would work, use the one listed here. The tables up to "Less common" are the
@@ -51,7 +51,7 @@ starter application. An application on older defaults can behave differently in 
 | Use the children of a Model in a rule or handler | A `Graph<T>` parameter; only when a Model parameter does not give what is needed | `/docs/sdk/manuals/graph` |
 | One nested document of an owner with its children, for a screen or API | Return `Fluxzero.loadGraph(id)`; children appear under the `pathInParent` of their `@Parent` | `/docs/sdk/manuals/parent` |
 
-## Requests: commands and queries
+## Commands and queries
 
 | Need | Use | Reference |
 | --- | --- | --- |
@@ -78,7 +78,7 @@ socket events, and `@HandleWebResponse`. The tables say which one is the standar
 | Handle messages in order of another property than their routing key | `ignoreSegment = true` in `@Consumer`, and `@RoutingKey` on the handler method | `/docs/sdk/deep-dives/consumers` |
 | React when a handler failed | `@HandleError`; a `@Trigger` parameter gives the message that failed | `/docs/sdk/manuals/errors` |
 
-## Reacting to Model changes
+## Handling Model changes
 
 | Need | Use | Reference |
 | --- | --- | --- |
@@ -128,7 +128,7 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 | An endpoint that works without a signed-in user | `@NoUserRequired` | `/docs/sdk/manuals/authorization` |
 | An open connection to the browser | `@SocketEndpoint` | `/docs/sdk/manuals/websocket` |
 
-## User based behavior
+## Users and authorization
 
 | Need | Use | Reference |
 | --- | --- | --- |
@@ -160,7 +160,7 @@ Use a plain handler class when one message is enough to decide what to do. Keep 
 | Test as a specific user | The `...ByUser` variants, such as `whenCommandByUser(user, "/ordering/place-order.json")` | `/docs/sdk/manuals/test-fixture` |
 | Stand in for an external HTTP service | A handler class in the fixture with `@HandlePost("https://...")` | `/docs/sdk/manuals/web-requests` |
 
-## In every application: do not write your own
+## Built-in types and utilities
 
 Every application needs these. Use what Fluxzero provides instead of a utility, wrapper or convention of your own.
 
@@ -179,7 +179,7 @@ Every application needs these. Use what Fluxzero provides instead of a utility, 
 | An error that the caller is allowed to see | A `FunctionalException`, such as `IllegalCommandException` | `/docs/sdk/manuals/errors` |
 | The errors of a domain | One interface per domain with each error as a constant, such as `OrderErrors.notPaid`; a static method when the message needs a value. Rules throw them and tests expect them | `/docs/sdk/essentials/example-app` |
 
-## Less common: only when a requirement asks for it
+## Less common constructs
 
 Not part of the standard. Do not reach for these by default, and do not build your own version when a requirement
 does ask for one.
@@ -281,7 +281,7 @@ does ask for one.
 | Repair earlier failures within a fixed range | `/docs/sdk/guides/repair-failed-messages` |
 | Choose what happens when a handler fails | `/docs/sdk/manuals/consumers` |
 | Split a consumer, or merge two consumers | `/docs/sdk/guides/move-handler-between-consumers` |
-| Handle the past again while new messages go on | `/docs/sdk/guides/replay-while-live` |
+| Replay old messages without delaying new ones | `/docs/sdk/guides/replay-while-live` |
 | Intercept messages | `/docs/sdk/manuals/interceptors` |
 | Add a custom handler parameter | `/docs/sdk/manuals/parameters` |
 | Publish and handle metrics | `/docs/sdk/manuals/metrics` |

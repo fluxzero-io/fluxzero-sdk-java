@@ -1,4 +1,4 @@
-# Earlier states of a Model
+# Model history
 
 `io.fluxzero.sdk.modeling.Graph#previous`, `io.fluxzero.sdk.modeling.Graph#revisions`,
 `io.fluxzero.sdk.Fluxzero#loadGraphAt`
@@ -8,7 +8,7 @@
 A Model keeps its earlier states. An event handler uses them to see what a change did, and a query to show a
 history, without a separate history Model or a list of changes.
 
-## The state before a change, in an event handler
+## Previous state in an event handler
 
 ```java
 public class PriceWatcher {
@@ -27,7 +27,7 @@ product has changed again. `previous()` is the product before the event, and `pr
 is the usual way to look back. Following every change of a Model and the Models below it is in
 `/docs/sdk/manuals/graph`.
 
-## A history in a query
+## History in a query
 
 ```java
 public record GetPriceHistory(@NotNull ProductId productId) implements Request<List<PriceChange>> {

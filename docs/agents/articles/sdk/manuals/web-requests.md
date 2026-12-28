@@ -1,4 +1,4 @@
-# Call another HTTP service
+# Outgoing web requests
 
 `io.fluxzero.sdk.web.WebRequest`
 
@@ -9,7 +9,7 @@ such a call is a message too: the request and the response go through Fluxzero a
 traced and a test can stand in for the other party. Each call gets its own command or query, so the rest of the
 application does not know that HTTP is involved.
 
-## A call as a query or a command
+## Call in a query or command
 
 ```java
 public record GetPartnerOrder(@NotBlank String orderId) implements Request<PartnerOrder> {
@@ -38,7 +38,7 @@ the application uses it like any other: `Fluxzero.queryAndWait(new GetPartnerOrd
 | `response.getStatus()` | The status; the call does not fail by itself on a 4xx or 5xx |
 | `response.getPayloadAs(Type.class)` | The body, read from JSON |
 
-## Where a call is made
+## Call location
 
 | The call follows from | Make it in |
 | --- | --- |
@@ -47,7 +47,7 @@ the application uses it like any other: `Fluxzero.queryAndWait(new GetPartnerOrd
 | A rhythm, such as polling | A `@Periodic` schedule; see `/docs/sdk/manuals/scheduling` |
 | A question of the user | The query that the endpoint sends |
 
-## In a test
+## Testing
 
 ```java
 public class PartnerStub {

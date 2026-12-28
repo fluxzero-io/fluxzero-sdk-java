@@ -13,7 +13,7 @@ done, and what it changed is read from the Model before and after.
 It is not for refusing a command (use `@AssertLegal`), and not for work besides the change, such as sending a
 message or calling another system (react to the event in a handler).
 
-## A change in the command
+## `@Apply` in the command
 
 The parameters and the return value decide what the method does.
 
@@ -73,7 +73,7 @@ fixture.givenCommandsByUser(customer, "/ordering/place-order.json")
         .expectEvents("/ordering/mark-order-paid.json");
 ```
 
-## What the method can use
+## Parameters
 
 The method takes what it needs as parameters. Nothing is loaded by hand.
 
@@ -146,7 +146,7 @@ public record RedeemCoupon(@NotNull OrderId orderId, @NotNull CouponId couponId)
 
 When the number of Models is not fixed, return a collection; see `/docs/sdk/deep-dives/apply`.
 
-## A handler that owns the command
+## Explicit command handler
 
 A command with `@Apply` needs no handler. Write one only when the caller needs a result or the command needs more
 than the change, and call `Fluxzero.assertAndApply(command)` once in it. It runs the rules and the change.

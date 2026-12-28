@@ -16,7 +16,7 @@ for the next message that belongs to it. Use it for three things:
 A Model is state that commands change; it does nothing by itself. A stateful handler acts: it reacts to messages and
 keeps what it needs for that. Facts of the business stay in Models.
 
-## A process over several messages
+## Processes over several messages
 
 A payment is a Model with the order as its parent. The process starts when a payment is requested, creates the
 payment at the payment provider, and waits for the provider's answer.
@@ -70,7 +70,7 @@ With `sendAndForgetCommand` the process would be deleted while the payment was n
 The timeout is a message that the process schedules for itself. It carries the payment ID, so it comes back to the
 same instance. When the process is already done and deleted, the schedule finds no instance and nothing happens.
 
-## Which instance gets the message
+## Associations
 
 By default a property of the message is compared with the field of the same name that has `@EntityId` or
 `@Association`. When one message uses another name, name it on the method:
@@ -95,7 +95,7 @@ Onboarding on(CompleteProfile event, @Association("userId") Sender sender) {
 
 On a Model parameter `@Association` selects the Model, as in a rule. It does not select the instance.
 
-## Handlers that come and go
+## Instances as handlers
 
 ```java
 @Stateful
@@ -122,7 +122,7 @@ Each stored instance is a handler. With a channel for Slack and one for email, a
 no channel, to none. `@Association(always = true)` on a method gives the message to every stored instance. Every
 instance is loaded for it, so use it only when there are few.
 
-## A view
+## Views
 
 ```java
 @Stateful

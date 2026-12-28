@@ -17,7 +17,7 @@ messages and remembering what it needs for that, such as a payment process that 
 `@Stateful` handler. A value that only exists as part of something else, such as an address, is a record without
 `@Model`.
 
-## A Model
+## Define a Model
 
 A Model is an immutable record with one `@EntityId` field of its typed ID class. `@With` from Lombok gives the copy
 methods that `@Apply` uses.
@@ -93,7 +93,7 @@ public record FindOrders(OrderStatus status) implements Request<List<Order>> {
 }
 ```
 
-## Models that belong together
+## Related Models
 
 A Model that belongs to another gets a `@Parent` field with the ID of its owner. The owner has no list of its
 children. See `/docs/sdk/manuals/parent`.

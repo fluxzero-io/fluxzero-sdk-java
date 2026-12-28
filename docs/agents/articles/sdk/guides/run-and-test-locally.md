@@ -23,7 +23,7 @@ the application.
 The tools of the environment change apart from the SDK. `get_workflow` gives the steps of the installed version;
 follow it where it differs from this page.
 
-## 2. Let the environment do the work
+## 2. Leave build, test and restart to the environment
 
 While it runs, it is the only one that builds, tests and starts the application. Do not also run `./mvnw test`,
 `./gradlew test`, the main class, a second `fz dev` or a command that follows a log. They compete for ports and
@@ -39,7 +39,7 @@ build locks, and then it is unclear which run belongs to which change.
 A result from before the change says nothing about the change. Wait for a test result that comes after the cursor
 of step 1.
 
-## 4. Which tests run
+## 4. Test selection
 
 | Change | Tests that run |
 | --- | --- |
@@ -52,7 +52,7 @@ of step 1.
 The environment runs the tests. Writing a test for new behavior stays the work of the author; see
 `/docs/sdk/manuals/test-fixture`.
 
-## 5. Start with data: startup commands
+## 5. Load data with startup commands
 
 An empty application shows little. List the commands that must run at every start under `commands` in
 `.fluxzero/dev.yaml`. They are the same JSON files that the tests use, see `/docs/sdk/manuals/test-json`, so the
@@ -72,7 +72,7 @@ commands:
   the Startup page of Devboard and in `get_test_status`.
 - After a change of the list, check that the commands ran and that the data is in the application.
 
-## 6. Look at the running application
+## 6. Inspect the running application
 
 | Need | Use |
 | --- | --- |
@@ -86,7 +86,7 @@ commands:
 Use these before asking the user for a log or a screenshot. An empty result is not proof that all went well: the
 record can be behind, and it only covers the last hour unless a period is given.
 
-## 7. More than one way to run: profiles
+## 7. Profiles
 
 A profile is a complete set of settings with a name: which applications start, which frontend, which environment.
 
@@ -118,7 +118,7 @@ that do not always run together. A project with one application needs none.
 Open the address that the environment reports. `/api/me` answers 401 until a user signs in; see
 `/docs/sdk/guides/sign-in-users`.
 
-## Keep in mind
+## Notes
 
 - **Settings are committed, state is not.** `.fluxzero/dev.yaml` belongs to the project. The folder
   `.fluxzero/dev/` holds the state of one session and is not committed.

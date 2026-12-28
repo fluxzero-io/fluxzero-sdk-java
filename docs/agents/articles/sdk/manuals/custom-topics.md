@@ -1,4 +1,4 @@
-# Messages on a topic of your own
+# Custom topics
 
 `io.fluxzero.sdk.tracking.handling.HandleCustom`
 
@@ -37,7 +37,7 @@ The topic is a name. A handler gets the messages of the topic in its annotation 
 | Handle the messages of a topic | `@HandleCustom(topic)` |
 | Answer a request | An `@HandleCustom(topic)` method that returns the answer |
 
-## In a test
+## Testing
 
 ```java
 TestFixture.create(new Warehouse())

@@ -1,4 +1,4 @@
-# Remember a computed value for a while
+# Memoization
 
 `io.fluxzero.sdk.Fluxzero#memoizeIfAbsent`
 
@@ -8,7 +8,7 @@ Some values are slow or costly to get and may be a little old, such as an exchan
 `Fluxzero.memoizeIfAbsent` keeps such a value in memory for a set time, so it is fetched once and then reused. It
 replaces a static map or a cache class of your own.
 
-## Keep a value for ten minutes
+## Memoize a value with a lifespan
 
 ```java
 public record GetExchangeRate(@NotBlank String currency) implements Request<Decimal> {

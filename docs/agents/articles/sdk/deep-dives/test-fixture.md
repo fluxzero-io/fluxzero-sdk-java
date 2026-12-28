@@ -33,7 +33,7 @@ result as above instead of writing `0` in the test: another generated ID before 
 
 `mapResult` takes a part of the result: `.mapResult(Order::status).expectResult(OrderStatus.PAID)`.
 
-## Replace an outside system
+## Stub an external system
 
 An outside system is reached through a command, such as `CreatePspPayment`. Its handler makes the call. A test gives
 another handler for that command:
@@ -61,7 +61,7 @@ class PaymentTest {
 Without a handler the application waits for an answer, and the test fails after a minute with a `TimeoutException`. To
 test the handler that makes the call, give a stub for the web request; see `/docs/sdk/manuals/web-requests`.
 
-## Look at one field or at the metadata
+## Check a field or metadata
 
 ```java
 fixture.whenCommand("/ordering/mark-order-paid.json")
@@ -92,7 +92,7 @@ reads through `ApplicationProperties`.
 - **Reading a failure.** The message names the exception, and the trace shows which handler `failed with` it. The
   exception itself is the cause of the assertion error.
 
-## Synchronous or asynchronous
+## Synchronous and asynchronous fixtures
 
 | | `TestFixture.create()` | `TestFixture.createAsync()` |
 | --- | --- | --- |

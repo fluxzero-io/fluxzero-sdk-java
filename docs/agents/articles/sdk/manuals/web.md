@@ -15,7 +15,7 @@ The application is never open to the internet itself. A request arrives at Fluxz
 the application reads it from there, like a command or an event, and its response goes back the same way. More
 than one application can read the same requests.
 
-## An endpoint
+## Define an endpoint
 
 ```java
 @Component
@@ -56,7 +56,7 @@ public class OrderEndpoint {
 The sender of the request is the sender of the command or query that the endpoint sends, so a `Sender` or `UserId`
 parameter in `@Apply` or a rule gets the user of the request.
 
-## What the caller gets
+## Responses
 
 | What happens | Status |
 | --- | --- |
@@ -72,7 +72,7 @@ parameter in `@Apply` or a rule gets the user of the request.
 An endpoint does not catch these errors or translate them. The message of a functional error goes to the caller.
 A technical error gives only `An unexpected error occurred.`, so nothing of the inside leaks out.
 
-## More possibilities
+## Other options
 
 | Need | Use |
 | --- | --- |
@@ -84,7 +84,7 @@ A technical error gives only `An unexpected error occurred.`, so nothing of the 
 | An open connection to the browser | `@SocketEndpoint`; see `/docs/sdk/manuals/websocket` |
 | A parameter that must be there or have a form | A constraint on it: `@QueryParam @NotBlank String term` |
 
-## In a test
+## Testing
 
 ```java
 TestFixture.create(new OrderEndpoint())

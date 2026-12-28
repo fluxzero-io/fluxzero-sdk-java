@@ -17,7 +17,7 @@ command or on the Model is enough for most cases.
 | One error that comes before the others | `priority` |
 | Know whether a command is allowed, without executing it | `Fluxzero.assertLegal(command)` |
 
-## A rule about the result
+## Rules on the new state
 
 By default a rule sees the Model as it is before the command. With `afterHandler = true` it sees the Model as it
 will be after `@Apply`. When the rule refuses, nothing is stored.
@@ -42,7 +42,7 @@ When an `@InterceptApply` splits a command, this rule sees the state after the l
 changed by `+95` and then by `-10` ends at 95 and is allowed. Without `afterHandler` the rule of the second part
 sees 105 and refuses.
 
-## A rule on a field
+## Rules on a field
 
 The rules are `@AssertLegal` methods in the class of the value. They run for every command that has such a field
 with `@AssertLegal` on it. A field that is `null` is skipped.
@@ -65,7 +65,7 @@ public record DeliveryAddress(String street, String country) {
 }
 ```
 
-## A rule on a returned value
+## Rules on a returned object
 
 A rule method can return an object. The `@AssertLegal` methods of that object are then checked. Of a collection
 every element is checked; `null` is skipped.
@@ -88,7 +88,7 @@ public record Discount(String code, boolean withdrawn) {
 }
 ```
 
-## A child that ignores the rules of its parent
+## Exclude a child from the rules of its parent
 
 A rule with `cascade = true` on a Model also guards the Models below it. There are two ways out. Rules in the
 command and on the child itself still run.
@@ -113,7 +113,7 @@ public record AddTrackingCode(ShipmentId shipmentId, String trackingCode) {
 }
 ```
 
-## The order of rules
+## Rule order
 
 The first rule that throws decides the error. A rule with a higher `priority` runs first. With the same priority,
 rules with `cascade = true` run first, then the rules in the command, then the other rules on the Model. Use
@@ -128,7 +128,7 @@ void assertCouponExists(@Nullable Coupon coupon) {
 }
 ```
 
-## Check a command without executing it
+## Check a command with `Fluxzero.assertLegal`
 
 ```java
 Fluxzero.assertLegal(new ShipOrder(shipmentId, orderId, carrier));

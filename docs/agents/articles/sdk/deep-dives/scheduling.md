@@ -15,7 +15,7 @@ This article has the less common forms of delayed and repeating work. Start with
 | Run again, or at another moment, from the handler | The value that a `@HandleSchedule` method returns |
 | Repeating work that differs per environment | A property in `cron` |
 
-## More about deadlines
+## Deadline options
 
 **A cron expression.** The deadline is the first moment that matches after the change. It fires once. The time zone
 is UTC unless `timeZone` names another.
@@ -54,7 +54,7 @@ these parameters only when the decision needs them; one change of a parent with 
 that nothing sets it again, until the method returns `null` first and a payload later. A changed cron property, or a
 new `@Deadline` on an existing Model, has effect only when a Model changes.
 
-## A schedule by hand that ends with a Model
+## Cancel a schedule when a Model is deleted
 
 `@Parent` on the ID in the payload cancels the schedule when that Model is deleted. The Model must exist when the
 work is scheduled.
@@ -70,7 +70,7 @@ public record SendSurvey(@Parent OrderId orderId) {
 
 A change of the Model does not cancel it. When the work depends on the state of the Model, use `@Deadline`.
 
-## What a schedule handler returns
+## Return values of `@HandleSchedule`
 
 The value that a `@HandleSchedule` method returns decides what happens next:
 
@@ -104,7 +104,7 @@ public class Exports {
 `Fluxzero.schedule(new CheckExport(exportId, 1), Duration.ofMinutes(10))` starts it; it then runs every 10 minutes, at
 most five times. In a stateful handler these values do not change the stored instance.
 
-## More about repeating work
+## Periodic options
 
 | Need | Use |
 | --- | --- |
@@ -123,7 +123,7 @@ public record RefreshRates() {
 
 A handler that fails twice at the start runs after 10, 11, 12 and 22 minutes.
 
-## In a test
+## Testing
 
 `whenTimeElapses` also runs every periodic schedule that became due. To keep one out of a test, take its cron from a
 property and switch it off there:

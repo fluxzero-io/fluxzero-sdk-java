@@ -1,4 +1,4 @@
-# Add behavior around every message
+# Interceptors
 
 `io.fluxzero.sdk.publishing.DispatchInterceptor`, `io.fluxzero.sdk.tracking.handling.HandlerInterceptor`
 
@@ -9,7 +9,7 @@ time that each handler takes, a check before anything leaves the application. Wr
 forgotten in one of them. An interceptor adds it in one place: a dispatch interceptor around every message that
 is sent, a handler interceptor around every handler that runs.
 
-## Add something to every sent message
+## Dispatch interceptor
 
 ```java
 public class ChannelInterceptor implements DispatchInterceptor {
@@ -31,7 +31,7 @@ including the events that a Model stores. A handler reads the value with a `Meta
 | Returns `null` | Nothing is sent and the sender gets no error; a sender that waits gets `null` |
 | Throws an exception | Nothing is sent and the sender gets the exception |
 
-## Measure every handler
+## Handler interceptor
 
 ```java
 public class Timing implements HandlerInterceptor {
@@ -53,7 +53,7 @@ public class Timing implements HandlerInterceptor {
 `next.apply(message)` runs the handler. Not calling it skips the handler: what the interceptor returns is then the
 result. An exception from the interceptor reaches the sender like an exception from the handler.
 
-## Register
+## Registration
 
 | Scope | How |
 | --- | --- |

@@ -13,7 +13,7 @@ This article has the less common forms of an ID. Start with `/docs/sdk/manuals/i
 | A field that points to Models of several types | `Id<?>` |
 | Several second identifiers, or one that can clash | `@Alias` on a list; `@Alias(prefix = "legacy-")` |
 
-## An ID that is unique only below its owner
+## Parent-scoped IDs
 
 ```java
 @Model
@@ -38,7 +38,7 @@ Note note = Fluxzero.loadGraph(orderId).find(noteId, Note.class).map(Graph::get)
 
 The owner is part of the stored ID. Do not use this for a child that can move to another owner.
 
-## One companion per owner
+## One-to-one Models
 
 A Model that exists at most once for each owner needs no ID of its own. It uses the ID of the owner, with a prefix to
 keep the two apart:
@@ -64,7 +64,7 @@ create is refused with `ID 'o1' is already used by an order.`
 | In a command with the `OrderId`, and in its rules | An `OrderProgress` parameter |
 | By ID | `Fluxzero.loadModel(orderId, OrderProgress.class).get()` |
 
-## A field that points to several types
+## References to several Model types
 
 ```java
 @Model
@@ -82,7 +82,7 @@ comes back as the same ID class, and `Fluxzero.loadModel(comment.subject()).get(
 `name` is the stored name of the Model. An owner of several types works the same way; see
 `/docs/sdk/deep-dives/parent`.
 
-## More about aliases
+## Alias options
 
 ```java
 @Model

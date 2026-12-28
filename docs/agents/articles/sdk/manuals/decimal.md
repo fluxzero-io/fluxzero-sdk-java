@@ -1,4 +1,4 @@
-# Money and other exact decimal values
+# Decimal
 
 `io.fluxzero.common.Decimal`
 

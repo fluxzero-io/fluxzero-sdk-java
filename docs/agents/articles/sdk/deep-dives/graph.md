@@ -14,7 +14,7 @@ This article has the less common forms of a graph. Start with `/docs/sdk/manuals
 | See what a move or a deletion did | A handler with only a `Graph<T>`, and `previous()` |
 | The newest state in a handler of an older event | `graph.current()` |
 
-## A field that comes from another Model
+## Computed fields with `@GraphProperty`
 
 ```java
 @Model
@@ -72,7 +72,7 @@ The examples start with an order that has shipments, and shipments that have par
 They change only what is returned. To hide data from a user, use `@FilterContent`; see
 `/docs/sdk/manuals/filter-content`.
 
-## What a handler of every change gets
+## Values in a `Graph<T>` event handler
 
 An `@HandleEvent` method with only a `Graph<Order>` is called for every change of an order and of the Models below
 it. It may also take the `Metadata` or the `Message`.
@@ -95,7 +95,7 @@ void handle(DeleteOrder event, Graph<Order> order) {
 }
 ```
 
-## The moment that a graph shows
+## Point in time of a graph
 
 | Where the graph comes from | It shows |
 | --- | --- |

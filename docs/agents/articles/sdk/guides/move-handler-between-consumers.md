@@ -15,7 +15,7 @@ The move is done at a fixed index: the old consumer handles everything before it
 from it. Only the handler class that moves changes. The example has two handlers of events, `OrderIndex` and
 `CustomerIndex`.
 
-## 1. Split: give one handler a consumer of its own
+## 1. Split: move one handler to its own consumer
 
 `OrderIndex` and `CustomerIndex` have no `@Consumer`, so they share the consumer of their package:
 
@@ -54,7 +54,7 @@ public class CustomerIndex {
   log, and the events before the index that were not handled yet are never handled.
 - `customer-index` is a name that was not used before.
 
-## 2. Merge: bring a handler back into the shared consumer
+## 2. Merge: move a handler to the shared consumer
 
 `OrderIndex` has `@Consumer(name = "order-index")` and must go back to the consumer of its package. Add the index
 to the annotation it has:
@@ -77,7 +77,7 @@ public class OrderIndex {
 - **`exclusiveAfterMaxIndex = false` is needed.** Without it the events from the index are not handled at all.
 - Do the same for every handler that moves.
 
-## 3. Roll out, and clean up later
+## 3. Deploy and remove the temporary settings
 
 1. Deploy as usual; no downtime is needed. Before the moment of the index, old and new instances do the same:
    the old consumer handles the handler.
@@ -88,7 +88,7 @@ public class OrderIndex {
    `exclusiveBeforeMinIndex` and the constant; `@Consumer(name = "customer-index")` stays. After a merge, remove
    the `@Consumer` annotation and the constant.
 
-## A consumer that is set on the builder
+## Consumers configured on the builder
 
 The same settings exist on `ConsumerConfiguration`, for an application that sets its consumers on the builder
 instead of with `@Consumer`. Two things are different there:
@@ -134,7 +134,7 @@ fixture.givenEvents(beforeTheIndex)
 Both events must have their effect, each one time. To see which consumer handled a message, read
 `Tracker.current()` in the handler.
 
-## Keep in mind
+## Notes
 
 - **One annotation is the whole move.** Do not add the handler to the old consumer by hand, and do not make a
   second handler class; the handler is still in its old consumer.

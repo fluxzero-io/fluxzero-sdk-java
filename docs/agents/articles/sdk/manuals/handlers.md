@@ -14,7 +14,7 @@ A handler class is a plain class with handler methods; in a Spring application i
 that is needed to register it. It holds no data between messages; a handler that has to remember something is a
 `@Stateful` handler.
 
-## React after something happened
+## Event handlers
 
 ```java
 public class OrderNotifier {
@@ -45,7 +45,7 @@ reaction that needs the result of another reaction handles the event that the ot
 Within one class only the most specific method is called: with a method for `OrderEvent` and one for
 `MarkOrderPaid`, a `MarkOrderPaid` goes to the second only.
 
-## A command that does not change a Model
+## Commands that do not change a Model
 
 ```java
 public record SendReceipt(@NotNull OrderId orderId, @NotBlank @Email String email) implements Request<String> {
@@ -75,7 +75,7 @@ method runs. A command that is handled this way is not an event afterwards; only
 The command goes through the command log to the application that has the handler, like a query to a handler
 class; see `/docs/sdk/manuals/queries`.
 
-## Where the handler lives
+## Handler location
 
 | The handler is | Use it when |
 | --- | --- |
@@ -84,7 +84,7 @@ class; see `/docs/sdk/manuals/queries`.
 | A method in a handler class | The work needs a client, a setting or another object, or follows an event |
 | A handler class that calls `Fluxzero.assertAndApply(command)` | The command changes a Model and has to do something around it; see `/docs/sdk/manuals/apply` |
 
-## A handler that runs a second time
+## Repeated handling
 
 A message is normally handled once. After a crash in the middle of the work, or when the past is handled again, a
 handler gets the same message a second time. Do not keep a list of handled messages. Let the thing that is changed

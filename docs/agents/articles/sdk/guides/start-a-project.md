@@ -45,7 +45,7 @@ before the first build:
 Use `./gradlew --version` in a Gradle project. Install the missing JDK; do not lower the version in the project. Use
 the wrappers of the project, not a Maven or Gradle of the machine.
 
-## 3. What the starter gives you
+## 3. Contents of the starter
 
 | Part | What it is |
 | --- | --- |
@@ -61,7 +61,7 @@ the wrappers of the project, not a Maven or Gradle of the machine.
 Keep `fluxzero.defaults.version` as it is. It fixes the standard behavior of the SDK for this application, also
 after an upgrade of the SDK.
 
-## 4. Build on the starter
+## 4. Extend the starter
 
 Read `/docs/sdk/essentials`, then:
 
@@ -81,7 +81,7 @@ tests every change, so do not run the build yourself next to it.
 
 Without the local environment, for example in CI, the same check is `./mvnw test` or `./gradlew test`.
 
-## Keep in mind
+## Notes
 
 - **The SDK version comes from the starter.** Keep it, and read the documentation of that version. Upgrade only
   when the task asks for it.

@@ -1,4 +1,4 @@
-# What a method can receive
+# Method parameters
 
 ## Purpose
 
@@ -13,7 +13,7 @@ String handle(SendReceipt command, Order order, UserId senderId, Instant timesta
 }
 ```
 
-## What is available
+## Available parameters
 
 | Need | Parameter |
 | --- | --- |
@@ -31,7 +31,7 @@ String handle(SendReceipt command, Order order, UserId senderId, Instant timesta
 
 The order of the parameters is free.
 
-## Per kind of method
+## Differences per kind of method
 
 | | Handler class | In the payload | `@Apply` | `@AssertLegal` |
 | --- | --- | --- | --- | --- |
@@ -44,7 +44,7 @@ A parameter of a Model type that cannot be filled in is treated differently by e
 - a handler of a command, query or web request refuses with `Not found`;
 - with `@Nullable`, each of them is called with `null`.
 
-## Extra data with a message
+## Metadata
 
 ```java
 Fluxzero.sendCommandAndWait(new Message(new SendReceipt(orderId, email), Metadata.of("channel", "web")));

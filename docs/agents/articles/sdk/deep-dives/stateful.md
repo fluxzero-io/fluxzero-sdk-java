@@ -12,7 +12,7 @@ This article has the less common forms of a stateful handler. Start with `/docs/
 | Parts of a process that handle messages themselves | `@Member` |
 | Ask again until an outside system is ready | A `@HandleSchedule` method that returns a `Duration` |
 
-## What a method returns
+## Return values
 
 | The method returns | The stored instance |
 | --- | --- |
@@ -22,7 +22,7 @@ This article has the less common forms of a stateful handler. Start with `/docs/
 | `null`, from a method that returns the stateful type | Is deleted |
 | Nothing (`void`), or another type such as `Duration` | Stays as it was |
 
-## Parts that handle messages
+## `@Member` parts
 
 A process can have parts that each follow their own messages. Put them in a `@Member` field. A part has an ID and
 handler methods of its own, and is stored in the process.
@@ -57,7 +57,7 @@ public record Stage(@EntityId String stageId, boolean finished) {
 `StageAdded` has a `releaseId` and a `stageId`: the first finds the process, the second becomes the ID of the part.
 `StageFinished` needs only the `stageId`. What a method of a part returns replaces that part; `null` removes it.
 
-## Ask again until it is ready
+## Polling
 
 A `@HandleSchedule` method that returns a `Duration` runs again after that time. `null` ends the repetition; the
 instance stays, because the method does not return the stateful type.

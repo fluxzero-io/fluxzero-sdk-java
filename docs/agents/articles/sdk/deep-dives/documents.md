@@ -1,4 +1,4 @@
-# Search collections in depth
+# Documents in depth
 
 `io.fluxzero.sdk.persisting.search.IndexOperation`, `io.fluxzero.sdk.persisting.search.BulkUpdateBuilder`,
 `io.fluxzero.sdk.tracking.handling.HandleDocument`
@@ -17,7 +17,7 @@ This article has the less common ways to store, read and delete documents in a c
 | Keep one field of a nested object in or out of the search | `@SearchExclude` and `@SearchInclude` |
 | Store something with the document that is not in the class | `addMetadata` |
 
-## Many documents at once
+## Bulk updates
 
 `Fluxzero.index(notes)` stores every element of a collection. To combine storing and deleting:
 
@@ -48,7 +48,7 @@ public class ReleaseNoteCleanup {
 Several documents by their IDs: `Fluxzero.getDocuments(ids, ReleaseNote.class)`. A document that does not exist is
 left out, and the order is not the order of the IDs.
 
-## Documents that disappear by themselves
+## Retention
 
 ```java
 @Searchable(collection = "import-log", timestampPath = "importedAt", retention = "P90D")
@@ -68,7 +68,7 @@ fixture.givenCommands("/imports/import-prices.json")
         .expectResult(List.of());
 ```
 
-## A period
+## Documents with a start and end time
 
 ```java
 @Searchable(collection = "offers", timestampPath = "from", endPath = "until")
@@ -84,7 +84,7 @@ public record Offer(@EntityId String offerId, Instant from, Instant until) {
 
 An offer without `until` has no end, so every `since` finds it. A document without any time matches all three.
 
-## Fields in and out of the search
+## `@SearchExclude` and `@SearchInclude`
 
 `@SearchExclude` keeps a field in the document but out of the search. On a field with a nested object it takes out
 everything below it. To keep one field findable, put `@SearchExclude` on the nested class and `@SearchInclude` on
@@ -98,7 +98,7 @@ public record Reviewer(@SearchInclude String name, String email) {
 
 A search for the name finds the document, a search for the email address does not.
 
-## Metadata on a document
+## Document metadata
 
 ```java
 Fluxzero.prepareIndex(note).addMetadata("source", "erp").index();
@@ -109,7 +109,7 @@ List<ReleaseNote> imported = Fluxzero.search(ReleaseNote.class).matchMetadata("s
 A `@HandleDocument` method gets it as a `Metadata` parameter. Storing the document again without metadata removes it.
 Prefer a field in the class; metadata is for what the class cannot have.
 
-## What a document handler gets
+## `@HandleDocument` behavior
 
 - **Only the latest version is certain.** A handler skips versions of a document that were replaced before it read
   them. For work that must see every change, handle the event that led to it.

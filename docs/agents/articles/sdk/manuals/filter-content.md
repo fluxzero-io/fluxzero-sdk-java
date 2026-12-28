@@ -1,4 +1,4 @@
-# Show each user what they may see
+# @FilterContent
 
 `io.fluxzero.sdk.common.serialization.FilterContent`
 
@@ -8,7 +8,7 @@ Different users may see different parts of the same data: a customer their own i
 with the internal notes. `@FilterContent` puts that decision on the type that is shown, once. Every query that
 returns the type then gives each user their own view, and no query has to repeat the rule.
 
-## A type that filters itself
+## Filter method on the type
 
 ```java
 @With

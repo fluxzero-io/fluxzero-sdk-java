@@ -39,7 +39,7 @@ the ID of the application:
 | `POST /auth/{applicationId}/logout` | Ends the session |
 | `GET /auth/{applicationId}/client.js` | A small script for the frontend |
 
-## 2. Map the person to a user of the application
+## 2. Map the identity to an application user
 
 ```java
 public class AppOidcUserMapper implements FluxzeroOidcUserMapper {
@@ -63,7 +63,7 @@ com.example.shop.authentication.AppOidcUserMapper
 - Return `null` to refuse the person.
 - The mapper runs for every web request, so a changed role counts from the next request on.
 
-## 3. Create the user of the application
+## 3. Create the application user
 
 Signing in does not create a user. Choose when a user comes into being: an administrator creates or invites the
 user, or a person registers. The starter creates a user without a role at the first sign-in; keep that only when
@@ -74,7 +74,7 @@ anyone who can sign in may have an account.
 `@RequiresUser` on the root package asks for a signed-in user everywhere. Open single endpoints with
 `@NoUserRequired`. Roles are in `/docs/sdk/manuals/authorization`.
 
-## 5. What the page still does
+## 5. Use `client.js` in the frontend
 
 The page holds no token and does not talk to the identity provider. Two things are left to it, and the script
 `client.js` of the library does both:
@@ -110,7 +110,7 @@ Test the rules of the application without signing in, with the user as part of t
 fixture.whenGetByUser("alice", "/api/orders/o1").expectResult("/orders/order-o1.json");
 ```
 
-## Keep in mind
+## Notes
 
 - **A test with `...ByUser` does not test the sign-in.** It names the user directly. Keep one test that goes
   through the session cookie, as `SenderProviderTest` does.

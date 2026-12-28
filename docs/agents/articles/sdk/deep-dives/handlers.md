@@ -15,7 +15,7 @@ This article has the less common situations around handlers. Start with `/docs/s
 | A result that comes later | Return a `CompletableFuture` |
 | Wait until a message is stored, or wait for less | A `Guarantee` when sending |
 
-## A handler that runs a second time
+## Repeated handling
 
 After a crash in the middle of the work, or during a replay, a handler gets the same message again.
 
@@ -53,7 +53,7 @@ void handle(RequestRefund event) {
 }
 ```
 
-## Several handlers for one command
+## Multiple handlers for one command
 
 Every handler class that has a method for the command runs. The sender gets the first answer; an error is an answer
 too. The other answers are ignored. So let one class answer and make the others passive:
@@ -81,7 +81,7 @@ sender gets no answer.
 Test several handler classes with `TestFixture.createAsync()`. With `TestFixture.create()` only the first class that
 answers runs, besides the passive ones.
 
-## A passive handler
+## Passive handlers
 
 A passive handler sends no answer. When no other handler answers either, `sendCommandAndWait` ends in a timeout, and
 so does `whenCommand` in a test. Send such a command without waiting:
@@ -91,7 +91,7 @@ fixture.whenExecuting(fluxzero -> Fluxzero.sendAndForgetCommand(new SendReceipt(
         .expectMetrics(ReceiptRequested.class);
 ```
 
-## A result that comes later
+## Asynchronous results
 
 Return a `CompletableFuture` when the result comes from work that is still running. The sender gets its value, or
 its error.
@@ -111,7 +111,7 @@ When another thread completes the future, test with `TestFixture.createAsync()`.
 for it; the test fails with `did not receive a dispatch result in time`. The example above works in both, because the
 test answers the web request itself.
 
-## How certain a sent message is
+## Delivery guarantees
 
 By default a message is stored before the work that sent it counts as done. When a handler sends a message, its
 consumer continues only after that message is stored. After a crash before that point the handler runs again, so no

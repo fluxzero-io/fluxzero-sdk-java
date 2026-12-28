@@ -43,7 +43,7 @@ the fields in `@Apply`.
 
 The ID of the Model that a command is about always gets `@NotNull`.
 
-## A check over several fields
+## Checks on several fields
 
 ```java
 public record DeliveryWindow(@NotNull LocalDate from, @NotNull LocalDate until) {
@@ -58,7 +58,7 @@ The annotation decides; the method needs no special name. The constraints on the
 method uses both dates without a `null` check, and a missing date is reported once. The message is what the user
 gets; for a message that depends on the values see `/docs/sdk/manuals/constraints`.
 
-## Where the constraints go
+## Constraint placement
 
 Put the constraints of descriptive data on the value that holds it, such as `OrderDetails`. Every command that
 carries the value then checks it. The command itself only has what is its own:

@@ -8,7 +8,7 @@ proves itself with a signature over the body, and the caller uses its own identi
 thing twice. The steps below build the endpoint, link the caller's identifier to the application's own, and test
 both. The example is a payment provider, PSP for short, that confirms a payment.
 
-## 1. An open endpoint that publishes what the other system says
+## 1. Publish the webhook as an event
 
 ```java
 public class PspWebhook {
@@ -34,7 +34,7 @@ public class PspWebhook {
 The endpoint only records the fact, as an event in the words of the other system. It does not look for the Model
 that the fact is about.
 
-## 2. A process that knows both identifiers
+## 2. Match the event to a `@Stateful` process
 
 The other system names its own reference, not the ID of a Model. A `@Stateful` process that started the work at
 the other system holds both, and turns the event into a command:
@@ -65,7 +65,7 @@ Wait for the command. When it fails, the method fails and the process is not del
 lost: a later delivery reaches the process again. The caller has had its success status by then and does not know
 of the failure; see `/docs/sdk/manuals/errors` for repairing it.
 
-## 3. A delivery that comes twice
+## 3. Duplicate deliveries
 
 Nothing to build. The process returns `null` after the confirmation is handled and is deleted, so a second one
 reaches no instance: no command, no error, and the caller gets a success status again. The same holds for a reference
@@ -92,9 +92,9 @@ fixture.whenWebRequestByUser(null, requestWithWrongSignature)
 Build the request with `WebRequest.post("/webhooks/psp").payload(body).header("X-Signature", ...).build()`, with
 the body as a string. Send it without a user, as the other system does.
 
-## When the other system names the ID of a Model
+## Webhooks that contain a Model ID
 
-Then no process is needed, and the endpoint sends the command itself:
+When the webhook has the ID of a Model, no process is needed. The endpoint sends the command itself:
 
 ```java
 Fluxzero.sendCommandAndWait(new Message(new MarkInvoicePaid(invoiceId, reference)).addUser(Sender.system));

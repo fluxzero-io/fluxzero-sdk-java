@@ -1,4 +1,4 @@
-# Two commands on the same Model at the same time
+# Concurrent commands on a Model
 
 `io.fluxzero.common.api.modeling.ModelConflictPolicy`, `io.fluxzero.sdk.persisting.eventsourcing.Apply#conflictPolicy`,
 `io.fluxzero.sdk.modeling.Model#conflictPolicy`, `io.fluxzero.sdk.modeling.ModelCommitConflictException`
@@ -9,13 +9,13 @@ Two commands can read the same Model before either of them is stored. Fluxzero n
 stored, and by default runs that command again on the new state. You write no lock and no version check. Read this
 article when a command must fail instead, or when a rule runs again more often than you want.
 
-## When it happens
+## When commands conflict
 
-Seldom, for a command that is sent. A command that changes one Model gets the ID of that Model as its routing key
-without anything, so the commands for one Model are handled one after another and cannot overtake each other. See
+Commands that are sent and change one Model seldom conflict. The ID of the Model is their routing key by default, so
+the commands for one Model are handled one after another and cannot overtake each other. See
 `/docs/sdk/manuals/routing-key`.
 
-Two commands do meet in these cases:
+Two commands can conflict in these cases:
 
 - A command with `@Apply` methods for several Models has no Model ID as its key. Two such commands that touch the
   same Model can be handled at the same moment.
@@ -23,7 +23,7 @@ Two commands do meet in these cases:
   the Model.
 - A rule that reads another Model, such as the owner or the children, depends on commands for that other Model.
 
-## What happens then
+## Default conflict handling
 
 ```java
 public record ChangeOrderDetails(@NotNull OrderId orderId, @NotNull @Valid OrderDetails details) {
@@ -54,7 +54,7 @@ a cancelled order and refuses the command. Without the second run the details of
 Because these methods can run more than once, they send no email, make no web request and schedule nothing. Do that
 in an event handler, see `/docs/sdk/manuals/handlers`.
 
-## Choose another policy
+## Conflict policies
 
 | Policy | When another command came first |
 | --- | --- |
@@ -78,7 +78,7 @@ Use `FAIL` when the user must look at the new state before trying again. Use `AC
 command cannot become false through another command, for example a counter: with `ACCEPT` a rule that passed on the
 old state is not checked on the new one.
 
-## What counts as read
+## Read dependencies
 
 A command runs again only when something it read was changed. What a rule or `@Apply` takes decides that.
 

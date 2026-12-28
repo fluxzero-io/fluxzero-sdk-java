@@ -11,7 +11,7 @@ history. The owner has no list of its children, so adding a child never changes 
 It is not for a value without identity of its own, such as an address (a field of the Model), and not for a plain
 reference to another Model that says nothing about belonging (a typed ID field without `@Parent`).
 
-## A child
+## Define a child
 
 ```java
 @Model
@@ -49,7 +49,7 @@ public record GetShipments(@NotNull OrderId orderId) implements Request<List<Shi
 By default the owner does not have to exist when a child is created. Use `required = true` when it must; see
 "Rules on the relation".
 
-## The owner with its children as one document
+## Parent and children as one document
 
 Add `pathInParent` only when the owner is returned or searched together with its children as one nested document.
 It names the list under which the children appear.
@@ -70,7 +70,7 @@ A query that returns `Fluxzero.loadGraph(orderId)` then gives the order with its
 Children without `pathInParent` are not in that document. Reading the children with `childModels`, taking the
 owner as parameter and deleting together work without it.
 
-## Several owners
+## Several parents
 
 A Model can have more than one `@Parent`. With `deleteOnParentDeletion = false` the child stays when that owner is
 deleted. An order line belongs to its order, and also points to a product that can disappear from the catalogue:
@@ -95,7 +95,7 @@ public record MoveShipment(@NotNull ShipmentId shipmentId, @NotNull OrderId toOr
 }
 ```
 
-## Rules on the relation
+## Relation constraints
 
 These need no `@AssertLegal`. A refused command gets the error in the last column; a test expects it like any other
 error: `expectExceptionalResult(ModelErrors.parentNotFound(Order.class))`.

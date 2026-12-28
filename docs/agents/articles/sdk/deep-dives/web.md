@@ -52,7 +52,7 @@ The `/` at the start of a value in `@HandleGet` has no such effect; `"/latest"` 
 | `/files/*` | Everything below `/files` |
 | `{"/current", "/latest"}` | Both paths |
 
-## Other places to read from
+## Other parameter sources
 
 | Need | Parameter |
 | --- | --- |
@@ -62,7 +62,7 @@ The `/` at the start of a value in `@HandleGet` has no such effect; `"/latest"` 
 | One field of a JSON body | `@BodyParam String name`; `null` when the field is missing |
 | A field of a form | `@FormParam String label` |
 
-## Receive a file
+## File upload
 
 ```java
 @HandlePost("/{orderId}/photos")
@@ -75,7 +75,7 @@ The caller sends a form with `multipart/form-data`. `WebFormPart` also has `getC
 `getInputStream()`. The bytes in a command stay in the message log. For large files or files that must be deleted
 later, store the file elsewhere and put only its location in the command.
 
-## Let the caller download a file
+## File download
 
 ```java
 @HandleGet("/export.csv")
@@ -92,7 +92,7 @@ WebResponse export() {
 Without a `WebResponse`, a `String` is sent as `text/plain`, a `byte[]` as `application/octet-stream`, and any
 other object as JSON.
 
-## A stricter body
+## Strict body binding
 
 By default an unknown field is ignored, `"2"` is accepted for a number, and the last value counts when a field occurs
 twice.

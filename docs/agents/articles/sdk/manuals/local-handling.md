@@ -1,4 +1,4 @@
-# Handle a message where it is sent
+# Local handling
 
 `io.fluxzero.sdk.tracking.handling.LocalHandler`
 
@@ -9,7 +9,7 @@ also be handled where it is sent: in the thread of the sender, without being sto
 handles itself does, such as a query or a command that calls another system. `@LocalHandler` makes other handlers
 local and sets how local handling behaves.
 
-## A payload that handles itself
+## Self-handling payloads
 
 ```java
 public record RequestShipment(@NotNull OrderId orderId) implements Request<ShipmentId> {
@@ -32,13 +32,13 @@ handler class with a `@HandleCommand` method for `RequestShipment` does not get 
 | Measure how long local handling takes | `@LocalHandler(logMetrics = true)` |
 | Work at a later moment, handled locally | A schedule that handles itself |
 
-## A handler class that is local
+## Local handler classes
 
 `@LocalHandler` on a handler class lets it handle in the thread of the sender, and the message is not stored. On a
 package it applies to every handler class in it, and on a method only to that method. For a query that is answered
 often from what the application already holds, see `/docs/sdk/manuals/queries`.
 
-## Settings for local handling
+## Logging and metrics of local handling
 
 ```java
 @LocalHandler(logMessage = true)
@@ -55,7 +55,7 @@ settings. With `logMessage = true` the command is handled locally and stored as 
 command get it too. With `logMetrics = true` every handling publishes a `HandleMessageEvent` metric with its
 duration; local handling publishes no metrics otherwise.
 
-## A schedule that handles itself
+## Self-handling schedules
 
 ```java
 public record ExpireQuote(@NotNull QuoteId quoteId) {

@@ -1,4 +1,4 @@
-# Read configuration values
+# Configuration values
 
 `io.fluxzero.sdk.configuration.ApplicationProperties`
 
@@ -26,7 +26,7 @@ int maxItems = ApplicationProperties.getIntegerProperty("shop.max-items", 50);
 The property `partner.base-url` is set in `application.properties`, or as the environment variable
 `PARTNER_BASE_URL`. An environment variable wins over a system property, and both win over the properties files.
 
-## In a test
+## Testing
 
 ```java
 TestFixture.create(new Greeter())

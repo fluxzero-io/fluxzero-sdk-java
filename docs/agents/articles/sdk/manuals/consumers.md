@@ -1,4 +1,4 @@
-# Give handlers their own consumer
+# Consumers
 
 `io.fluxzero.sdk.tracking.Consumer`
 
@@ -8,7 +8,7 @@ A consumer reads a message log and remembers how far it is. Handlers get their m
 Fluxzero gives every handler class one without any code. `@Consumer` is for a handler class that needs something
 of its own: its own pace, more threads, another reaction to a failure, or a start at the beginning of the log.
 
-## A consumer of its own
+## Assign a consumer
 
 ```java
 @Consumer(name = "shipping-mails", threads = 2)
@@ -33,7 +33,7 @@ classes of one package share a consumer per kind of message.
 | Handle messages that are already in the log | A new name and `minIndex = 0` |
 | Another order, a part of the log, or waiting for a returned future | See `/docs/sdk/deep-dives/consumers` |
 
-## Handle the past again
+## Replay old messages
 
 ```java
 @Consumer(name = "order-statistics-v2", minIndex = 0)
@@ -49,7 +49,7 @@ A consumer with a new name starts at the end of the log and only gets what comes
 start at the beginning of the retained log. This is how a new view is filled, and how a changed handler is run
 again: give it a new name.
 
-## When a handler fails
+## Error handling
 
 | `errorHandler` | What it does |
 | --- | --- |

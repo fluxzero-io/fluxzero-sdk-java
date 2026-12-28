@@ -1,4 +1,4 @@
-# Test data in JSON files
+# JSON test files
 
 `io.fluxzero.sdk.test.TestFixture`
 
@@ -8,7 +8,7 @@ A test gives messages and expects messages. Written as JSON files, they show wha
 gets, they can be read without the Java classes, and the same file serves as input in one test and as expected
 output in another. A change of a class that breaks the shape of its JSON then fails a test.
 
-## A file for what is given and expected
+## Input and expected output
 
 `src/test/resources/catalog/add-product.json`:
 
@@ -41,7 +41,7 @@ does, and otherwise the full name.
 
 A small query, such as one ID, may use its constructor: `whenQuery(new GetProduct(productId))` reads better.
 
-## A file that differs in a few fields
+## Variants with `@extends`
 
 ```json
 {

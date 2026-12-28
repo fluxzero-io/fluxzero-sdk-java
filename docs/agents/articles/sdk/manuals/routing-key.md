@@ -1,4 +1,4 @@
-# Handle messages about one thing in order
+# @RoutingKey
 
 `io.fluxzero.sdk.publishing.routing.RoutingKey`
 
@@ -11,7 +11,7 @@ messages about one thing are handled in the order they were sent.
 The commands and events of a Model get the Model ID as their key without anything. `@RoutingKey` gives other
 messages a key.
 
-## A key on a field
+## Routing key on a field
 
 ```java
 public record StockMoved(@RoutingKey String sku, int quantity) {

@@ -1,4 +1,4 @@
-# Keep a browser up to date over a WebSocket
+# WebSocket endpoints
 
 `io.fluxzero.sdk.web.SocketEndpoint`
 
@@ -8,7 +8,7 @@ A page that must show a change at once, without asking again, keeps a connection
 `@SocketEndpoint` is the handler for such connections. Fluxzero makes one instance per open connection, lets it
 handle the messages of the browser, and lets it handle other messages like any handler, so it can pass changes on.
 
-## An endpoint that passes every change on
+## Send every change
 
 ```java
 @SocketEndpoint
@@ -44,7 +44,7 @@ endpoint needs that: a connection lives in one instance, and with `@HandleEvent`
 | Handle a message of the browser | `@HandleSocketMessage`; what the method returns is sent back |
 | Do something when the connection closes | `@HandleSocketClose` |
 
-## Only the connections that it concerns
+## Filter changes per connection
 
 ```java
 @SocketEndpoint
@@ -67,7 +67,7 @@ A field with `@Association` works as in a stateful handler: a change reaches onl
 has the ID of the Model that changed. The page gets the current state when it connects and every later state
 after that. See `/docs/sdk/manuals/stateful`.
 
-## In a test
+## Testing
 
 ```java
 WebRequest open = WebRequest.builder().method(HttpRequestMethod.WS_OPEN).url("/products/live")

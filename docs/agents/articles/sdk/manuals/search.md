@@ -8,7 +8,7 @@ Search finds Models and stateful handlers by their content: by text, by a field,
 Loading by ID gives one Model; search gives the list. A search is written inside a query, and all filtering,
 sorting and counting is done by the search, not in Java afterwards.
 
-## Make a Model findable
+## Searchable Models
 
 ```java
 @Model(searchable = true)
@@ -22,7 +22,7 @@ public record Order(@EntityId OrderId orderId, UserId customerId, OrderDetails d
 A child Model is searchable through its parent when its `@Parent` gives the place in the parent:
 `@Parent(pathInParent = "shipments")`. It then needs no `searchable = true` of its own.
 
-## A search in a query
+## Search in a query
 
 ```java
 public record FindOrders(String term, OrderStatus status, Integer page) implements Request<List<Order>> {
@@ -61,7 +61,7 @@ A constraint with a `null` value is left out, so optional filters need no `if`.
 
 Always give `fetch` a maximum, or go through all results with `stream()`.
 
-## A root with its children
+## Graph search
 
 ```java
 public record FindOrdersByCarrier(@NotBlank String carrier) implements Request<List<Graph<Order>>> {

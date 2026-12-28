@@ -16,7 +16,7 @@ shape. Use it for a reader outside the application that was built for that shape
 
 Fluxzero never downcasts by itself. Data is always stored in the current shape.
 
-## An old version of an API
+## Old API versions
 
 `ProductView` had a `price` that was a number. It became an amount with a currency, and the class got revision 1.
 The downcaster describes the way back:
@@ -59,7 +59,7 @@ public class ProductEndpoint {
 the path. With a later revision 2 only a second method is added, `revision = 2`; the call with `0` then goes through
 both.
 
-## A list
+## Lists and nested values
 
 `downcast` looks only at the value itself. Downcast each element:
 
@@ -75,7 +75,7 @@ List<Object> getAllRevision0() {
 The same goes for a value inside another one. When `Catalog` has a list of `ProductView`, `Catalog` itself needs a
 revision and a downcaster that changes the list.
 
-## A message to a partner
+## Requests to external systems
 
 ```java
 @HandleEvent
@@ -86,7 +86,7 @@ void on(PriceChanged event) {
 }
 ```
 
-## The old shape as input
+## Input in the old shape
 
 A web request has no revision, so an upcaster does not see its body. Give the old endpoint a record with the old
 fields, and make the current command from it:
@@ -102,7 +102,7 @@ void add(AddProductRevision0 body) {
 }
 ```
 
-## Test it
+## Testing
 
 ```java
 final TestFixture fixture = TestFixture.create(new ProductEndpoint(), new ProductViewDowncaster());

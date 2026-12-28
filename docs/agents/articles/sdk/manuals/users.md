@@ -1,4 +1,4 @@
-# Users and the sender of a message
+# Users and senders
 
 `io.fluxzero.sdk.tracking.handling.authentication.User`,
 `io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider`,
@@ -16,7 +16,7 @@ user type.
 | `Sender` | The user as handlers see it: the ID and what authorization needs, such as the role |
 | `SenderProvider` | Makes a `Sender` from an ID, and names the system user |
 
-## The user type and its provider
+## User type and `UserProvider`
 
 ```java
 public record Sender(UserId userId, Role role) implements User {

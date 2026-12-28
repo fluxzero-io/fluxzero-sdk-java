@@ -1,4 +1,4 @@
-# Who may do what
+# Authorization
 
 `io.fluxzero.sdk.tracking.handling.authentication.RequiresUser`,
 `io.fluxzero.sdk.tracking.handling.authentication.RequiresAnyRole`
@@ -15,7 +15,7 @@ There are two kinds of "may":
 | May a sender with this role do this at all? | An annotation on the payload |
 | May this sender do it with this Model, such as their own order? | An `@AssertLegal` rule that takes the Model and the sender |
 
-## A role
+## Require a role
 
 ```java
 @RequiresRole(Role.MANAGER)
@@ -42,7 +42,7 @@ has them, built on `@RequiresAnyRole` of the SDK. The same annotation goes on a 
 
 Put `@RequiresUser` on the root package of the application, so that nothing is open by accident.
 
-## The sender's own data
+## Restrict access to the sender's own data
 
 ```java
 @RequiresUser

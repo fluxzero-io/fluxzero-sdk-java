@@ -7,7 +7,7 @@
 A query asks for data and changes nothing. It is a record that says what is asked and what comes back, and it
 answers itself. Everything that reads goes through a query: a screen, an API endpoint, another handler and a test.
 
-## A query
+## Define a query
 
 ```java
 public record GetOrder(@NotNull OrderId orderId) implements Request<Order> {
@@ -24,7 +24,7 @@ in the same thread, and is not stored in the query log. A constraint that fails,
 here, refuses the query with a `ValidationException` before the method runs. `null` is a valid answer: here it means
 that the order does not exist.
 
-## A list
+## Return a list
 
 ```java
 public record FindMyOrders(OrderStatus status, @Min(1) @Max(100) int limit) implements Request<List<Order>> {
@@ -61,7 +61,7 @@ Order order = Fluxzero.queryAndWait(new GetOrder(orderId));
 The type of the result follows from `Request<Order>`. `Fluxzero.query(...)` gives a `CompletableFuture` instead of
 waiting. The sender does not know where the query is answered, so it may be in another application.
 
-## A query answered by a handler class
+## Query handler classes
 
 ```java
 public record GetShippingRate(@NotBlank String carrier) implements Request<Integer> {

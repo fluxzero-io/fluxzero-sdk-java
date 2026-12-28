@@ -14,7 +14,7 @@ This article has the less common forms of a search. Start with `/docs/sdk/manual
 | Totals per category | `groupBy("status").aggregate("total")` |
 | Owners by what their children contain | `whereChild`, `whereDescendant` |
 
-## How text is compared
+## Text matching
 
 The address of the order is `Café Road 5`:
 
@@ -26,7 +26,7 @@ The address of the order is `Café Road 5`:
 | `lookAhead("road caf")` | Yes; every word must be the start of a word, in any order |
 | `lookAhead("road caf", "customerName")` | No; it looks only in the fields that are named |
 
-## Sort on more than one field
+## Sort on several fields
 
 ```java
 Fluxzero.search(Order.class)
@@ -39,7 +39,7 @@ The first `sortBy` decides; the next one orders the results that are equal. End 
 pages, so that no order appears on two pages or on none. Each field needs `@Sortable`. Results without a value come
 last; `sortBy("total", false, Search.NullOrder.FIRST)` puts them first.
 
-## A page with the total
+## Paging with a total count
 
 ```java
 public record OrderPage(List<Order> orders, long total) {
@@ -56,7 +56,7 @@ public record FindOrders(String term, @PositiveOrZero int page) implements Reque
 }
 ```
 
-## Counts and totals
+## Facet counts and aggregations
 
 `facetStats()` counts every value of every `@Facet` field, within the constraints of the search:
 
@@ -100,7 +100,7 @@ orders, not only the ones that match.
 
 `match("dhl", "shipments.carrier")` on `searchGraph` works too. Two of them can each match another shipment.
 
-## Which children a search covers
+## Children included in a search
 
 A root with `searchable = true` takes the Models below it along when their `@Parent` has a `pathInParent`. They can
 then also be searched by themselves.

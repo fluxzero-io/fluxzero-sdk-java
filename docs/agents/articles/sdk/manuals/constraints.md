@@ -1,4 +1,4 @@
-# Constraints that come with the SDK
+# Validation constraints of the SDK
 
 `io.fluxzero.sdk.tracking.handling.validation.constraints`
 
@@ -57,7 +57,7 @@ The constraints are on the details value and not on the command. The command onl
 | A card number that passes its check digit | `@CreditCardNumber` | `must be a valid credit card number` |
 | Every element of a list | The constraint inside the type: `List<@Length(max = 10) String>` | `element length must be between 0 and 10` |
 
-## A check over several fields
+## Checks on several fields
 
 | Need | Use |
 | --- | --- |
@@ -73,7 +73,7 @@ has its own constraint: `maximumNotBelowMinimum` uses both numbers without a `nu
 `details maximumOrder must not be null`, and the method reports nothing. A field without `@NotNull`, such as
 `tags`, can still be `null` in a method.
 
-## The message
+## Error messages
 
 The messages are for the end user. Every failed constraint gives one line, and the lines together are the message
 of the `ValidationException` that the sender gets.
@@ -88,7 +88,7 @@ message as body, so an endpoint writes nothing for it; see `/docs/sdk/manuals/we
 next to its field reads `ValidationException.getViolationSummaries()`: each entry has the `path`, such as
 `details.name`, and the `message`.
 
-## A constraint of your own
+## Custom constraints
 
 Write one only for a form that returns in several values and that nothing above covers: an annotation with
 `@Constraint(validatedBy = PostcodeValidator.class)` and a class that implements
