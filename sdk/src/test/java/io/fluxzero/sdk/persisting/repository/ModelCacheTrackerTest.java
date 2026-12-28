@@ -872,7 +872,8 @@ class ModelCacheTrackerTest {
                                  refreshCount.incrementAndGet();
                                  refreshed.countDown();
                                  return new ModelCacheTracker
-                                         .RefreshedBatch(11L, Map.of("sample-1", after));
+                                         .RefreshedBatch(11L, Map.of(
+                                                 "sample-1", after, "read-by-an-event-of-sample-1", before));
                              }, () -> application)) {
             tracker.loaded(
                     "sample-1",
@@ -924,6 +925,7 @@ class ModelCacheTrackerTest {
                     tracker.current(
                             "sample-1",
                             SampleModel.class));
+            assertFalse(cache.containsKey("read-by-an-event-of-sample-1"));
         } finally {
             Fluxzero.instance.remove();
             cache.close();

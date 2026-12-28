@@ -1140,9 +1140,11 @@ final class ModelCacheTracker implements AutoCloseable {
 
     private void publishCacheUpdates(RefreshedBatch refreshed, Map<String, Entry> targetEntries,
                                      Map<String, ModelCache.ReadToken> tokens) {
-        cache.updateAll(refreshed.cacheUpdates().entrySet(), Map.Entry::getKey, (update, current) -> {
-            Entry expected = targetEntries.get(update.getKey());
-            if (expected == null || expected.retired || closed.get()) {
+        // Replaying an event can also have read other Models than those of this batch.
+        List<Map.Entry<String, Entity<?>>> updates = refreshed.cacheUpdates().entrySet().stream()
+                .filter(update -> targetEntries.containsKey(update.getKey())).toList();
+        cache.updateAll(updates, Map.Entry::getKey, (update, current) -> {
+            if (targetEntries.get(update.getKey()).retired || closed.get()) {
                 return current;
             }
             long currentState = current instanceof ModelRoot<?> model ? model.stateIndex() : -1L;
