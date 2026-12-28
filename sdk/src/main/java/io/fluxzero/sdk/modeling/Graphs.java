@@ -593,10 +593,11 @@ public final class Graphs {
     @SuppressWarnings({"rawtypes", "unchecked"})
     private static Entity<?> overlayStaged(Entity<?> durable, Entity<?> staged) {
         // Use the already captured, repository-owned values; do not consult an ambient batch a second time.
-        return durable instanceof ImmutableEntity<?> immutable
-                ? immutable.toBuilder().id(staged.id()).type((Class) staged.type())
-                        .idProperty(EntityMetadata.of(staged.type()).entityIdName()).value(staged.get()).build()
-                : staged;
+        if (!(durable instanceof ImmutableEntity<?> immutable)) { return staged; }
+        ImmutableEntity<?> result = immutable.toBuilder().id(staged.id()).type((Class) staged.type())
+                .idProperty(EntityMetadata.of(staged.type()).entityIdName()).value(staged.get()).build();
+        return result instanceof ImmutableModelRoot root && staged instanceof ImmutableModelRoot<?> change
+               && change.replaced() != null ? root.withPrevious(change.replaced()) : result;
     }
 
     /** Creates a complete graph while retaining its exact repository boundary for lazy relationship loads. */
@@ -1140,7 +1141,7 @@ final class GraphState {
     private long ownStateWhenLoaded = -1L;
     final Map<String, Entity<?>> knownModels;
     final List<ModelGraphEdge> edges;
-    private final Map<String, GraphMutation> stagedChanges;
+    private Map<String, GraphMutation> stagedChanges;
     private final Map<String, List<Node>> byId;
     private final Map<String, Node> detachedById;
     private final Map<Class<?>, List<String>> declaredPaths;
@@ -1528,8 +1529,8 @@ final class GraphState {
                 return loaded;
             }
             if (overlay.containsKey(data.id()) && overlay.get(data.id()).get() == null) {
-                return inheritSnapshot(GraphState.composed(data.id(), stateIndex(), Map.of(data.id(), overlay.get(data.id())),
-                                                          List.of(), repository, historical, boundary(), Map.of())).root();
+                return navigated(GraphState.composed(data.id(), stateIndex(), Map.of(data.id(), overlay.get(data.id())),
+                                                    List.of(), repository, historical, boundary(), Map.of())).root();
             }
             LinkedHashMap<String, Entity<?>> models = new LinkedHashMap<>(graph.state().knownModels);
             LinkedHashSet<ModelGraphEdge> mergedEdges = new LinkedHashSet<>(graph.state().edges);
@@ -1545,7 +1546,7 @@ final class GraphState {
                 }
             }
             models.putAll(overlay);
-            return graph.context().decorate(inheritSnapshot(GraphState.composed(
+            return graph.context().decorate(navigated(GraphState.composed(
                     data.id(), Math.max(stateIndex(), graph.state().stateIndex()), models, List.copyOf(mergedEdges),
                     repository, historical, boundary(), Map.of())).root());
         });
@@ -1612,11 +1613,11 @@ final class GraphState {
             }
             Entity<?> changed = changes.values().get(repositoryId);
             Graph<?> parent = changed != null
-                    ? inheritSnapshot(GraphState.entity(changed, stateIndex(), repository, changes.values(), historical,
-                                                        exactBoundary, boundary(), Map.of())).root()
+                    ? navigated(GraphState.entity(changed, stateIndex(), repository, changes.values(), historical,
+                                                  exactBoundary, boundary(), Map.of())).root()
                     : !changes.values().isEmpty()
-                    ? inheritSnapshot(GraphState.identity(repositoryId, repositoryId, true, parentType, repository,
-                                                          boundary(), changes.values())).root()
+                    ? navigated(GraphState.identity(repositoryId, repositoryId, true, parentType, repository,
+                                                    boundary(), changes.values())).root()
                     : historical || exactBoundary
                     ? repository.loadGraph(
                             repositoryId, parentType, boundary, Graph.Options.DEFAULT)
@@ -1694,6 +1695,15 @@ final class GraphState {
     }
 
     ChangeSet.State changes() { return changes; }
+
+    /**
+     * Another Model that is reached from this one. Its Graph still stores the changes that were made before, except in an
+     * {@code @Apply}: that only stores Models of its own type, and events of which it left the others out must stay readable.
+     */
+    private GraphState navigated(GraphState derived) {
+        derived.stagedChanges = Graph.isApplying() ? Map.of() : stagedChanges;
+        return inheritSnapshot(derived);
+    }
 
     private GraphState inheritSnapshot(GraphState derived) {
         derived.applyResult = applyResult;
@@ -3291,7 +3301,7 @@ final class GraphView<T> implements Graph<T> {
 
     @Override
     public Graph<T> apply(Object update) {
-        Message message = ModelCommitHandlerRegistry.modelMessage(update);
+        Message message = ModelCommitHandlerRegistry.modelMessage(Objects.requireNonNull(update, "update"));
         if (storesDirectly()) {
             Graphs.requireOwnNamespace(this);
             String id = id().toString();
@@ -3381,6 +3391,11 @@ final class GraphView<T> implements Graph<T> {
 
     private GraphView<T> withChanges(ChangeSet.State changes, boolean applied) {
         return Graphs.adapt(Graphs.cast(context.decorate(state.withChanges(node.data(), changes, applied))));
+    }
+
+    /** This view on what the active evaluation, or otherwise the current state, holds. */
+    GraphView<T> reloaded() {
+        return Graphs.adapt(Graphs.cast(context.decorate(Graphs.lazy(id().toString(), type(), state.repository(), false))));
     }
 
     /** The state after a commit of this Model. */

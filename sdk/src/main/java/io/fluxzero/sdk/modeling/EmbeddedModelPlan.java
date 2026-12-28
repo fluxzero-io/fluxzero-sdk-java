@@ -69,6 +69,14 @@ record EmbeddedModelPlan(Class<?> rootType, List<EntityMetadata.HandlerMethod> m
         return compile(payloadType, roots, roots, roots);
     }
 
+    /** Replay runs only the applies, so what a rule or interceptor of a member reads is not needed. */
+    static List<EmbeddedModelPlan> compileReplay(Class<?> payloadType, Class<?> root) {
+        return compile(payloadType, List.of(root)).stream()
+                .map(plan -> new EmbeddedModelPlan(root, plan.methods().stream()
+                        .filter(method -> method.kind() == EntityMetadata.HandlerKind.APPLY).toList(), plan.writes()))
+                .filter(plan -> plan.dynamic() || !plan.methods().isEmpty()).toList();
+    }
+
     static List<EmbeddedModelPlan> compile(Class<?> payloadType, Collection<Class<?>> roots,
                                            Collection<Class<?>> addressedRoots, Collection<Class<?>> writableRoots) {
         List<EmbeddedModelPlan> result = new ArrayList<>();

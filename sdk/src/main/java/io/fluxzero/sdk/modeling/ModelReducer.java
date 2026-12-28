@@ -84,8 +84,8 @@ public final class ModelReducer {
     private final List<EmbeddedModelPlan> embedded;
     private final boolean dynamicMembers;
     private final boolean memberDependencies;
+    private final boolean elementDependencies;
     private final Map<Class<?>, List<MutationPlan.CompiledHandler>> memberInterceptors;
-    private final boolean elementResults;
     private final List<Class<?>> boundReceiverTypes;
     private final EntityMetadata.HandlerMethod unsupportedApply;
 
@@ -100,15 +100,16 @@ public final class ModelReducer {
             MutationPlan.DirectSingleTargetApply directApply,
             List<MutationPlan.AssertionField> fields,
             MutationPlan.Compiler compiler) {
-        this(handlers, directApply, fields, compiler, List.of());
+        this(handlers, directApply, fields, compiler, List.of(), false);
     }
 
     ModelReducer(
             MutationPlan.HandlerPlan handlers,
             MutationPlan.DirectSingleTargetApply directApply,
             List<MutationPlan.AssertionField> fields,
-            MutationPlan.Compiler compiler, List<EmbeddedModelPlan> embedded) {
+            MutationPlan.Compiler compiler, List<EmbeddedModelPlan> embedded, boolean elementDependencies) {
         this.embedded = embedded;
+        this.elementDependencies = elementDependencies;
         this.dynamicMembers = embedded.stream().anyMatch(EmbeddedModelPlan::dynamic);
         this.memberDependencies = embedded.stream().anyMatch(EmbeddedModelPlan::lateDependencies);
         Map<Class<?>, List<MutationPlan.CompiledHandler>> memberInterceptors = new LinkedHashMap<>();
@@ -119,9 +120,6 @@ public final class ModelReducer {
         }
         this.memberInterceptors = Map.copyOf(memberInterceptors);
         this.handlers = Objects.requireNonNull(handlers, "handlers");
-        // Collection and dynamically typed results name their Models only once the apply has returned.
-        this.elementResults = compiler != null && handlers.payload().applies().stream().anyMatch(handler ->
-                handler.method().collectionApplyResult() || handler.method().dynamicApplyResult());
         this.boundReceiverTypes = handlers.all().stream()
                 .<Class<?>>map(handler -> handler.method().receiverModelType())
                 .filter(Objects::nonNull).distinct().toList();
@@ -474,18 +472,15 @@ public final class ModelReducer {
                     assertionLoader);
             payloadValues = compose(payloadValues, embeddedValues);
         }
-        Map<String, MutationPlan.ElementPlan> elements = elementResults && payloadValues != null
+        Map<String, MutationPlan.ElementPlan> elements = compiler != null && payloadValues != null
                 ? elementPlans(payloadValues, message) : Map.of();
         boolean elementRules = !elements.isEmpty() && assertions && !WithoutRules.appliesTo(message);
         if (!elements.isEmpty()) {
             if (elementRules) {
-                assertElements(elements, modelId -> {
-                    Entity<?> previous = beginState.entity(modelId);
-                    if (previous == null) { previous = beginState.graphReadEntity(modelId); }
-                    return previous == null ? null : previous.get();
-                }, message, beginState, false, assertionLoader);
+                assertElements(elements, modelId -> value(resultTarget(beginState, modelId)),
+                               message, beginState, false, assertionLoader);
             }
-            payloadValues = applyElements(elements, payloadValues, message, beginState, applyReads);
+            payloadValues = applyElements(elements, payloadValues, message, beginState, applyReads, assertionLoader);
         }
         Map<String, AppliedValue> modelValues = null;
         if (!handlers.model().applies().isEmpty()) {
@@ -533,11 +528,7 @@ public final class ModelReducer {
             Map<String, AppliedValue> values, DeserializingMessage message) {
         Map<String, MutationPlan.ElementPlan> result = null;
         for (AppliedValue applied : values.values()) {
-            if (applied.handler() == null
-                || !applied.handler().method().collectionApplyResult()
-                   && !applied.handler().method().dynamicApplyResult()) {
-                continue;
-            }
+            if (applied.handler() == null) { continue; }
             // A Model deleted through its Graph keeps the rules it declares for this update.
             Class<?> type = applied.value() == null ? applied.modelType() : applied.value().getClass();
             if (boundReceiverTypes.stream().anyMatch(bound -> EntityMetadata.compatibleTypes(bound, type))) {
@@ -559,7 +550,7 @@ public final class ModelReducer {
 
     private Map<String, AppliedValue> applyElements(
             Map<String, MutationPlan.ElementPlan> elements, Map<String, AppliedValue> values,
-            DeserializingMessage message, CommitAttempt beginState, Set<String> applyReads) {
+            DeserializingMessage message, CommitAttempt beginState, Set<String> applyReads, DependencyLoader loader) {
         if (elements.values().stream().allMatch(plan -> plan.applies().isEmpty())) {
             return values;
         }
@@ -570,16 +561,16 @@ public final class ModelReducer {
                 if (current.value() == null) {
                     break;
                 }
+                CommitAttempt context = withValues(beginState, result);
                 if (!handler.method().modelParameters().isEmpty()) {
                     // Reconstruction binds such an apply through its own replay plan; history stays readable.
                     if (Entity.isLoading()) {
                         continue;
                     }
-                    throw new IllegalStateException(
-                            "Apply %s cannot inject Models for a result the payload does not identify"
-                                    .formatted(handler.method().executable().toGenericString()));
+                    context = loader.load(message, new MutationPlan.AssertionScope(message, null),
+                                          EntityMetadata.modelParameters(handler.method().executable()), context)
+                            .withAliasSelections(context);
                 }
-                CommitAttempt context = withValues(beginState, result);
                 Set<String> previous = context.collectReads(applyReads);
                 Object value;
                 try {
@@ -869,6 +860,8 @@ public final class ModelReducer {
                         previous.modelId(), targetType, handler));
     }
 
+    private static Object value(Entity<?> entity) { return entity == null ? null : entity.get(); }
+
     private static CommitAttempt withValues(
             CommitAttempt context,
             Map<String, AppliedValue> values) {
@@ -901,15 +894,14 @@ public final class ModelReducer {
                         new DeferredAssertion(rules.step(), message, this, planned, elements));
                 return transitions;
             }
-            Map<String, Object> values = new LinkedHashMap<>(transitions.size());
-            transitions.forEach(transition -> values.put(
-                    transition.modelId(), transition.after()));
-            beginState.replace(beginState, transitions);
-            CommitAttempt resultingState = beginState.withValues(values, beginState.replaced());
+            Map<String, Entity<?>> revisions = new LinkedHashMap<>();
+            transitions.forEach(change -> revisions.put(
+                    change.modelId(), CommitAttempt.revised(beginState.visible(change.modelId()), change)));
+            CommitAttempt resultingState = beginState.withEntities(revisions);
             if (planned) {
                 assertAfterHandler(message, resultingState, assertionLoader, null);
             }
-            assertElements(elements, values::get, message, resultingState, true, assertionLoader);
+            assertElements(elements, id -> value(revisions.get(id)), message, resultingState, true, assertionLoader);
         }
         return transitions;
     }
@@ -1177,11 +1169,15 @@ public final class ModelReducer {
 
     /** Whether the update changes Models, but none of the given type. */
     boolean onlyChangesOthersThan(Class<?> modelType) {
-        List<EntityMetadata.HandlerMethod> applies = applyMethods();
-        return !applies.isEmpty()
-               && applies.stream().noneMatch(apply -> MutationPlan.acceptsExplicitTarget(apply, modelType))
-               && embedded.stream().noneMatch(plan -> plan.writes()
-                       && EntityMetadata.compatibleTypes(plan.rootType(), modelType));
+        return !applyMethods().isEmpty() && appliesTo(modelType) == 0;
+    }
+
+    /** The number of applies that can change a Model of the given type, including those of its members. */
+    long appliesTo(Class<?> modelType) {
+        return applyMethods().stream().filter(apply -> MutationPlan.acceptsExplicitTarget(apply, modelType)).count()
+               + embedded.stream().filter(plan -> EntityMetadata.compatibleTypes(plan.rootType(), modelType))
+                       .flatMap(plan -> plan.methods().stream())
+                       .filter(method -> method.kind() == EntityMetadata.HandlerKind.APPLY).count();
     }
 
     private List<EntityMetadata.HandlerMethod> applyMethods() {
@@ -1292,7 +1288,7 @@ public final class ModelReducer {
         Entity<?> target = resultTarget(handler, beginState, modelId);
         // Reconstruction accepts what was committed: it replays one Model, while the apply returns all of them.
         if (!Entity.isLoading()) {
-            boolean read = target != null && (target == beginState.graphReadEntity(modelId)
+            boolean read = target != null && (beginState.known(modelId)
                                               || beginState.mayWrite(modelId, change.modelType(), handler));
             if (!read || change.expectedStateIndex() != null && change.expectedStateIndex()
                                                                != targetStateIndex(target, beginState.readStateIndex())) {
@@ -1358,12 +1354,14 @@ public final class ModelReducer {
         boolean creation = aliasCreation || value != null && (handler.collectionApplyResult() || handler.dynamicApplyResult())
                            && (target == null || target.isEmpty());
         boolean graphWrite = (handler.collectionApplyResult() || handler.dynamicApplyResult())
-                             && target != null && target == beginState.graphReadEntity(targetId);
+                             && target != null && beginState.known(targetId);
         if (!creation && !graphWrite && (target == null || !beginState.mayWrite(
                 targetId, targetType, handler))) {
             throw new IllegalStateException(
-                    "Apply %s returned model '%s', which is not a resolved write target"
-                            .formatted(handler.executable().toGenericString(), targetId));
+                    "Apply %s returned model '%s', which is not a resolved write target%s"
+                            .formatted(handler.executable().toGenericString(), targetId,
+                                       handler.collectionApplyResult() || handler.dynamicApplyResult() ? ""
+                                               : ". An update cannot give a Model another ID."));
         }
         return targetId;
     }
@@ -1372,7 +1370,12 @@ public final class ModelReducer {
         Entity<?> target = context.entity(modelId);
         return target == null && (handler.collectionApplyResult() || handler.dynamicApplyResult()
                                   || context.isAliasCreationTarget(modelId))
-                ? context.graphReadEntity(modelId) : target;
+                ? context.visible(modelId) : target;
+    }
+
+    private static Entity<?> resultTarget(CommitAttempt context, String modelId) {
+        Entity<?> target = context.entity(modelId);
+        return target == null ? context.visible(modelId) : target;
     }
 
     private static Change transition(
@@ -1554,7 +1557,7 @@ public final class ModelReducer {
         Map<String, Class<?>> reads = new LinkedHashMap<>();
         for (ReadScopeAssertion check : attempt.readScopeAssertions()) {
             cascadeBefore(attempt, check.step(), check.message(), check.context(), check.reducer(), resolver,
-                          check.stagedValues(), new LinkedHashSet<>(), reads, true).runAll();
+                          check.staged(), new LinkedHashSet<>(), reads, true).runAll();
         }
         attempt.discardChanges(reads);
         return attempt;
@@ -1591,16 +1594,16 @@ public final class ModelReducer {
                 return resolver.interceptEvent(update);
             }
             @Override public CommitAttempt resolveValidation(String id, Class<?> type, long boundary,
-                                                             Map<String, Object> values) {
+                                                             Map<String, Entity<?>> values) {
                 return resolver.resolveValidation(id, type, boundary, values);
             }
             @Override public ResolvedSubstep resolve(DeserializingMessage source, Long boundary,
-                                                     Map<String, Object> values) {
+                                                     Map<String, Entity<?>> values) {
                 return resolver.resolveAssertion(source, parent, values);
             }
             @Override public CommitAttempt resolveAssertion(
                     DeserializingMessage source, MutationPlan.AssertionScope scope,
-                    EntityMetadata.ExecutableParameters parameters, CommitAttempt context, Map<String, Object> values) {
+                    EntityMetadata.ExecutableParameters parameters, CommitAttempt context, Map<String, Entity<?>> values) {
                 return resolver.resolveAssertion(source, scope, parameters, context, values);
             }
         };
@@ -1742,11 +1745,11 @@ public final class ModelReducer {
                             if (applied != null) { prepared.reducer().requireChangesOfTarget(applied); }
                             List<Change> transitions = applied == null ? List.of() : prepared.reducer().apply(
                                     applied, prepared.context(), true, true, new LinkedHashSet<>(), null);
-                            prepared.context().retainDeadlineOrigins(transitions);
                             CommitAttempt.Step step = new CommitAttempt.Step(
                                     applied == null ? current.message() : applied, transitions, -1,
                                     prepared.context().aliasReplayBindings());
                             if (nested.isEmpty()) {
+                                attempt.stage(prepared.context(), transitions, false);
                                 attempt.evaluated(
                                         prepared.context().readStateIndex(),
                                         List.of(target.modelId()),
@@ -1759,16 +1762,12 @@ public final class ModelReducer {
                 }
             }
 
-            Map<String, Object> stagedValues = new LinkedHashMap<>();
-            if (parent != null) {
-                parent.graphEntities().forEach((id, entity) -> stagedValues.put(id, entity.get()));
-                attempt.replaced(parent.graphEntities());
-            }
+            Map<String, Entity<?>> staged = attempt.staged();
+            if (parent != null) { staged.putAll(parent.graphEntities()); }
             if (mode == Mode.ASSERT) {
                 Map<String, Entity<?>> local = initialMessage.getContext(ModelPipeline.LocalValues.class)
                         .map(ModelPipeline.LocalValues::values).orElse(Map.of());
-                local.forEach((id, entity) -> stagedValues.put(id, entity.get()));
-                attempt.replaced(local);
+                staged.putAll(local);
                 if (parent != null && !local.isEmpty()) { attempt.nestedCheck().overlay(local.keySet()); }
                 attempt.localValues(local, parent);
             }
@@ -1823,14 +1822,14 @@ public final class ModelReducer {
                                 ? resolver.resolve(
                                         current.message(),
                                         stateIndexPinned ? readStateIndex : null,
-                                        stagedValues)
+                                        staged)
                                 : resolver.resolveGraph(
                                         graphMutation.modelId(),
                                         graphMutation.modelType(),
                                         stateIndexPinned
                                                 ? Long.valueOf(readStateIndex)
                                                 : graphMutation.readStateIndex(),
-                                        stagedValues),
+                                        staged),
                         "Substep resolver returned null")
                         : prepared;
                 prepared = null;
@@ -1846,8 +1845,7 @@ public final class ModelReducer {
                 }
                 if (parent == null) { resolved.context().bindGraphReads(attempt); }
                 else { resolved.context().joinReads(parent); }
-                CommitAttempt context = resolved.context().withValues(stagedValues, attempt.replaced())
-                        .withLocalValues(attempt, stagedValues);
+                CommitAttempt context = attempt.withStaged(resolved.context(), staged);
                 resolved.context().targets().forEach(target -> {
                     readModelIds.add(target.modelId());
                     readModelTypes.putIfAbsent(
@@ -1864,41 +1862,40 @@ public final class ModelReducer {
                 if (graphMutation != null) {
                     if (rulesApply) {
                         substepRules(attempt, steps.size(), current.message(), context, resolved.reducer(), resolver,
-                                stagedValues, readModelIds, readModelTypes, mode).cascades().runAll();
+                                staged, readModelIds, readModelTypes, !changes).cascades().runAll();
                     }
                     Change change = evaluateGraphMutation(
                             graphMutation,
                             context, readStateIndex,
-                            stagedValues.containsKey(
+                            staged.containsKey(
                                     graphMutation.modelId()));
-                    stagedValues.put(
-                            change.modelId(), change.after());
                     applyReadModelIds.add(change.modelId());
-                    if (parent == null) { context.retainDeadlineOrigins(List.of(change)); }
-                    else { attempt.nestedCheck().stage(context, List.of(change)); }
-                    boolean merged = false;
+                    if (parent != null) { attempt.nestedCheck().stage(context, List.of(change)); }
+                    Change earlier = null;
                     if (rulesApply && resolver.compiler() != null
                         && !resolver.compiler().cascadePlan(change.modelType()).empty()) {
                         // Each guarded Graph mutation retains its own logical before-state and assertion identity.
                         steps.add(new CommitAttempt.Step(current.message(), List.of(change)));
                     } else {
-                        merged = mergeDirectMutation(steps, current.message(), change);
+                        earlier = mergeDirectMutation(steps, current.message(), change);
                     }
-                    if (!merged) { attempt.replace(context, List.of(change)); }
-                    if (!pending.isEmpty() || !nested.isEmpty()) { context.retainWriteOrigins(List.of(change)); }
+                    attempt.stage(context, List.of(earlier == null ? change : earlier.then(change)),
+                                  earlier != null && earlier.revises());
                     continue;
                 }
-                DependencyLoader assertionLoader = resolved.reducer().memberDependencies
+                DependencyLoader assertionLoader = resolved.reducer().memberDependencies || resolved.reducer().elementDependencies
                                                    || mode.assertions && resolved.reducer().recursiveAssertions
                         ? (message, guard, parameters, assertionContext) -> {
                             CommitAttempt loaded = resolver.resolveAssertion(
-                                    message, guard, parameters, assertionContext, stagedValues);
+                                    message, guard, parameters, assertionContext, staged);
                             if (parent == null) { loaded.bindGraphReads(attempt); }
                             else { loaded.joinReads(parent); }
                             if (loaded.readStateIndex() != assertionContext.readStateIndex()) {
                                 throw new IllegalStateException("Nested handler changed the pinned model read boundary");
                             }
-                            loaded.withLocalValues(attempt, stagedValues);
+                            Map<String, Entity<?>> visible = new LinkedHashMap<>(staged);
+                            visible.putAll(assertionContext.graphEntities());
+                            loaded = attempt.withStaged(loaded, visible);
                             loaded.targets().forEach(target -> {
                                 readModelIds.add(target.modelId());
                                 readModelTypes.putIfAbsent(target.modelId(), target.modelType());
@@ -1943,7 +1940,7 @@ public final class ModelReducer {
                                                            && substep.retainedInput() == null)
                                         .map(PendingSubstep::message)
                                         .toList(),
-                                readStateIndex, stagedValues);
+                                readStateIndex, staged);
                         continue substeps;
                     }
                     interceptionPhase = interceptionPhase.next();
@@ -1962,7 +1959,7 @@ public final class ModelReducer {
                 SubstepRules rules = null;
                 if (rulesApply) {
                     rules = substepRules(attempt, steps.size(), applied, context, resolved.reducer(), resolver,
-                            stagedValues, readModelIds, readModelTypes, mode);
+                            staged, readModelIds, readModelTypes, !changes);
                     // Rules that precede every ordinary rule run before the update itself is entered.
                     rules.cascades().runFrom(resolved.reducer().firstImmediatePriority(current.asserted()));
                 }
@@ -1970,13 +1967,10 @@ public final class ModelReducer {
                         applied, context, true, mode.assertions,
                         applyReadModelIds, assertionLoader, currentAsserted, rules);
                 evaluated = null;
-                if (parent == null) { context.retainDeadlineOrigins(transitions); }
-                else { attempt.nestedCheck().stage(context, transitions); }
+                if (parent != null) { attempt.nestedCheck().stage(context, transitions); }
                 readStateIndex = context.readStateIndex();
-                if (!pending.isEmpty() || !nested.isEmpty()) { context.retainWriteOrigins(transitions); }
-                attempt.replace(context, transitions);
+                attempt.stage(context, transitions, false);
                 for (Change transition : transitions) {
-                    stagedValues.put(transition.modelId(), transition.after());
                     applyReadModelIds.add(transition.modelId());
                     if (!readModelTypes.containsKey(transition.modelId())) {
                         readModelIds.add(transition.modelId());
@@ -2046,8 +2040,8 @@ public final class ModelReducer {
                 ? root.stateIndex() : fallback;
     }
 
-    /** Returns whether the change became part of an earlier change of the same Model. */
-    private static boolean mergeDirectMutation(
+    /** Returns the earlier change of the same Model that this change became part of, or null if there is none. */
+    private static Change mergeDirectMutation(
             List<CommitAttempt.Step> steps,
             DeserializingMessage message,
             Change addition) {
@@ -2059,6 +2053,8 @@ public final class ModelReducer {
                     existing.getMessageId(), eventMessageId)
                 || step.changes().isEmpty()
                 || !step.directMutation()) {
+                // An event of the same Model in between keeps its place.
+                if (step.changes().stream().anyMatch(change -> change.modelId().equals(addition.modelId()))) { break; }
                 continue;
             }
             LinkedHashMap<String, Change> transitions =
@@ -2066,14 +2062,14 @@ public final class ModelReducer {
             step.changes().forEach(
                     transition -> transitions.merge(
                             transition.modelId(), transition, Change::then));
-            boolean merged = transitions.containsKey(addition.modelId());
+            Change earlier = transitions.get(addition.modelId());
             transitions.merge(addition.modelId(), addition, Change::then);
             steps.set(i, new CommitAttempt.Step(
                     existing, List.copyOf(transitions.values()), step.cascadeCause(), step.aliasBindings()));
-            return merged;
+            return earlier;
         }
         steps.add(new CommitAttempt.Step(message, List.of(addition)));
-        return false;
+        return null;
     }
 
     private static DeserializingMessage emittedMessage(
@@ -2105,14 +2101,21 @@ public final class ModelReducer {
             Deque<PendingSubstep> pending,
             InterceptionPhase completedPhase, boolean asserted, SubstepResolver resolver) {
         List<?> outputs = asStream(output).toList();
-        for (int i = outputs.size() - 1; i >= 0; i--) {
+        List<PendingSubstep> substeps = new ArrayList<>();
+        // Graphs derived from the same changed Graph share its earlier changes, which apply once.
+        Set<GraphMutation> graphChanges = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (int i = 0; i < outputs.size(); i++) {
             Object value = outputs.get(i);
+            Deque<PendingSubstep> added = new ArrayDeque<>();
             enqueueOutput(
-                    source, value, pending,
+                    source, value, added,
                     i == 0 && value != null
                     && value.getClass().equals(source.getPayloadClass()),
                     completedPhase, asserted && i == 0, resolver);
+            added.stream().filter(substep -> substep.stagedChange() == null || graphChanges.add(substep.stagedChange()))
+                    .forEach(substeps::add);
         }
+        substeps.reversed().forEach(pending::addFirst);
     }
 
     /** Lets updates that a handler of the source started follow it, before anything that was already pending. */
@@ -2170,26 +2173,26 @@ public final class ModelReducer {
 
     /** A validation-only check of the scopes an update merely reads, evaluated after everything a commit checks. */
     record ReadScopeAssertion(int step, DeserializingMessage message, CommitAttempt context, ModelReducer reducer,
-                              Map<String, Object> stagedValues) {}
+                              Map<String, Entity<?>> staged) {}
 
     private static SubstepRules substepRules(
             CommitAttempt attempt, int step, DeserializingMessage message, CommitAttempt context, ModelReducer reducer,
-            SubstepResolver resolver, Map<String, Object> stagedValues, Set<String> readIds,
-            Map<String, Class<?>> readTypes, Mode mode) {
+            SubstepResolver resolver, Map<String, Entity<?>> staged, Set<String> readIds,
+            Map<String, Class<?>> readTypes, boolean check) {
         // A validation object without applies has no writes to order by: its cascading rules keep running first.
-        boolean readScopes = mode == Mode.ASSERT && reducer != EMPTY && !reducer.applies();
-        if (mode == Mode.ASSERT && !readScopes) {
+        boolean readScopes = check && reducer != EMPTY && !reducer.applies();
+        if (check && !readScopes) {
             attempt.retainReadScopeAssertion(new ReadScopeAssertion(
-                    step, message, context, reducer, new LinkedHashMap<>(stagedValues)));
+                    step, message, context, reducer, new LinkedHashMap<>(staged)));
         }
         return new SubstepRules(attempt, step, cascadeBefore(
-                attempt, step, message, context, reducer, resolver, stagedValues, readIds, readTypes, readScopes));
+                attempt, step, message, context, reducer, resolver, staged, readIds, readTypes, readScopes));
     }
 
     /** Collects the immediate cascading rules that are known before the apply; the caller decides when they run. */
     private static CascadeQueue cascadeBefore(
             CommitAttempt attempt, int step, DeserializingMessage message, CommitAttempt context, ModelReducer reducer,
-            SubstepResolver resolver, Map<String, Object> stagedValues, Set<String> readIds,
+            SubstepResolver resolver, Map<String, Entity<?>> staged, Set<String> readIds,
             Map<String, Class<?>> readTypes, boolean assertOnly) {
         MutationPlan.Compiler compiler = resolver.compiler();
         if (compiler == null) { return CascadeQueue.EMPTY; }
@@ -2205,8 +2208,8 @@ public final class ModelReducer {
             if (checks == null) {
                 context.ensureReadBoundary();
                 checks = new CascadeChecks(attempt, compiler, resolver, context.readStateIndex());
-                checks.values.putAll(stagedValues);
-                for (var entry : context.entities().entrySet()) { checks.values.put(entry.getKey(), entry.getValue().get()); }
+                checks.staged.putAll(staged);
+                checks.staged.putAll(context.entities());
                 calls = new ArrayList<>();
             }
             Map<String, CascadeOwner> owners = new LinkedHashMap<>();
@@ -2223,7 +2226,7 @@ public final class ModelReducer {
             }
         }
         return checks == null ? CascadeQueue.EMPTY
-                : new CascadeQueue(checks, calls, checks.values, false, readIds, readTypes);
+                : new CascadeQueue(checks, calls, checks.staged, false, readIds, readTypes);
     }
 
     /**
@@ -2236,13 +2239,13 @@ public final class ModelReducer {
 
         private final CascadeChecks checks;
         private final List<CascadeCall> calls;
-        private final Map<String, Object> state;
+        private final Map<String, Entity<?>> state;
         private final boolean after;
         private final Set<String> readIds;
         private final Map<String, Class<?>> readTypes;
         private int next;
 
-        private CascadeQueue(CascadeChecks checks, List<CascadeCall> calls, Map<String, Object> state, boolean after,
+        private CascadeQueue(CascadeChecks checks, List<CascadeCall> calls, Map<String, Entity<?>> state, boolean after,
                              Set<String> readIds, Map<String, Class<?>> readTypes) {
             this.checks = checks;
             this.calls = CascadeCall.byPriority(calls);
@@ -2299,9 +2302,7 @@ public final class ModelReducer {
 
     private static void assertAfter(CommitAttempt attempt, CascadeChecks cascades) {
         if (cascades == null && attempt.afterAssertions().isEmpty() && attempt.currentAssertions().isEmpty()) { return; }
-        Map<String, Object> finalValues = new LinkedHashMap<>();
-        attempt.steps().forEach(step -> step.changes().forEach(change -> finalValues.put(change.modelId(), change.after())));
-        Map<String, Object> placements = placements(attempt, finalValues);
+        Map<String, Entity<?>> placements = placements(attempt);
         Map<String, Class<?>> reads = new LinkedHashMap<>(attempt.readModelTypes());
         // Effective outputs keep their encounter order; retained inputs retain their existing final phase.
         Map<Integer, CascadeQueue> queues = cascades == null ? Map.of() : cascades.deferred(reads);
@@ -2311,31 +2312,31 @@ public final class ModelReducer {
                 java.util.stream.Stream.concat(first.stream(), second.stream()).toList()));
         updates.forEach((step, checks) -> {
             CascadeQueue queue = queues.get(step);
-            checks.forEach(check -> assertAfter(attempt, check, finalValues, placements, reads, queue));
+            checks.forEach(check -> assertAfter(attempt, check, placements, reads, queue));
             if (queue != null) { queue.runAll(); }
         });
-        attempt.currentAssertions().forEach(check -> assertAfter(attempt, check, finalValues, placements, reads, null));
+        attempt.currentAssertions().forEach(check -> assertAfter(attempt, check, placements, reads, null));
         attempt.evaluated(attempt.readStateIndex(), reads.keySet(),
                 attempt.readModelIds(io.fluxzero.common.api.modeling.ModelConflictPolicy.ACCEPT), reads, attempt.steps());
         attempt.checkReadBoundary();
     }
 
-    /** The final values, in which a deleted Model keeps its last value: that value still tells which parents it had. */
-    private static Map<String, Object> placements(CommitAttempt attempt, Map<String, Object> finalValues) {
-        if (!finalValues.containsValue(null)) { return finalValues; }
-        Map<String, Object> result = new LinkedHashMap<>(finalValues);
+    /** The final state, in which a deleted Model keeps its last value: that value still tells which parents it had. */
+    private static Map<String, Entity<?>> placements(CommitAttempt attempt) {
+        if (attempt.staged().values().stream().noneMatch(Entity::isEmpty)) { return attempt.staged(); }
+        Map<String, Entity<?>> result = new LinkedHashMap<>(attempt.staged());
         attempt.steps().forEach(step -> step.changes().forEach(change -> {
-            // A Model that is deleted along with its parent stays unloaded: no rule reaches a parent through it.
-            if (change.updateState() && !change.cascadedDeletion() && finalValues.get(change.modelId()) == null
-                && change.existedBefore()) {
-                result.put(change.modelId(), change.before());
+            // A Model that is deleted along with its parent stays deleted: no rule reaches a parent through it.
+            if (!change.cascadedDeletion()) {
+                result.computeIfPresent(change.modelId(), (id, entity) -> entity instanceof ImmutableModelRoot<?> root
+                        && root.isEmpty() && root.replaced() != null ? root.replaced() : entity);
             }
         }));
         return result;
     }
 
-    private static void assertAfter(CommitAttempt attempt, DeferredAssertion check, Map<String, Object> finalValues,
-                                    Map<String, Object> placements, Map<String, Class<?>> reads,
+    private static void assertAfter(CommitAttempt attempt, DeferredAssertion check,
+                                    Map<String, Entity<?>> placements, Map<String, Class<?>> reads,
                                     CascadeQueue cascades) {
         SubstepResolver resolver = attempt.readResolver();
         DeserializingMessage message = check.message();
@@ -2344,14 +2345,14 @@ public final class ModelReducer {
             CommitAttempt resolved = resolver.resolve(message, attempt.readStateIndex(), placements).context();
             // Bind first: a deleted Model that the message does not identify is only known from its Graph read.
             attempt.bindCascadeReads(resolved);
-            CommitAttempt context = resolved.withValues(finalValues, attempt.replaced());
+            CommitAttempt context = attempt.withStaged(resolved, attempt.staged());
             context.targets().forEach(target -> reads.putIfAbsent(target.modelId(), target.modelType()));
             DependencyLoader loader = (source, scope, parameters, current) -> {
                 // Only the selection of a parent uses the last value of a deleted Model.
-                CommitAttempt placed = placements == finalValues ? current : current.withValues(placements);
-                CommitAttempt loaded = resolver.resolveAssertion(source, scope, parameters, placed, placements)
-                        .withValues(finalValues, attempt.replaced());
-                attempt.bindCascadeReads(loaded);
+                CommitAttempt placed = placements == attempt.staged() ? current : current.withEntities(placements);
+                CommitAttempt resolvedRule = resolver.resolveAssertion(source, scope, parameters, placed, placements);
+                attempt.bindCascadeReads(resolvedRule);
+                CommitAttempt loaded = attempt.withStaged(resolvedRule, attempt.staged());
                 loaded.targets().forEach(target -> reads.putIfAbsent(target.modelId(), target.modelType()));
                 return loaded;
             };
@@ -2361,7 +2362,7 @@ public final class ModelReducer {
                     check.reducer().assertAfterHandler(message, context, loader, cascades);
                 }
                 if (cascades != null) { cascades.runAll(); }
-                check.reducer().assertElements(check.elements(), finalValues::get, message, context, true, loader);
+                check.reducer().assertElements(check.elements(), id -> value(attempt.staged().get(id)), message, context, true, loader);
                 return null;
             });
         } finally {
@@ -2404,8 +2405,8 @@ public final class ModelReducer {
         private final SubstepResolver resolver;
         private final ModelReducer reducer;
         private final Map<String, Class<?>> reads;
-        private final Map<String, Object> values = new LinkedHashMap<>();
-        private final Map<String, Object> finalValues = new LinkedHashMap<>();
+        /** What the rules see: the state before each step, one after the other. */
+        private final Map<String, Entity<?>> staged;
         private final List<CascadeCall> deferred = new ArrayList<>();
 
         private CascadeChecks(CommitAttempt attempt, MutationPlan.Compiler compiler) {
@@ -2419,19 +2420,7 @@ public final class ModelReducer {
             this.resolver = resolver;
             this.reducer = new ModelReducer(MutationPlan.HandlerPlan.EMPTY, null, List.of(), compiler);
             this.reads = new LinkedHashMap<>(attempt.readModelTypes());
-            for (CommitAttempt.Step step : attempt.steps()) {
-                for (Change change : step.changes()) {
-                    if (!values.containsKey(change.modelId())) { values.put(change.modelId(), change.before()); }
-                    finalValues.put(change.modelId(), change.after());
-                }
-            }
-            attempt.localValues().forEach((id, entity) -> {
-                if (!values.containsKey(id)) { values.put(id, entity.get()); }
-            });
-            // A nested check sees what the active mutation staged, also for parents that only the apply reveals.
-            attempt.enclosingEntities().forEach((id, entity) -> {
-                if (!values.containsKey(id)) { values.put(id, entity.get()); }
-            });
+            this.staged = attempt.initialState();
         }
 
         private void run() {
@@ -2444,7 +2433,7 @@ public final class ModelReducer {
             int stepIndex = 0;
             for (CommitAttempt.Step step : attempt.steps()) {
                 if (step.cascadeCause() >= 0 || WithoutRules.appliesTo(step.message())) {
-                    step.changes().forEach(change -> values.put(change.modelId(), change.after()));
+                    complete(step);
                     stepIndex++;
                     continue;
                 }
@@ -2474,13 +2463,19 @@ public final class ModelReducer {
                         (MutationPlan.assertAfterHandler(assertion.handler().method()) ? deferred : immediate).add(call);
                     }
                 }
-                CascadeCall.byPriority(immediate).forEach(call -> invoke(call, values, false));
-                step.changes().forEach(change -> values.put(change.modelId(), change.after()));
+                CascadeCall.byPriority(immediate).forEach(call -> invoke(call, staged, false));
+                complete(step);
                 stepIndex++;
             }
             attempt.evaluated(attempt.readStateIndex(), reads.keySet(),
                     attempt.readModelIds(io.fluxzero.common.api.modeling.ModelConflictPolicy.ACCEPT), reads, attempt.steps());
             attempt.checkReadBoundary();
+        }
+
+        private void complete(CommitAttempt.Step step) {
+            for (Change change : step.changes()) {
+                staged.compute(change.modelId(), (id, before) -> CommitAttempt.revised(before, change));
+            }
         }
 
         /** The after-handler rules by update, evaluated against the final state. */
@@ -2489,7 +2484,7 @@ public final class ModelReducer {
             deferred.forEach(call -> calls.computeIfAbsent(call.step(), ignored -> new ArrayList<>()).add(call));
             Map<Integer, CascadeQueue> result = new LinkedHashMap<>();
             calls.forEach((step, selected) -> result.put(step, new CascadeQueue(
-                    this, selected, finalValues, true, new LinkedHashSet<>(), readTypes)));
+                    this, selected, attempt.staged(), true, new LinkedHashSet<>(), readTypes)));
             return result;
         }
 
@@ -2507,7 +2502,7 @@ public final class ModelReducer {
                     if (!parent.type().equals(parent.reference().parentModelType(parentId))) { continue; }
                     String key = parentId.toString();
                     if (visited.contains(key)) { continue; }
-                    CommitAttempt context = load(key, parent.type(), values);
+                    CommitAttempt context = load(key, parent.type(), staged);
                     Entity<?> entity = context.entity(key);
                     collect(key, parent.type(), entity == null ? null : entity.get(), parentPlan, message, true,
                             owners, visited, depth + 1);
@@ -2515,16 +2510,19 @@ public final class ModelReducer {
             }
         }
 
-        private CommitAttempt load(String id, Class<?> type, Map<String, Object> state) {
-            CommitAttempt context = resolver.resolveValidation(id, type, boundary, state)
-                    .withLocalValues(attempt, state);
+        private CommitAttempt load(String id, Class<?> type, Map<String, Entity<?>> state) {
+            CommitAttempt loaded = resolver.resolveValidation(id, type, boundary, state);
             attempt.protectAssertionReads();
-            attempt.bindCascadeReads(context);
-            context.targets().forEach(target -> reads.putIfAbsent(target.modelId(), target.modelType()));
-            return context;
+            return bind(loaded, state);
         }
 
-        private void invoke(CascadeCall call, Map<String, Object> state, boolean after) {
+        private CommitAttempt bind(CommitAttempt loaded, Map<String, Entity<?>> state) {
+            attempt.bindCascadeReads(loaded);
+            loaded.targets().forEach(target -> reads.putIfAbsent(target.modelId(), target.modelType()));
+            return attempt.withStaged(loaded, state);
+        }
+
+        private void invoke(CascadeCall call, Map<String, Entity<?>> state, boolean after) {
             CommitAttempt previous = call.message().getContext(CommitAttempt.class).orElse(null);
             CommitAttempt context = load(call.id(), call.type(), state);
             Entity<?> owner = context.entity(call.id());
@@ -2533,13 +2531,8 @@ public final class ModelReducer {
                     call.assertion().handler().method().executable())) { return; }
             var scope = new MutationPlan.AssertionScope(call.message().withPayload(owner.get()),
                     new MutationPlan.AssertionScope(call.message(), null));
-            DependencyLoader loader = (message, nestedScope, parameters, current) -> {
-                CommitAttempt loaded = resolver.resolveAssertion(message, nestedScope, parameters, current, state)
-                        .withLocalValues(attempt, state);
-                attempt.bindCascadeReads(loaded);
-                loaded.targets().forEach(target -> reads.putIfAbsent(target.modelId(), target.modelType()));
-                return loaded;
-            };
+            DependencyLoader loader = (message, nestedScope, parameters, current) -> bind(
+                    resolver.resolveAssertion(message, nestedScope, parameters, current, state), state);
             try {
                 if (!call.assertion().handler().method().modelParameters().isEmpty()) {
                     context = loader.load(call.message(), scope,
@@ -2630,24 +2623,24 @@ public final class ModelReducer {
          */
         default long nestedBoundary(long readStateIndex, boolean startedCommits) { return readStateIndex; }
 
-        default CommitAttempt resolveValidation(String id, Class<?> type, long boundary, Map<String, Object> values) {
+        default CommitAttempt resolveValidation(String id, Class<?> type, long boundary, Map<String, Entity<?>> values) {
             throw new UnsupportedOperationException("Cascading validation requires Model reads");
         }
 
         ResolvedSubstep resolve(
                 DeserializingMessage message,
                 Long readStateIndex,
-                Map<String, Object> stagedValues);
+                Map<String, Entity<?>> staged);
 
         default ResolvedSubstep resolveAssertion(DeserializingMessage message, CommitAttempt context,
-                                                 Map<String, Object> stagedValues) {
-            return resolve(message, context.readStateIndex(), stagedValues);
+                                                 Map<String, Entity<?>> staged) {
+            return resolve(message, context.readStateIndex(), staged);
         }
 
         default CommitAttempt resolveAssertion(
                 DeserializingMessage message, MutationPlan.AssertionScope scope,
                 EntityMetadata.ExecutableParameters parameters,
-                CommitAttempt context, Map<String, Object> stagedValues) {
+                CommitAttempt context, Map<String, Entity<?>> staged) {
             return context;
         }
 
@@ -2655,7 +2648,7 @@ public final class ModelReducer {
                 String modelId,
                 Class<?> modelType,
                 Long readStateIndex,
-                Map<String, Object> stagedValues) {
+                Map<String, Entity<?>> staged) {
             throw new IllegalStateException(
                     "Staged Graph results are not supported by this model commit resolver");
         }
@@ -2663,7 +2656,7 @@ public final class ModelReducer {
         default void prefetch(
                 List<DeserializingMessage> messages,
                 long readStateIndex,
-                Map<String, Object> stagedValues) {
+                Map<String, Entity<?>> staged) {
         }
 
     }
@@ -2695,7 +2688,7 @@ public final class ModelReducer {
             java.util.function.BiFunction<MutationPlan.Resolution, CommitAttempt, CommitAttempt> dependencies) {
         return plan.reducer().replay(event, context, targetModelId,
                 (message, scope, parameters, current) -> dependencies.apply(
-                        MutationPlan.bind(message, parameters, scope, current), current));
+                        MutationPlan.bind(message, parameters, scope, current, List.of()), current));
     }
 
     private record PendingSubstep(

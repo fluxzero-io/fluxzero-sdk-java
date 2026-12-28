@@ -830,6 +830,8 @@ public interface Graph<T> {
      * interceptor's atomic model commit and is replayed against fresh state after an accepted conflict. The operator
      * must therefore be deterministic and free of external side effects. If the operator starts updates with
      * {@link Fluxzero#assertAndApply(Object)}, only its first run does so; a replay does not start them again.
+     * The operator receives the current value. Load any other Model that it needs inside the operator: a value that was
+     * loaded before can be outdated, and a concurrent change of that Model is then not noticed.
      * Return a domain update payload from the interceptor when its apply handler should govern event publication.
      */
     Graph<T> update(UnaryOperator<T> update);

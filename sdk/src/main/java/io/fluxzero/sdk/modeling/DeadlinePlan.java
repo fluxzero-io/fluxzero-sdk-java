@@ -153,17 +153,19 @@ final class DeadlinePlan {
                                    Instant referenceTime, long cutoff, boolean schedule) {
         List<CommitAttempt.Step> originalSteps = attempt.steps();
         Map<String, Change> first = new LinkedHashMap<>(), last = new LinkedHashMap<>();
+        Set<String> deleted = new LinkedHashSet<>();
         for (Change change : attempt.transitions()) {
             if (change.updateState()) {
                 first.putIfAbsent(change.modelId(), change);
                 last.put(change.modelId(), change);
+                if (change.after() == null) { deleted.add(change.modelId()); }
             }
         }
         Map<Class<?>, List<Declaration>> contextual = new LinkedHashMap<>();
         for (Class<?> type : knownTypes.get()) {
             List<Declaration> affected = EntityMetadata.of(type).deadlines().stream()
                     .filter(Declaration::contextual)
-                    .filter(d -> last.values().stream().anyMatch(c -> affectedBy(type, d, c))).toList();
+                    .filter(d -> last.values().stream().anyMatch(c -> affectedBy(type, d, first.get(c.modelId()), c))).toList();
             if (!affected.isEmpty()) { contextual.put(type, affected); }
         }
         boolean local = last.values().stream().anyMatch(c -> !c.metadata().deadlines().isEmpty());
@@ -193,7 +195,7 @@ final class DeadlinePlan {
                     List<Graph<?>> roots = new ArrayList<>();
                     for (var changed : last.entrySet()) {
                         if (contextual.entrySet().stream().noneMatch(e -> e.getValue().stream()
-                                .anyMatch(d -> d.graph() == connected && affectedBy(e.getKey(), d, changed.getValue())))) {
+                                .anyMatch(d -> d.graph() == connected && affectedBy(e.getKey(), d, first.get(changed.getKey()), changed.getValue())))) {
                             continue;
                         }
                         roots.add(navigation.computeIfAbsent(changed.getKey(), id ->
@@ -218,18 +220,18 @@ final class DeadlinePlan {
             });
         }
         List<ModelDeadlineUpdate> updates = new ArrayList<>();
-        Map<String, Map<String, DeadlineInfo>> original = new LinkedHashMap<>(), planned = new LinkedHashMap<>();
+        Map<String, Map<String, DeadlineInfo>> current = new LinkedHashMap<>(), planned = new LinkedHashMap<>();
         List<Change> contextualChanges = new ArrayList<>();
         for (var candidate : candidates.entrySet()) {
             String id = candidate.getKey();
             Class<?> type = candidate.getValue();
-            Entity<?> stored = attempt.deadlineOrigin(id);
+            Entity<?> stored = attempt.origin(id);
             if (stored == null) { stored = attempt.entity(id); }
             if (stored == null) { stored = attempt.graphReadEntity(id); }
             Graph<?> oldGraph = oldGraphs.get(id);
             Map<String, DeadlineInfo> recorded = stored == null && oldGraph != null
                     ? oldGraph.deadlines() : DeadlineMetadata.get(stored);
-            original.put(id, recorded);
+            current.put(id, recorded);
             Map<String, DeadlineInfo> desired = new LinkedHashMap<>(recorded);
             for (Declaration declaration : EntityMetadata.of(type).deadlines()) {
                 if (!last.containsKey(id)
@@ -259,6 +261,8 @@ final class DeadlinePlan {
                                 newGraphs,
                                 newContext,
                                 referenceTime);
+                // The deletion of a Model that the same commit creates again cancels what was scheduled for it.
+                if (next != null && declaration.cancelOnDeletion() && deleted.contains(id)) { old = null; }
                 boolean sameContent = sameContent(old, next);
                 if (sameContent && (old == null || old.getDeadline().equals(next.getDeadline()))) {
                     continue;
@@ -330,13 +334,11 @@ final class DeadlinePlan {
             }
         }
         attempt.deadlines(updates);
-        Map<String, Change> finalChanges = new LinkedHashMap<>();
-        attempt.transitions().forEach(c -> finalChanges.put(c.modelId(), c));
         List<CommitAttempt.Step> steps = new ArrayList<>();
         for (var step : attempt.steps()) {
             steps.add(new CommitAttempt.Step(step.message(), step.changes().stream().map(change -> {
-                Map<String, DeadlineInfo> value = change == finalChanges.get(change.modelId())
-                        ? planned.get(change.modelId()) : original.get(change.modelId());
+                if (change == last.get(change.modelId())) { current.put(change.modelId(), planned.get(change.modelId())); }
+                Map<String, DeadlineInfo> value = current.get(change.modelId());
                 return value == null ? change : change.withDeadlines(value);
             }).toList(), step.cascadeCause(), step.aliasBindings()));
         }
@@ -429,13 +431,13 @@ final class DeadlinePlan {
         return result;
     }
 
-    private static boolean affectedBy(Class<?> owner, Declaration declaration, Change change) {
+    private static boolean affectedBy(Class<?> owner, Declaration declaration, Change first, Change change) {
         if (!potentiallyRelated(owner, change.modelType(), declaration.graph())) { return false; }
         if (declaration.graph()) { return true; }
         if (declaration.parameters().stream().anyMatch(p -> p.modelType().isAssignableFrom(change.modelType())
                 || change.modelType().isAssignableFrom(p.modelType()))) { return true; }
         // Moving an intermediate ancestor can change which value is injected even if its own type is not injected.
-        return !change.metadata().parentRelationships(change.modelId(), change.before())
+        return !change.metadata().parentRelationships(change.modelId(), first.before())
                 .equals(change.metadata().parentRelationships(change.modelId(), change.after()));
     }
 

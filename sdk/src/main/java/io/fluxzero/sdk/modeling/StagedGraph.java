@@ -75,6 +75,10 @@ final class StagedGraph<T> implements Graph<T> {
     private Shown<T> shown() {
         Shown<T> current = shown;
         ChangeSet.State state = changes.state();
+        if (changes.evaluating() && current.view().knownType().isPresent()) {
+            // A function that reads this view gets the changes before its own, and the commit guards what it reads.
+            return new Shown<>(current.view().reloaded(), state);
+        }
         if (current.state() != state) {
             shown = current = new Shown<>(current.view().withChanges(state), state);
         }
@@ -128,7 +132,7 @@ final class StagedGraph<T> implements Graph<T> {
         GraphView<T> view = view();
         return add(List.of(Action.change(ModelCommitHandlerRegistry.modelMessage(view), new GraphMutation(
                 view.id().toString(), view.type(), null, null, false, null,
-                entity -> ((Entity<T>) entity).update(update)))));
+                entity -> changes.evaluate(() -> ((Entity<T>) entity).update(update))))));
     }
 
     @Override

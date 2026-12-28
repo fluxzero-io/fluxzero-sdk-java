@@ -18,6 +18,7 @@ package io.fluxzero.sdk.modeling;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.fluxzero.common.MessageType;
+import io.fluxzero.common.api.modeling.ModelHeadState;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import lombok.Builder;
@@ -32,6 +33,7 @@ import lombok.extern.jackson.Jacksonized;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * Immutable entity wrapper for one independently stored model revision.
@@ -133,6 +135,31 @@ public class ImmutableModelRoot<T> extends ImmutableRoot<T>
                 id, type, idProperty, value, entityHelper, serializer,
                 lastEventId, lastEventIndex, timestamp,
                 sequenceNumber, stateIndex, previous);
+    }
+
+    /** Creates the revision to which the deletion of a Model leads, without loading the stored revision that it replaces. */
+    static Entity<?> deletion(String id, Class<?> type, ModelHeadState head, Supplier<? extends Entity<?>> stored) {
+        return new Deletion<>(id, type, head, stored);
+    }
+
+    private static final class Deletion<T> extends ImmutableModelRoot<T> {
+        private final Supplier<? extends Entity<?>> stored;
+
+        private Deletion(String id, Class<T> type, ModelHeadState head, Supplier<? extends Entity<?>> stored) {
+            super(id, type, EntityMetadata.of(type).entityIdName(), null, null, null, null, null, ApplyReads.now(),
+                  head.getSequenceNumber(), head.getStateIndex(), null);
+            this.stored = stored;
+        }
+
+        @Override
+        public Entity<T> previous() {
+            ApplyReads.noteOther();
+            return replaced();
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        Entity<T> replaced() { return (Entity<T>) stored.get(); }
     }
 
     @Override

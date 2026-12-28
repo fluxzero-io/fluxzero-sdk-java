@@ -140,6 +140,8 @@ final class AtomicGraphUpdate<T> {
                     context.readStateIndex(), false, value, entity -> ((Entity<T>) entity).update(ignored -> value));
             return Change.resolve(mutation, previous, value).checkedReplacement();
         });
+        context.startStaging();
+        context.stage(context, List.of(change), false);
         context.evaluated(context.readStateIndex(), List.of(modelId), Map.of(modelId, modelType),
                           List.of(new CommitAttempt.Step(message.withPayload(input), List.of(change))));
         context.finishReadBoundary();

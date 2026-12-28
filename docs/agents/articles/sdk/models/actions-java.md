@@ -350,11 +350,12 @@ through which the payload's own handlers inject it) and a selected handler names
 result or as an injected parameter. This holds with a plain or a typed ID and whether or not the Model class is
 registered, so live handling and replay use the same methods in every application.
 
-A collection or dynamically typed `@Apply` result names its Models only once the apply has returned. Each returned
-Model then runs its own methods for that payload: `@AssertLegal` rules against the previous value when it existed,
-its own `@Apply` on the returned value, and `afterHandler` rules on the result, all before the commit. Such a Model's
-own `@InterceptApply` does not run, and its own `@Apply` cannot inject other Models. Model-declared methods also do
-not run for a Model the payload addresses through several associations or reaches only through an ancestor.
+An update can also change a Model that the payload does not identify: a parent that an `@Apply` method injects, a Model
+that the payload addresses through several associations, or a Model in a collection or dynamically typed result. Each
+such Model then runs its own methods for that payload once the apply has returned: `@AssertLegal` rules against the
+previous value when it existed, its own `@Apply` on the returned value, and `afterHandler` rules on the result, all before
+the commit. Its own `@InterceptApply` does not run. The other methods can inject the Models that the payload
+identifies, as they are after the payload's applies.
 
 `@AssertLegal(priority)` orders assertions across payload, Model and parents but only within a phase; `@InterceptApply`
 and `@Apply` have no priority. Model applies receive the complete intermediate state produced by all

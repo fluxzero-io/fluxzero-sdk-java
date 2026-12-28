@@ -844,6 +844,11 @@ public final class EntityMetadata {
                 && association.excludeMetadata()));
     }
 
+    /** Whether a handler asks for a Model, or the Graph of one, with this parameter. */
+    public static boolean isModelParameter(Parameter parameter) {
+        return modelParameters(parameter.getDeclaringExecutable()).parameters().containsKey(parameter);
+    }
+
     static ExecutableParameters modelParameters(Executable executable) {
         return ReflectionUtils.getTypeMetadata(executable.getDeclaringClass())
                 .specializedMetadata(ExecutableParameterCache.class, ExecutableParameterCache::new)

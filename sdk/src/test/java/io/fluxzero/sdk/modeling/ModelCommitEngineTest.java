@@ -784,7 +784,7 @@ class ModelCommitEngineTest {
                     public ModelReducer.ResolvedSubstep resolve(
                             DeserializingMessage substep,
                             Long requestedStateIndex,
-                            Map<String, Object> stagedValues) {
+                            Map<String, Entity<?>> staged) {
                         return resolveSubstep(
                                 substep,
                                 requestedStateIndex == null
@@ -797,7 +797,7 @@ class ModelCommitEngineTest {
                             String modelId,
                             Class<?> modelType,
                             Long requestedStateIndex,
-                            Map<String, Object> stagedValues) {
+                            Map<String, Entity<?>> staged) {
                         MutationPlan.Resolution resolution =
                                 new MutationPlan.Resolution(
                                         List.of(new MutationPlan.ResolvedModel(
@@ -1221,7 +1221,7 @@ class ModelCommitEngineTest {
             public ModelReducer.ResolvedSubstep resolve(
                     DeserializingMessage substep,
                     Long requestedStateIndex,
-                    Map<String, Object> stagedValues) {
+                    Map<String, Entity<?>> staged) {
                 return resolveSubstep(
                         substep,
                         requestedStateIndex == null
@@ -1234,7 +1234,7 @@ class ModelCommitEngineTest {
                     String modelId,
                     Class<?> modelType,
                     Long requestedStateIndex,
-                    Map<String, Object> stagedValues) {
+                    Map<String, Entity<?>> staged) {
                 MutationPlan.Resolution resolution =
                         new MutationPlan.Resolution(
                                 List.of(new MutationPlan.ResolvedModel(

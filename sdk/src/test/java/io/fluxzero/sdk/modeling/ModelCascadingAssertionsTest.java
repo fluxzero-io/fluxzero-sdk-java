@@ -19,6 +19,7 @@ package io.fluxzero.sdk.modeling;
 import io.fluxzero.common.api.modeling.ModelConflictPolicy;
 import io.fluxzero.common.api.modeling.TrackModelUpdates;
 import io.fluxzero.common.api.modeling.TrackModelUpdatesResult;
+import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.test.TestFixture;
@@ -29,6 +30,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -192,6 +194,235 @@ class ModelCascadingAssertionsTest {
         fixture.whenCommand(new BreakAndTouch("after", "child")).expectExceptionalResult(CLOSED);
     }
 
+    private static final List<String> seenLines = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    /** The update does not name the Invoice, so its rules only find the deleted Line through their own Graph. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void rulesOfAParentDoNotSeeADeletedChild(boolean async) {
+        fixture(async).givenCommands(new CreateInvoice("invoice"), new AddLine("one", "invoice"),
+                                     new AddLine("two", "invoice"), new AddLine("three", "invoice"))
+                .given(fc -> seenLines.clear())
+                .whenCommand(new RemoveLines(List.of("one", "two"))).expectSuccessfulResult()
+                .expectThat(fc -> assertEquals(List.of("before [one, three, two]", "before [three, two]", "after [three]",
+                                                       "after [three]"), seenLines))
+                .andThen().given(fc -> seenLines.clear())
+                .whenExecuting(fc -> io.fluxzero.sdk.Fluxzero.loadModel("three", InvoiceLine.class).delete())
+                .expectThat(fc -> assertEquals(List.of("before [three]", "after []"), seenLines));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aRuleThatARuleReturnsSeesTheSameChildren(boolean async) {
+        fixture(async).givenCommands(new CreateInvoice("invoice"), new AddLine("one", "invoice"),
+                                     new AddLine("two", "invoice"), new AddLine("three", "invoice"))
+                .given(fc -> seenLines.clear())
+                .whenCommand(new CheckedRemoveLines(new InvoiceId("invoice"), List.of("one", "two"))).expectSuccessfulResult()
+                .expectThat(fc -> assertEquals(List.of("returned before [one, three, two]", "returned before [three, two]",
+                        "returned after [three]", "returned after [three]"),
+                        seenLines.stream().filter(line -> line.startsWith("returned")).toList()));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void rulesOfANewParentSeeTheChildrenOfAMovedChild(boolean async) {
+        fixture(async).givenCommands(new CreateBatch("old"), new CreateBatch("new"), new CreateInvoice("invoice"),
+                                     new AddLine("one", "invoice"), new MoveInvoice("invoice", "old"))
+                .given(fc -> seenLines.clear())
+                .whenCommand(new MoveInvoice("invoice", "new")).expectSuccessfulResult()
+                .expectThat(fc -> {
+                    assertTrue(seenLines.contains("batch new [one]"), seenLines::toString);
+                    assertTrue(seenLines.containsAll(List.of("batch old before [old, null]", "batch new before [old, null]")),
+                               seenLines::toString);
+                });
+    }
+
+    /** Also of a child that has no parameter, that is changed to what it was, or that is deleted along with its parent. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void rulesSeeEveryRevisionOfAChild(boolean async) {
+        fixture(async).givenCommands(new PutMemo("memo", "a", 0), new PutMemo("memo", "a", 1), new PutMemo("other", "b", 0))
+                .given(fc -> seenLines.clear())
+                .whenCommand(new PutMemo("memo", "a", 2)).expectSuccessfulResult()
+                .expectThat(fc -> assertEquals(Set.of("a before [1, 0]", "a after [2, 1, 0]"), Set.copyOf(seenLines)))
+                .andThen().whenExecuting(fc -> assertEquals(2, Fluxzero.loadModel("memo", Memo.class).stageChanges()
+                        .assertAndApply(new UpdateMemos(List.of(new PutMemo("memo", "a", 3)), "none", new PutMemo("memo", "a", 3)))
+                        .previous().get().version(), "an equal value is not a revision"))
+                .expectNoErrors()
+                .andThen().given(fc -> seenLines.clear())
+                .whenCommand(new UpdateMemos(List.of(new PutMemo("memo", "a", 2)), "none", new PutMemo("other", "b", 1))).expectSuccessfulResult()
+                .expectThat(fc -> assertEquals(Set.of("a before [2, 1, 0]", "b before [2, 1, 0]",
+                                                       "b after [2, 1, 0]"), Set.copyOf(seenLines)))
+                .andThen().given(fc -> seenLines.clear())
+                .whenCommand(new UpdateMemos(List.of(new PutMemo("memo", "b", 3), new PutMemo("memo", "a", 4)),
+                                             "a", new PutMemo("other", "b", 2))).expectSuccessfulResult()
+                .expectThat(fc -> assertEquals(Set.of(
+                        "a before [2, 1, 0]", "b before [2, 1, 0]", "b before [3, 2, 1, 0]", "a before [3, 2, 1, 0]",
+                        "a before [4, 3, 2, 1, 0]", "b before [4, 3, 2, 1, 0]",
+                        "b after [null, 4, 3, 2, 1, 0]"), Set.copyOf(seenLines)));
+    }
+
+    /** The child still leads to its earlier revisions, although nothing read it before. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aRuleSeesThatAChildIsDeletedAlongWithItsParent(boolean async) {
+        fixture(async).givenCommands(new PutPaper("paper", "folder", 1), new PutPaper("paper", "folder", 2))
+                .given(fc -> seenLines.clear())
+                .whenCommand(new RemoveBinder("folder", "paper")).expectSuccessfulResult()
+                .expectThat(fc -> assertEquals(List.of("[null, 2, 1]"), seenLines));
+    }
+
+    @Model(searchable = false) record Binder(@EntityId String binderId) {}
+    @Model(searchable = false) record Paper(@EntityId String paperId,
+            @Parent(value = Binder.class, deleteOnParentDeletion = true) String binderId, int version) {}
+    record PutPaper(String paperId, String binderId, int version) {
+        @Apply Binder binder(@Nullable Binder binder) { return binder == null ? new Binder(binderId) : binder; }
+        @Apply Paper paper(@Nullable Paper paper) { return new Paper(paperId, binderId, version); }
+    }
+    record RemoveBinder(String binderId, String paper) {
+        @Apply Binder apply(Binder binder) { return null; }
+        @AssertLegal(afterHandler = true) void check() {
+            List<Integer> versions = new java.util.ArrayList<>();
+            for (Graph<Paper> graph = Fluxzero.loadGraph(paper, Paper.class); graph != null; graph = graph.previous()) {
+                versions.add(graph.isPresent() ? graph.get().version() : null);
+            }
+            seenLines.add(versions.toString());
+        }
+    }
+
+    private static final AtomicInteger minimum = new AtomicInteger();
+
+    /** Each time that an update is evaluated, its rules see the state on which that is done. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void anUpdateThatIsEvaluatedAgainIsRefusedOnTheNewState(boolean async) {
+        minimum.set(0);
+        fixture(async).givenCommands(new CountPages("a", 1), new CountPages("b", 1)).whenExecuting(fc -> {
+            Graph<Pages> pages = Fluxzero.loadModel("a", Pages.class).stageChanges();
+            pages.assertAndApply(new CountMore(List.of("a", "b")));
+            CompletableFuture.runAsync(() -> fc.execute(f -> Fluxzero.assertAndApply(new CountPages("b", 10)))).join();
+            minimum.set(12);
+            pages.commit();
+        }).expectExceptionalResult(new IllegalCommandException("too many"));
+    }
+
+    @Model(searchable = false) record PageTotal(@EntityId String totalId) {
+        @AssertLegal(cascade = true) void before(Graph<PageTotal> self, CountPage update) {
+            if (minimum.get() > 0 && update.pagesId().equals("a") && sum(self) > 6) { throw new IllegalCommandException("too many"); }
+        }
+        @AssertLegal(cascade = true, afterHandler = true) void after(Graph<PageTotal> self, CountPage update) {
+            if (sum(self) < minimum.get()) { throw new IllegalCommandException("too few"); }
+        }
+        private static int sum(Graph<PageTotal> self) {
+            return self.childModels(Pages.class).stream().mapToInt(Pages::count).sum();
+        }
+    }
+    @Model(searchable = false) record Pages(@EntityId String pagesId, @Parent(PageTotal.class) String totalId, int count) {}
+    record CountPages(String pagesId, int count) {
+        @Apply PageTotal total() { return new PageTotal("total"); }
+        @Apply PageTotal total(PageTotal total) { return total; }
+        @Apply Pages apply(@Nullable Pages pages) { return new Pages(pagesId, "total", count); }
+        String totalId() { return "total"; }
+    }
+    record CountMore(List<String> pages) {
+        @InterceptApply List<CountPage> split() { return pages.stream().map(CountPage::new).toList(); }
+    }
+    record CountPage(String pagesId) {
+        @Apply Pages apply(Pages pages) { return new Pages(pagesId, pages.totalId(), pages.count() + 1); }
+    }
+
+    @Model(searchable = false) record Board(@EntityId String boardId) {
+        @AssertLegal(cascade = true) void before() { seenLines.add(boardId + " before " + revisions()); }
+        @AssertLegal(cascade = true, afterHandler = true) void after() { seenLines.add(boardId + " after " + revisions()); }
+        private static List<Integer> revisions() {
+            List<Integer> result = new java.util.ArrayList<>();
+            for (Graph<Memo> memo = Fluxzero.loadGraph("memo", Memo.class); memo != null; memo = memo.previous()) {
+                result.add(memo.get() == null ? null : memo.get().version());
+            }
+            return result;
+        }
+    }
+    @Model(searchable = false) record Memo(@EntityId String memoId, @Parent(Board.class) String boardId, int version) {}
+    record PutMemo(String memoId, String boardId, int version) {
+        @Apply Board board(@Nullable Board board) { return board == null ? new Board(boardId) : board; }
+        @Apply Memo memo(@Nullable Memo memo) { return new Memo(memoId, boardId, version); }
+    }
+    record RemoveBoard(String boardId) { @Apply Board apply(@Nullable Board board) { return null; } }
+    record UpdateMemos(List<PutMemo> updates, String removedBoard, PutMemo last) {
+        @InterceptApply java.util.stream.Stream<?> split() {
+            return java.util.stream.Stream.of(updates, List.of(new RemoveBoard(removedBoard), last)).flatMap(List::stream);
+        }
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aRuleThatARuleReturnsFindsAnAliasThatMovedEarlierInTheCommit(boolean async) {
+        fixture(async).givenCommands(new PutDesk("first", "alias"), new PutDesk("second", "other"))
+                .given(fc -> seenLines.clear())
+                .whenCommand(new MoveAlias("first", "second", "alias")).expectSuccessfulResult()
+                .expectThat(fc -> assertEquals(List.of("second"), seenLines));
+    }
+
+    @Model(searchable = false) record Desk(@EntityId String deskId, @Alias String name) {}
+    record PutDesk(String deskId, String name) { @Apply Desk apply() { return new Desk(deskId, name); }
+                                                 @Apply Desk apply(Desk desk) { return new Desk(deskId, name); } }
+    record MoveAlias(String from, String to, String name) {
+        @InterceptApply List<Object> split() {
+            return List.of(new PutDesk(from, "released"), new PutDesk(to, name), new CheckDesk(to, name));
+        }
+    }
+    record CheckDesk(String deskId, String name) {
+        @AssertLegal Object rule() { return new DeskByName(name); }
+        @Apply Desk apply(Desk desk) { return desk; }
+    }
+    record DeskByName(String deskId) {
+        @AssertLegal void check(@Nullable Desk desk) { seenLines.add(desk == null ? "none" : desk.deskId()); }
+    }
+
+    static class InvoiceId extends io.fluxzero.sdk.modeling.Id<Invoice> { InvoiceId(String id) { super(id); } }
+    record CheckedRemoveLines(InvoiceId invoiceId, List<String> lineIds) {
+        @InterceptApply List<CheckedRemoveLine> split() {
+            return lineIds.stream().map(line -> new CheckedRemoveLine(invoiceId, line)).toList();
+        }
+    }
+    record CheckedRemoveLine(InvoiceId invoiceId, String lineId) {
+        @AssertLegal Object before() { return new LinesBefore(); }
+        @AssertLegal(afterHandler = true) Object after() { return new LinesAfter(); }
+        @Apply InvoiceLine apply(InvoiceLine line) { return null; }
+    }
+    record LinesBefore() {
+        @AssertLegal void check(Graph<Invoice> invoice) { seenLines.add("returned before " + Invoice.lines(invoice)); }
+    }
+    record LinesAfter() {
+        @AssertLegal(afterHandler = true) void check(Graph<Invoice> invoice) {
+            seenLines.add("returned after " + Invoice.lines(invoice));
+        }
+    }
+    @Model(searchable = false) record InvoiceBatch(@EntityId String batchId) {
+        @AssertLegal(cascade = true) void before(MoveInvoice update, Graph<Invoice> invoice) {
+            seenLines.add("batch " + batchId + " before " + java.util.stream.Stream.iterate(
+                    invoice, i -> i != null && i.isPresent(), Graph::previous).map(i -> i.get().batchId()).toList());
+        }
+        @AssertLegal(cascade = true, afterHandler = true) void after(Graph<InvoiceBatch> self, MoveInvoice update) {
+            seenLines.add("batch " + batchId + " " + self.children().stream().flatMap(invoice -> invoice.children().stream())
+                    .map(Graph::id).toList());
+        }
+    }
+    record CreateBatch(String batchId) { @Apply InvoiceBatch apply() { return new InvoiceBatch(batchId); } }
+    record MoveInvoice(String invoiceId, String batchId) {
+        @Apply Invoice apply(Invoice invoice) { return new Invoice(invoiceId, batchId); }
+    }
+
+    @Model(searchable = false) record Invoice(@EntityId String invoiceId, @Parent(InvoiceBatch.class) @Nullable String batchId) {
+        @AssertLegal(cascade = true) void before(Graph<Invoice> self) { seenLines.add("before " + lines(self)); }
+        @AssertLegal(cascade = true, afterHandler = true) void after(Graph<Invoice> self) { seenLines.add("after " + lines(self)); }
+        private static List<String> lines(Graph<Invoice> self) {
+            return self.childModels(InvoiceLine.class).stream().map(InvoiceLine::lineId).sorted().toList();
+        }
+    }
+    @Model(searchable = false) record InvoiceLine(@EntityId String lineId, @Parent(Invoice.class) String invoiceId) {}
+    record CreateInvoice(String invoiceId) { @Apply Invoice apply() { return new Invoice(invoiceId, null); } }
+    record AddLine(String lineId, String invoiceId) {
+        @Apply InvoiceLine apply(@Nullable InvoiceLine before) { return new InvoiceLine(lineId, invoiceId); }
+    }
+    record RemoveLines(List<String> lineIds) {
+        @InterceptApply List<RemoveLine> split() { return lineIds.stream().map(RemoveLine::new).toList(); }
+    }
+    record RemoveLine(String lineId) { @Apply InvoiceLine apply(InvoiceLine line) { return null; } }
+
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void contextOnlyInjectionAndPayloadFilteringWork(boolean async) {
         var builder = io.fluxzero.sdk.configuration.DefaultFluxzero.builder().registerUserProvider(
@@ -229,6 +460,10 @@ class ModelCascadingAssertionsTest {
         fixture.whenCommand(new CorrectSelected("first", "second")).expectSuccessfulResult();
         fixture.whenCommand(new TouchTask("first")).expectExceptionalResult(CLOSED);
         fixture.whenExecuting(fc -> io.fluxzero.sdk.Fluxzero.assertLegal(new CorrectTask("first")))
+                .expectExceptionalResult(CLOSED);
+        fixture.whenExecuting(fc -> Fluxzero.loadModel("first", Task.class).stageChanges()
+                .assertAndApply(new CorrectTask("first")).commit()).expectSuccessfulResult();
+        fixture.whenExecuting(fc -> Fluxzero.loadModel("first", Task.class).stageChanges().assertLegal(new CorrectTask("first")))
                 .expectExceptionalResult(CLOSED);
         fixture.whenExecuting(fc -> io.fluxzero.sdk.Fluxzero.assertLegal(new EnabledCorrection("first")))
                 .expectExceptionalResult(CLOSED);

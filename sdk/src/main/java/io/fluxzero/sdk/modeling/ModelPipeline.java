@@ -52,6 +52,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -65,6 +66,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 /**
  * The single lifecycle owner for independent-model evaluation and commits.
@@ -211,7 +213,7 @@ final class ModelPipeline {
             messages.add(message(action.message(), action.mutation() != null ? null
                     : new ExplicitModelTarget(action.modelId(), action.modelType()), action.rules()));
         }
-        DeserializingMessage result = new DeserializingMessage(source, MessageType.COMMAND, serializer)
+        DeserializingMessage result = Commit.EventCause.mark(new DeserializingMessage(source, MessageType.COMMAND, serializer))
                 .putContext(ChangeSet.Steps.class, new ChangeSet.Steps(changes, messages, false));
         return changes.values().isEmpty() ? result
                 : result.putContext(LocalValues.class, new LocalValues(changes.values()));
@@ -705,6 +707,8 @@ final class ModelPipeline {
                 // A changed Graph holds the value to store, so that a later state cannot make it change more.
                 case LIVE, AUTOMATIC -> message.getPayload() instanceof Graph<?> || !changesNothing(result);
                 case COMPUTE -> false;
+                // A staged change is shown before its commit can conflict.
+                case ASSERT -> message.getContext(ChangeSet.Steps.class).filter(ChangeSet.Steps::showsReads).isEmpty();
                 default -> true;
             };
             if (requested == EagerReadBoundary.STORAGE || conflicts || missedCommit(result, null) == null) { return result; }
@@ -808,8 +812,8 @@ final class ModelPipeline {
                 return validateCascadingAssertions(expandCascadeDeletes(
                         ModelReducer.apply(attempt, List.of(request.message()), loader), request.message()));
             }
-            loader.assertionsOnly = true;
             boolean check = steps.newCheck();
+            loader.assertionsOnly = check;
             return ModelReducer.assertLegal(attempt, request.message(), loader, evaluation -> {
                 changes.preview().evaluated(evaluation, check);
                 return check ? expandCascadeDeletes(evaluation, request.message(), false) : evaluation;
@@ -1631,6 +1635,12 @@ final class ModelPipeline {
             DeserializingMessage cascadeMessage = source.withMessage(new Message(
                     new CascadedModelDeletion(roots), source.getMetadata(), null, source.getTimestamp()));
             steps.add(new CommitAttempt.Step(cascadeMessage, List.copyOf(changes), cause));
+            evaluation.stageDeletions(changes, change -> {
+                Entity<?> pending = snapshot.values().get(change.modelId());
+                ModelGraphResolver.Revision stored = revisions.get(change.modelId());
+                return pending != null || stored.head() == null ? CommitAttempt.revised(pending, change)
+                        : ImmutableModelRoot.deletion(change.modelId(), change.modelType(), stored.head(), stored.entity());
+            });
         });
         LinkedHashSet<String> readModelIds =
                 new LinkedHashSet<>(evaluation.readModelIds());
@@ -1653,10 +1663,15 @@ final class ModelPipeline {
 
     /**
      * The Model that a Graph selects, instead of the Models of that type that the update itself names. Without an ID the
-     * update selects its own Models, while the type of the Graph counts as registered.
+     * update selects its own Models, while the type of the Graph counts as registered. The model type is then that of
+     * the Model that was found, or before that of the Model whose update added this one.
      */
-    record ExplicitModelTarget(String modelId, Class<?> modelType, Set<String> replaced) {
-        ExplicitModelTarget(String modelId, Class<?> modelType) { this(modelId, modelType, Set.of()); }
+    record ExplicitModelTarget(String modelId, Class<?> modelType, Set<String> replaced, Class<?> graphType) {
+        ExplicitModelTarget(String modelId, Class<?> modelType) { this(modelId, modelType, Set.of(), modelType); }
+
+        ExplicitModelTarget withModelType(Class<?> modelType) {
+            return new ExplicitModelTarget(modelId, modelType, replaced, graphType);
+        }
 
         /** Returns the target of an update that was made through a Graph, or null. */
         static ExplicitModelTarget of(DeserializingMessage message) {
@@ -1705,7 +1720,7 @@ final class ModelPipeline {
             }
             boolean sameModel = replaced.containsAll(definition.targets().named(added.getPayload(), type));
             added.putContext(ExplicitModelTarget.class,
-                             new ExplicitModelTarget(sameModel ? target.modelId() : null, type, replaced));
+                             new ExplicitModelTarget(sameModel ? target.modelId() : null, type, replaced, type));
         }
 
         @Override
@@ -1808,7 +1823,42 @@ final class ModelPipeline {
         public ModelReducer.ResolvedSubstep resolve(
                 DeserializingMessage substep,
                 Long requestedStateIndex,
-                Map<String, Object> stagedValues) {
+                Map<String, Entity<?>> staged) {
+            ExplicitModelTarget added = substep.getContext(ExplicitModelTarget.class)
+                    .filter(target -> target.modelId() == null).orElse(null);
+            if (added == null) { return resolveSubstep(substep, requestedStateIndex, staged); }
+            Class<?> payloadType = substep.getPayloadClass();
+            Class<?> widest = searchType(substep, added);
+            substep.putContext(ExplicitModelTarget.class, added.withModelType(widest));
+            ModelReducer.ResolvedSubstep resolved = resolveSubstep(substep, requestedStateIndex, staged);
+            List<Class<?>> stored = resolved.context().targets().stream().filter(target -> target.access().writes())
+                    .map(target -> staged.getOrDefault(target.modelId(), resolved.context().entity(target.modelId())))
+                    .filter(entity -> entity != null && entity.isPresent()).<Class<?>>map(entity -> entity.get().getClass())
+                    .filter(widest::isAssignableFrom).distinct().toList();
+            // It is changed with the methods of its own type.
+            Class<?> type = stored.size() == 1 ? stored.getFirst() : !stored.isEmpty() ? widest
+                    : Stream.of(widest, added.modelType(), added.graphType())
+                            .max(Comparator.comparingLong(known -> applies(payloadType, known))).orElseThrow();
+            if (type == widest) { return resolved; }
+            substep.putContext(ExplicitModelTarget.class, added.withModelType(type));
+            return resolveSubstep(substep, resolved.context().readStateIndex(), staged);
+        }
+
+        /** The widest type with an apply for an added update. Its Model can be of any subtype of that. */
+        private Class<?> searchType(DeserializingMessage update, ExplicitModelTarget added) {
+            return Stream.of(added.modelType(), added.graphType())
+                    .flatMap(type -> EntityMetadata.modelTypes(type).reversed().stream())
+                    .filter(type -> applies(update.getPayloadClass(), type) > 0).findFirst().orElse(added.modelType());
+        }
+
+        private long applies(Class<?> payloadType, Class<?> type) {
+            return definitions.apply(payloadType, type).reducer().appliesTo(type);
+        }
+
+        private ModelReducer.ResolvedSubstep resolveSubstep(
+                DeserializingMessage substep,
+                Long requestedStateIndex,
+                Map<String, Entity<?>> staged) {
             Long boundary = requestedStateIndex == null ? pinnedStateIndex : requestedStateIndex;
             if (pinnedStateIndex != null && !pinnedStateIndex.equals(boundary)) {
                 throw new IllegalStateException(
@@ -1821,7 +1871,7 @@ final class ModelPipeline {
             permitsDeferredBoundary = substep == directMessage && definition.reducer().permitsDeferredBoundary()
                     && substep.getContext(EagerReadBoundary.class).isEmpty();
             if (substep == directMessage && prefetched != null && prefetched.assumedAbsent != null
-                && requestedStateIndex == null && stagedValues.isEmpty()) {
+                && requestedStateIndex == null && staged.isEmpty()) {
                 MutationPlan.ResolvedModel target = prefetched.target;
                 deferredContext = prefetched.assumedAbsent;
                 commitEntities.put(target.modelId(), deferredContext.entity(target.modelId()));
@@ -1831,7 +1881,7 @@ final class ModelPipeline {
                 && prefetched != null
                 && prefetched.entity != null
                 && requestedStateIndex == null
-                && stagedValues.isEmpty()) {
+                && staged.isEmpty()) {
                 MutationPlan.ResolvedModel target = prefetched.target;
                 CommitAttempt context = CommitAttempt.createSingle(
                         prefetched.stateIndex, target.modelId(), target.modelType(), target.access(),
@@ -1875,7 +1925,7 @@ final class ModelPipeline {
                 }
             }
             return new ModelReducer.ResolvedSubstep(
-                    resolveIdentities(resolution, boundary, stagedValues), definition.reducer());
+                    resolveIdentities(resolution, boundary, staged), definition.reducer());
         }
 
         /** A check on a Graph concerns its Model for cascading rules and parents, also if its own rules do not use it. */
@@ -1890,7 +1940,7 @@ final class ModelPipeline {
 
         @Override
         public ModelReducer.ResolvedSubstep resolveAssertion(
-                DeserializingMessage message, CommitAttempt context, Map<String, Object> values) {
+                DeserializingMessage message, CommitAttempt context, Map<String, Entity<?>> values) {
             MutationPlan definition = definitionFor(message);
             if (definition.reducer().requiresStorageBoundary()) { context.ensureReadBoundary(); }
             ExplicitModelTarget explicit = ExplicitModelTarget.of(message);
@@ -1904,16 +1954,22 @@ final class ModelPipeline {
         public CommitAttempt resolveAssertion(
                 DeserializingMessage message, MutationPlan.AssertionScope scope,
                 EntityMetadata.ExecutableParameters parameters,
-                CommitAttempt context, Map<String, Object> stagedValues) {
-            MutationPlan.Resolution resolution = MutationPlan.bind(message, parameters, scope, context);
-            Map<String, Object> values = new LinkedHashMap<>(stagedValues);
-            context.entities().forEach((id, entity) -> values.put(id, entity.get()));
-            return resolve(resolution, context.readStateIndex(), values).withValues(values);
+                CommitAttempt context, Map<String, Entity<?>> staged) {
+            MutationPlan.Resolution resolution = MutationPlan.bind(
+                    message, parameters, scope, context, graphProperties(message));
+            Map<String, Entity<?>> values = new LinkedHashMap<>(staged);
+            values.putAll(context.entities());
+            return resolve(resolution, context.readStateIndex(), values);
+        }
+
+        private List<String> graphProperties(DeserializingMessage message) {
+            ExplicitModelTarget explicit = ExplicitModelTarget.of(message);
+            return explicit == null ? List.of() : definitionFor(message).targets().replacedByGraph(explicit);
         }
 
         private CommitAttempt resolveIdentities(MutationPlan.Resolution resolution, Long boundary,
-                                                Map<String, Object> stagedValues) {
-            if (resolution.aliasTargets().isEmpty()) { return resolve(resolution, boundary, stagedValues); }
+                                                Map<String, Entity<?>> staged) {
+            if (resolution.aliasTargets().isEmpty()) { return resolve(resolution, boundary, staged); }
             List<String> lookups = resolution.aliasTargets().stream().flatMap(target -> target.values().stream())
                     .map(MutationPlan.AliasValue::lookup).distinct().toList();
             var response = eventStoreClient.getModelEvents(new io.fluxzero.common.api.modeling.GetModelEventsByIdentity(
@@ -1947,9 +2003,8 @@ final class ModelPipeline {
             List<ModelAliasSelection> selections = new ArrayList<>();
             ModelBatchScope.Snapshot pending = durableOnly ? ModelBatchScope.Snapshot.EMPTY
                     : repository.graphStagedValues(io.fluxzero.common.api.modeling.ModelReadBoundary.current());
-            Map<String, Object> visible = new LinkedHashMap<>();
-            pending.values().forEach((id, entity) -> visible.put(id, entity.get()));
-            visible.putAll(stagedValues);
+            Map<String, Entity<?>> visible = new LinkedHashMap<>(pending.values());
+            visible.putAll(staged);
             for (MutationPlan.AliasTarget target : resolution.aliasTargets()) {
                 Set<String> selectedOwners = new LinkedHashSet<>();
                 boolean missing = false;
@@ -1958,14 +2013,14 @@ final class ModelPipeline {
                     String owner = owners.get(selector.lookup());
                     if (owner != null && visible.containsKey(owner)) {
                         pending.overlayExactIdentity(owner, target.modelType());
-                        Object staged = visible.get(owner);
-                        if (staged == null || !EntityMetadata.of(staged.getClass()).aliases(staged)
+                        Object value = visible.get(owner).get();
+                        if (value == null || !EntityMetadata.of(value.getClass()).aliases(value)
                                 .contains(selector.lookup())) { owner = null; }
                     }
                     for (var entry : visible.entrySet()) {
-                        Object staged = entry.getValue();
-                        if (staged != null && target.modelType().isInstance(staged)
-                            && EntityMetadata.of(staged.getClass()).aliases(staged).contains(selector.lookup())) {
+                        Object value = entry.getValue().get();
+                        if (value != null && target.modelType().isInstance(value)
+                            && EntityMetadata.of(value.getClass()).aliases(value).contains(selector.lookup())) {
                             // Storage may still refuse the pending update that uses this alias.
                             pending.overlayExactIdentity(entry.getKey(), target.modelType());
                             if (owner != null && !owner.equals(entry.getKey())) {
@@ -1993,11 +2048,10 @@ final class ModelPipeline {
             }
             var selected = new MutationPlan.Resolution(List.copyOf(targets.values()), resolution.deferredWrites(),
                     resolution.ancestorDependencies(), references).withPrimaryOnly();
-            CommitAttempt loaded = resolve(selected, selectedBoundary, stagedValues);
+            CommitAttempt loaded = resolve(selected, selectedBoundary, staged);
             for (ModelAliasSelection selection : selections) {
                 if (selection.owner() == null) { continue; }
-                Object value = visible.containsKey(selection.owner()) ? visible.get(selection.owner())
-                        : loaded.entity(selection.owner()).get();
+                Object value = visible.getOrDefault(selection.owner(), loaded.entity(selection.owner())).get();
                 for (var selector : selection.foundSelectors()) {
                     if (value == null || !selector.matches(value)) {
                         throw new IllegalStateException("Alias '" + selector.lookup()
@@ -2009,7 +2063,7 @@ final class ModelPipeline {
         }
 
         private CommitAttempt resolve(
-                MutationPlan.Resolution resolution, Long boundary, Map<String, Object> stagedValues) {
+                MutationPlan.Resolution resolution, Long boundary, Map<String, Entity<?>> staged) {
             if (compiler.aliasTargets()) { resolution = resolution.withPrimaryOnly(); }
             if (deferredContext != null) {
                 if (resolution.hasAncestorDependencies() || resolution.models().stream()
@@ -2019,7 +2073,7 @@ final class ModelPipeline {
                 boundary = deferredContext.readStateIndex();
             }
             AncestorPlanKey planKey = resolution.hasAncestorDependencies()
-                    ? ancestorPlanKey(resolution, stagedValues) : null;
+                    ? ancestorPlanKey(resolution, staged) : null;
             AncestorPlan ancestorPlan = ancestorPlans.get(planKey);
             List<MutationPlan.ResolvedModel> effectiveTargets = planKey == null
                     ? canonicalTargets(resolution.models()) : ancestorPlan == null ? null : ancestorPlan.targets();
@@ -2029,7 +2083,7 @@ final class ModelPipeline {
                             .toList();
             long stateIndex = boundary == null ? -1L : boundary;
             if (effectiveTargets == null) {
-                CommitAttempt loaded = load(resolution, boundary, stagedValues);
+                CommitAttempt loaded = load(resolution, boundary, staged);
                 stateIndex = loaded.readStateIndex();
                 effectiveTargets = targets(loaded);
                 ancestorPlan = new AncestorPlan(effectiveTargets, loaded.ancestorReads());
@@ -2042,7 +2096,7 @@ final class ModelPipeline {
                                         : resolution.withResolvedModels(effectiveTargets)
                                 : new MutationPlan.Resolution(missing, List.of());
                 if (resolution.primaryOnly()) { loadResolution = loadResolution.withPrimaryOnly(); }
-                stateIndex = load(loadResolution, boundary, stagedValues).readStateIndex();
+                stateIndex = load(loadResolution, boundary, staged).readStateIndex();
                 effectiveTargets = canonicalTargets(effectiveTargets);
             }
             MutationPlan.Resolution effectiveResolution = planKey == null && effectiveTargets == resolution.models()
@@ -2087,24 +2141,26 @@ final class ModelPipeline {
         }
 
         @Override
-        public CommitAttempt resolveValidation(String id, Class<?> type, long boundary, Map<String, Object> values) {
+        public CommitAttempt resolveValidation(String id, Class<?> type, long boundary, Map<String, Entity<?>> values) {
             return resolve(new MutationPlan.Resolution(List.of(new MutationPlan.ResolvedModel(
-                    id, type, MutationPlan.Access.READ_ONLY, List.of())), List.of()), boundary, values).withValues(values);
+                    id, type, MutationPlan.Access.READ_ONLY, List.of())), List.of()), boundary, values);
         }
 
         @Override
         public void prefetch(
                 List<DeserializingMessage> messages,
                 long readStateIndex,
-                Map<String, Object> stagedValues) {
+                Map<String, Entity<?>> staged) {
             LinkedHashMap<String, MutationPlan.ResolvedModel> targets =
                     new LinkedHashMap<>();
             for (DeserializingMessage message : messages) {
                 if (ExplicitModelTarget.of(message) != null) {
                     continue;
                 }
-                MutationPlan.Resolution resolution = definitionFor(message)
-                        .targets().resolve(message, null, applyOnly);
+                MutationPlan definition = message.getContext(ExplicitModelTarget.class)
+                        .map(added -> definitions.apply(message.getPayloadClass(), searchType(message, added)))
+                        .orElseGet(() -> definitionFor(message));
+                MutationPlan.Resolution resolution = definition.targets().resolve(message, null, applyOnly);
                 if (resolution.hasAncestorDependencies() || !resolution.aliasTargets().isEmpty()) {
                     continue;
                 }
@@ -2115,7 +2171,7 @@ final class ModelPipeline {
             if (!targets.isEmpty()) {
                 load(new MutationPlan.Resolution(
                                 List.copyOf(targets.values()), List.of()),
-                     readStateIndex, stagedValues);
+                     readStateIndex, staged);
             }
         }
 
@@ -2124,7 +2180,7 @@ final class ModelPipeline {
                 String modelId,
                 Class<?> modelType,
                 Long requestedStateIndex,
-                Map<String, Object> stagedValues) {
+                Map<String, Entity<?>> staged) {
             Objects.requireNonNull(modelId, "modelId");
             Objects.requireNonNull(modelType, "modelType");
             MutationPlan.Resolution resolution =
@@ -2145,7 +2201,7 @@ final class ModelPipeline {
                     provisionalBoundary = boundary;
                 }
             }
-            CommitAttempt loaded = load(resolution, boundary, stagedValues);
+            CommitAttempt loaded = load(resolution, boundary, staged);
             return new ModelReducer.ResolvedSubstep(
                     loaded, ModelReducer.EMPTY);
         }
@@ -2153,7 +2209,7 @@ final class ModelPipeline {
         private CommitAttempt load(
                 MutationPlan.Resolution resolution,
                 Long boundary,
-                Map<String, Object> stagedValues) {
+                Map<String, Entity<?>> staged) {
             if (compiler.aliasTargets()) { resolution = resolution.withPrimaryOnly(); }
             if (durableOnly) {
                 // Callbacks can discover typed assertion dependencies that were not in their initial target plan.
@@ -2167,7 +2223,7 @@ final class ModelPipeline {
                     && !resolution.hasAncestorDependencies() && !resolution.models().isEmpty()
                     && resolution.models().stream().noneMatch(
                     target -> EntityMetadata.validate(target.modelType()).rootConfiguration().orElseThrow().eventSourced());
-            boolean deferred = documentOnly && permitsDeferredBoundary && !applyOnly && stagedValues.isEmpty()
+            boolean deferred = documentOnly && permitsDeferredBoundary && !applyOnly && staged.isEmpty()
                     && DeserializingMessage.getMessageBatchIndex() < 0 && resolution.models().size() == 1
                     && conflictPolicy == ModelConflictPolicy.RETRY && maxConflictRetries > 0
                     && conflictResolver == DefaultModelConflictResolver.INSTANCE
@@ -2178,6 +2234,8 @@ final class ModelPipeline {
                                && !metadata.hasAliases() && metadata.parentReferences().isEmpty()
                                && (policy == ModelConflictPolicy.DEFAULT || policy == ModelConflictPolicy.RETRY);
                     });
+            // Only the parents of a changed Model matter to the repository, which selects ancestors.
+            Map<String, Object> stagedValues = values(staged);
             CommitAttempt loaded = deferred ? repository.loadDeferredDocumentContext(resolution)
                     : boundary == null && (requiresStorageBoundary || documentOnly) && !migration
                     ? repository.loadCurrentContext(resolution, stagedValues, !durableOnly)
@@ -2214,6 +2272,13 @@ final class ModelPipeline {
                 aliasResolutions = Map.copyOf(combined);
             }
             return loaded;
+        }
+
+        private static Map<String, Object> values(Map<String, Entity<?>> entities) {
+            if (entities.isEmpty()) { return Map.of(); }
+            Map<String, Object> result = new LinkedHashMap<>();
+            entities.forEach((id, entity) -> result.put(id, entity.get()));
+            return result;
         }
 
         private void provisional(CommitAttempt context) {
@@ -2395,9 +2460,10 @@ final class ModelPipeline {
 
     private static AncestorPlanKey ancestorPlanKey(
             MutationPlan.Resolution resolution,
-            Map<String, Object> stagedValues) {
-        List<StagedRelationships> relationships = new ArrayList<>(stagedValues.size());
-        stagedValues.forEach((modelId, value) -> {
+            Map<String, Entity<?>> staged) {
+        List<StagedRelationships> relationships = new ArrayList<>(staged.size());
+        staged.forEach((modelId, entity) -> {
+            Object value = entity.get();
             List<EntityMetadata.ParentRelationship> parents = value == null ? List.of()
                     : EntityMetadata.validate(value.getClass())
                             .parentRelationships(modelId, value);

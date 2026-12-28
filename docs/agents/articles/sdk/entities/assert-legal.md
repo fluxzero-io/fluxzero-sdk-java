@@ -27,6 +27,9 @@ For Models, injected state and actual Graph navigation participate in the evalua
 for assertion invariants; `ACCEPT` retains apply dependencies only. Empty child scopes count, whereas arbitrary
 search/query results are not automatically protected. Read Model and Graph conflicts for the precise boundaries.
 
+Declare the rules and `@Apply` methods of a Model that is a sealed interface on that interface. A direct update runs what
+its registered types declare, so it skips a rule on a record of which only the interface is registered.
+
 ## Order
 
 A rule with a higher `priority` runs first. With the same priority, rules with `cascade = true` run first, then the

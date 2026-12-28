@@ -19,6 +19,8 @@ import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.handling.Association;
+import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import lombok.AllArgsConstructor;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -398,6 +400,121 @@ class ModelSupertypeAccessTest {
         fixture.getFluxzero().cache().clear();
         fixture.whenApplying(fz -> Fluxzero.loadModel(id, type).get()).expectResult(expected);
     }
+
+    /** Also if only the supertype is registered, or no type at all. */
+    @ParameterizedTest
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void aGraphOfASubtypeUsesTheInheritedMethodsOnce(boolean async, boolean registered) {
+        TestFixture fixture = fixture(async);
+        if (registered) { fixture.registerHandlers(Pet.class); }
+        fixture.givenCommands(new AdoptCat("tom", 1), new AdoptCat("kit", 10), new AdoptDog("rex", 5), new AdoptCat("leo", 1))
+                .whenApplying(fc -> {
+                    Graph<Pet> tom = Fluxzero.loadModel("tom", Pet.class);
+                    tom.assertLegal(new FeedTwice("tom"));
+                    return tom.assertAndApply(new FeedTwice("tom")).assertAndApply(new FeedLike("tom", "kit"))
+                            .assertAndApply(new FeedBoth("tom", "rex")).get();
+                })
+                .expectResult(new Cat("tom", 14)).expectNoErrors()
+                .expectThat(fc -> assertEquals(new Dog("rex", 6), Fluxzero.loadModel("rex", Pet.class).get()))
+                // Only the record has these methods.
+                .andThen().whenApplying(fc -> {
+                    Fluxzero.loadModel("tom", Cat.class).assertAndApply(new GroomBoth("tom", "leo"));
+                    return List.of(Fluxzero.loadModel("tom", Pet.class).get(), Fluxzero.loadModel("leo", Pet.class).get());
+                }).expectResult(List.of(new Cat("tom", 114), new Cat("leo", 101))).expectNoErrors()
+                // The other Model has a rule that neither the changed Model nor the supertype has.
+                .andThen().givenCommands(new AdoptCat("fat", 2000))
+                .whenExecuting(fc -> Fluxzero.loadModel("rex", Dog.class).assertAndApply(new FeedBoth("rex", "fat")))
+                .expectExceptionalResult(IllegalCommandException.class)
+                .andThen().whenExecuting(fc -> Fluxzero.loadModel("rex", Pet.class).stageChanges()
+                        .assertAndApply(new AdoptAndFeed("rex", "new", 2000)).commit())
+                .expectExceptionalResult(IllegalCommandException.class)
+                // Neither has the supertype the member that this rule is about.
+                .andThen().whenExecuting(fc -> Fluxzero.loadModel("rex", Dog.class).assertAndApply(new CallBoth("rex", "tom")))
+                .expectExceptionalResult(IllegalCommandException.class)
+                // An added update can add an update for a Model of yet another subtype, also if only that has the @Apply.
+                .andThen().whenApplying(fc -> {
+                    Fluxzero.loadModel("rex", Dog.class).assertAndApply(new StartFeeding("rex", "tom", "rex"));
+                    return List.of(Fluxzero.loadModel("tom", Pet.class).get(), Fluxzero.loadModel("rex", Pet.class).get());
+                })
+                .expectResult(List.of(new Cat("tom", 115), new Dog("rex", 107))).expectNoErrors()
+                // The supertype has no @Apply for its own Model, only for another one.
+                .andThen().givenCommands(new AdoptLion("leo2"), new CountStrokes("count"))
+                .whenApplying(fc -> {
+                    Fluxzero.loadModel("tom", Cat.class).assertAndApply(new StrokeBoth("tom", "leo2", "count"));
+                    return List.of(Fluxzero.loadModel("tom", Pet.class).get(), Fluxzero.loadModel("leo2", Pet.class).get(),
+                                   Fluxzero.loadModel("count", Strokes.class).get());
+                })
+                // The update of the Graph itself changes only the Cat.
+                .expectResult(List.of(new Cat("tom", 116), new Lion("leo2", 1), new Strokes("count", 1))).expectNoErrors();
+    }
+
+    static class CatId extends Id<Cat> { CatId(String id) { super(id); } }
+    record FeedCat(CatId cat, String other) {
+        @Apply Cat apply(Cat cat, @Association("other") Pet other) { return new Cat(cat.petId(), cat.meals() + other.meals()); }
+    }
+    @Model(searchable = false) sealed interface Pet permits Feline, Dog {
+        @EntityId String petId();
+        int meals();
+        @InterceptApply default List<Feed> intercept(FeedTwice update) { return List.of(new Feed(petId()), new Feed(petId())); }
+        @InterceptApply default List<Feed> intercept(FeedBoth update) { return List.of(new Feed(petId()), new Feed(update.other())); }
+        @InterceptApply default List<Call> intercept(CallBoth update) {
+            return List.of(new Call(petId(), "none"), new Call(update.other(), update.other() + "-bell"));
+        }
+        @Apply default Pet apply(Call update) { return this; }
+        @InterceptApply default List<Object> intercept(AdoptAndFeed update) {
+            return List.of(new AdoptCat(update.other(), update.meals()), new Feed(update.other()));
+        }
+        @Apply default Pet apply(Feed update) {
+            return this instanceof Dog ? new Dog(petId(), meals() + 1) : new Cat(petId(), meals() + 1);
+        }
+        @Apply default Pet apply(FeedLike update, @Association("other") Pet other) { return new Cat(petId(), meals() + other.meals()); }
+    }
+    sealed interface Feline extends Pet permits Cat, Lion {
+        @Apply default Feline apply(Stroke update) {
+            return this instanceof Lion ? new Lion(petId(), meals() + 1) : new Cat(petId(), meals() + 1);
+        }
+    }
+    record Lion(String petId, int meals) implements Feline {}
+    record AdoptLion(String petId) { @Apply Lion apply() { return new Lion(petId, 0); } }
+    @Model(searchable = false) record Strokes(@EntityId String countId, int strokes) {}
+    record CountStrokes(String countId) { @Apply Strokes apply() { return new Strokes(countId, 0); } }
+    record Stroke(String petId, String countId) {
+        @Apply Strokes apply(Strokes count) { return new Strokes(countId, count.strokes() + 1); }
+    }
+    record StrokeBoth(String petId, String other, String countId) {
+        @InterceptApply List<Stroke> intercept() { return List.of(new Stroke(petId, countId), new Stroke(other, countId)); }
+    }
+    record Cat(String petId, int meals, @Member Bell bell) implements Feline {
+        Cat(String petId, int meals) { this(petId, meals, new Bell(petId + "-bell")); }
+        @InterceptApply List<Groom> intercept(GroomBoth update) { return List.of(new Groom(petId), new Groom(update.other())); }
+        @Apply Cat apply(Groom update) { return new Cat(petId, meals + 100); }
+        @AssertLegal void check(Feed update) { if (meals > 1000) { throw new IllegalCommandException("overfed"); } }
+    }
+    record Groom(String petId) {}
+    record GroomBoth(String petId, String other) {}
+    record Dog(String petId, int meals) implements Pet {
+        @Apply Dog apply(Fetch update) { return new Dog(petId, meals + 100); }
+    }
+    record Fetch(String petId) {}
+    record AdoptDog(String petId, int meals) { @Apply Dog apply() { return new Dog(petId, meals); } }
+    record FeedBoth(String petId, String other) {}
+    record Bell(@EntityId String bellId) {}
+    record Call(String petId, String bellId) {
+        @AssertLegal void check(Bell bell) { throw new IllegalCommandException("already has a bell"); }
+    }
+    record CallBoth(String petId, String other) {}
+    record AdoptAndFeed(String petId, String other, int meals) {}
+    record StartFeeding(String petId, String first, String second) {
+        @InterceptApply FeedInTurn intercept() { return new FeedInTurn(first, second); }
+    }
+    record FeedInTurn(String petId, String next) {
+        @Apply Pet apply(Pet pet) { return pet; }
+        @InterceptApply List<Object> intercept() { return List.of(this, new Feed(petId), new Feed(next), new Fetch(next)); }
+    }
+    record AdoptCat(String petId, int meals) { @Apply Cat apply() { return new Cat(petId, meals); } }
+    record Feed(String petId) {}
+    record FeedTwice(String petId) {}
+    record FeedLike(String petId, String other) {}
 
     static TestFixture fixture(boolean async) { return async ? TestFixture.createAsync() : TestFixture.create(); }
 

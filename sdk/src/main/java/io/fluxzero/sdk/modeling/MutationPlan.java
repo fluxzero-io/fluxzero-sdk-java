@@ -61,6 +61,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import static io.fluxzero.common.ObjectUtils.memoize;
 import static io.fluxzero.common.handling.HandlerInspector.inspect;
@@ -263,9 +264,14 @@ public final class MutationPlan {
             });
             modelTypes.forEach(type -> EntityMetadata.of(type).assertionFields().forEach(field ->
                     fields.add(new AssertionField(field, type))));
-            DirectSingleTargetApply direct = embedded.isEmpty() && handlers.size() == 1 && fields.isEmpty()
+            // The results can have methods of their own, which can use other Models.
+            boolean elements = handlers.stream().anyMatch(handler -> handler.kind() == EntityMetadata.HandlerKind.APPLY
+                    && handler.receiverModelType() == null && (handler.collectionApplyResult() || handler.dynamicApplyResult()
+                    || handler.targetModelTypes().stream().anyMatch(type -> !Modifier.isFinal(type.getModifiers())
+                                                                            || !elementPlan(type, payloadType).empty())));
+            DirectSingleTargetApply direct = !elements && embedded.isEmpty() && handlers.size() == 1 && fields.isEmpty()
                     ? directSingleTargetApply(handlers.getFirst(), payloadType) : null;
-            return new ModelReducer(compileHandlers(handlers), direct, fields, this, embedded);
+            return new ModelReducer(compileHandlers(handlers), direct, fields, this, embedded, elements);
         }
 
         AssertionPlan assertions(Class<?> type) {
@@ -283,7 +289,7 @@ public final class MutationPlan {
 
         /**
          * Returns the methods a Model contributes for one of its own instances that a payload-side apply returned
-         * without the payload identifying it, as with collection and dynamically typed results.
+         * without the payload identifying it, as with collection results and a Model that was reached as a parent.
          */
         ElementPlan elementPlan(Class<?> type, Class<?> payloadType) {
             return elementPlans.computeIfAbsent(new ElementKey(type, payloadType), key -> {
@@ -387,14 +393,14 @@ public final class MutationPlan {
                     .filter(handler -> EntityMetadata.acceptsPayload(handler, key.payloadType()))
                     .forEach(selected::add);
             List<EntityMetadata.HandlerMethod> handlers = List.copyOf(selected);
-            List<EmbeddedModelPlan> embedded = EmbeddedModelPlan.compile(key.payloadType(), List.of(key.modelType()));
+            List<EmbeddedModelPlan> embedded = EmbeddedModelPlan.compileReplay(key.payloadType(), key.modelType());
             DirectSingleTargetApply direct = embedded.isEmpty() && handlers.size() == 1
                     && handlers.getFirst().targetModelTypes().size() == 1
                     && EntityMetadata.compatibleTypes(
                             handlers.getFirst().targetModelTypes().getFirst(), key.modelType())
                     ? directSingleTargetApply(handlers.getFirst(), key.payloadType()) : null;
             return new MutationPlan(
-                    new ModelReducer(compileHandlers(handlers), direct, List.of(), this, embedded),
+                    new ModelReducer(compileHandlers(handlers), direct, List.of(), this, embedded, false),
                     compile(key.payloadType(), handlers, List.of(), embedded, true),
                     ModelCommitPolicy.SYNC_AFTER_HANDLER, !handlers.isEmpty() || !embedded.isEmpty(), false);
         }
@@ -416,8 +422,7 @@ public final class MutationPlan {
                 MutationPlan replay = compileReplay(key.payloadType(), type);
                 List<EntityMetadata.HandlerMethod> handlers = replay.reducer.handlerMethods();
                 List<EmbeddedModelPlan> embedded = replay.reducer.embedded();
-                boolean memberApplies = embedded.stream().flatMap(plan -> plan.methods().stream())
-                        .anyMatch(method -> method.kind() == EntityMetadata.HandlerKind.APPLY);
+                boolean memberApplies = embedded.stream().anyMatch(plan -> !plan.methods().isEmpty());
                 if (handlers.isEmpty() ? embedded.size() != 1 : handlers.size() != 1 || memberApplies
                         || !repeatable(handlers.getFirst(), key.payloadType())) {
                     return ReplayProof.NONE;
@@ -426,7 +431,6 @@ public final class MutationPlan {
                 if (!replays.isEmpty() && !Objects.equals(apply, selected)) { return ReplayProof.NONE; }
                 apply = selected;
                 revisionVisible |= selected == null ? embedded.getFirst().methods().stream()
-                                .filter(method -> method.kind() == EntityMetadata.HandlerKind.APPLY)
                                 .flatMap(method -> Arrays.stream(method.executable().getParameterTypes()))
                                 .anyMatch(input -> Entity.class.isAssignableFrom(input) || Graph.class.isAssignableFrom(input))
                         : handlers.getFirst().modelParameters().stream()
@@ -893,16 +897,17 @@ public final class MutationPlan {
     static Resolution bind(
             DeserializingMessage message,
             EntityMetadata.ExecutableParameters plan) {
-        return bind(message, plan, null);
+        return bind(message, plan, null, Set.of());
     }
 
     static Resolution bind(DeserializingMessage message, EntityMetadata.ExecutableParameters plan,
-                           AssertionScope scope) {
+                           AssertionScope scope, Collection<String> graphProperties) {
         Map<String, ResolvedModel> targets = new LinkedHashMap<>();
         Set<AncestorDependency> ancestors = new LinkedHashSet<>();
         LinkedHashMap<EntityMetadata.ModelParameter, DirectReferences> references = new LinkedHashMap<>();
         for (EntityMetadata.ModelParameter parameter : plan.values()) {
-            DirectReferences direct = scope == null ? directReferences(message, parameter) : scope.references(parameter);
+            DirectReferences direct = scope == null ? directReferences(message, parameter)
+                    : scope.references(parameter, graphProperties);
             references.put(parameter, direct);
             if (parameter.collectionWrapped()) {
                 if (direct.present()) {
@@ -925,16 +930,17 @@ public final class MutationPlan {
             }
         }
         if (!ancestors.isEmpty()) {
-            (scope == null ? resolveReferencedModels(message.getPayload()) : scope.ancestorRoots(plan))
+            (scope == null ? resolveReferencedModels(message.getPayload()) : scope.ancestorRoots(plan, graphProperties))
                     .forEach(target -> merge(targets, target));
         }
         return new Resolution(
                 List.copyOf(targets.values()), List.of(), List.copyOf(ancestors), references);
     }
 
+    /** @param graphProperties the payload properties of an update through a Graph that refer to the Model of that Graph */
     static Resolution bind(DeserializingMessage message, EntityMetadata.ExecutableParameters parameters,
-                           AssertionScope scope, CommitAttempt context) {
-        Resolution bound = bind(message, parameters, scope);
+                           AssertionScope scope, CommitAttempt context, Collection<String> graphProperties) {
+        Resolution bound = bind(message, parameters, scope, graphProperties);
         boolean scopedAncestors = scope.hasNestedAncestorRoots(parameters);
         LinkedHashMap<String, ResolvedModel> targets = new LinkedHashMap<>();
         if (!scopedAncestors) {
@@ -954,14 +960,22 @@ public final class MutationPlan {
 
     /** Nested validators select references per parameter, without replacing the original invocation payload. */
     record AssertionScope(DeserializingMessage message, AssertionScope parent) {
-        DirectReferences references(EntityMetadata.ModelParameter parameter) {
+        DirectReferences references(EntityMetadata.ModelParameter parameter, Collection<String> graphProperties) {
             for (AssertionScope scope = this; scope != null; scope = scope.parent) {
-                if (scope.parent == null && !parameter.collectionWrapped() && parameter.associationProperty() == null) {
+                if (scope.parent == null && !parameter.collectionWrapped() && (parameter.associationProperty() == null
+                        || graphProperties.contains(parameter.associationProperty()))) {
                     // The update itself is applied to the Model of the Graph, whatever ID it has.
                     var graphTarget = ModelPipeline.ExplicitModelTarget.of(scope.message);
                     if (graphTarget != null && graphTarget.selects(parameter.modelType())) {
                         return DirectReferences.scalar(graphTarget.modelId());
                     }
+                }
+                ResolvedModel changed = scope.changedModel();
+                if (changed != null && !parameter.collectionWrapped()
+                    && EntityMetadata.compatibleTypes(parameter.modelType(), changed.modelType())
+                    && (parameter.associationProperty() == null || parameter.associationProperty().equals(
+                            EntityMetadata.of(changed.modelType()).entityIdName()))) {
+                    return DirectReferences.scalar(changed.modelId());
                 }
                 DirectReferences result = directReferences(scope.message, parameter);
                 if (result.present()) {
@@ -971,11 +985,14 @@ public final class MutationPlan {
             return DirectReferences.missing();
         }
 
-        List<ResolvedModel> ancestorRoots(EntityMetadata.ExecutableParameters plan) {
+        List<ResolvedModel> ancestorRoots(EntityMetadata.ExecutableParameters plan, Collection<String> graphProperties) {
             for (AssertionScope scope = this; scope != null; scope = scope.parent) {
                 if (scope.ownsReferences(plan)) {
                     // A declared null reference must not fall back to a different outer ancestor.
-                    return resolveReferencedModels(scope.message.getPayload());
+                    ResolvedModel changed = scope.changedModel();
+                    return changed != null ? List.of(changed) : resolveReferencedModels(
+                            scope.message.getPayload(), scope.parent != null ? null
+                                    : ModelPipeline.ExplicitModelTarget.of(scope.message), graphProperties);
                 }
             }
             return List.of();
@@ -990,8 +1007,14 @@ public final class MutationPlan {
             return false;
         }
 
+        /** The Model of a Graph that was changed directly: that Graph is the payload, and has no property that names it. */
+        private ResolvedModel changedModel() {
+            return parent == null && message.getPayload() instanceof Graph<?> graph && graph.id() != null ? new ResolvedModel(
+                    graph.id().toString(), Graphs.modelType(graph), Access.READ_ONLY, List.of()) : null;
+        }
+
         private boolean ownsReferences(EntityMetadata.ExecutableParameters plan) {
-            if (!referencedModelTypes(message.getPayloadClass()).isEmpty()) {
+            if (changedModel() != null || !referencedModelTypes(message.getPayloadClass()).isEmpty()) {
                 return true;
             }
             Object value = payload(message.getPayload());
@@ -1175,7 +1198,13 @@ public final class MutationPlan {
             LinkedHashSet<Class<?>> receiverTypes =
                     new LinkedHashSet<>(referencedModelTypes(payloadType));
             receiverTypes.addAll(registeredModelTypes);
-            if (explicitType != null) { receiverTypes.add(explicitType); }
+            Set<Class<?>> rejected = new HashSet<>();
+            if (explicitType != null) {
+                // The selected type has the methods of its supertypes too.
+                rejected.addAll(EntityMetadata.modelTypes(explicitType));
+                receiverTypes.removeAll(rejected);
+                receiverTypes.add(explicitType);
+            }
             // A plain ID identifies its Model exactly as a typed Id does once a selected handler names that Model
             // as its apply target or as an injected parameter. Such a Model then takes part with all of its own
             // handler methods, whether or not it is registered as a handler, so that live handling and replay see
@@ -1184,15 +1213,16 @@ public final class MutationPlan {
             Payload payload = payload(payloadType);
             ArrayDeque<EntityMetadata.HandlerMethod> unscanned = new ArrayDeque<>(result);
             ArrayDeque<Class<?>> pending = new ArrayDeque<>(receiverTypes);
-            Set<Class<?>> rejected = new HashSet<>();
             while (true) {
                 while (!pending.isEmpty()) {
                     Class<?> receiverType = pending.poll();
                     EntityMetadata.of(receiverType).handlerMethods().stream()
                             .filter(handler -> !cascades(handler))
                             .filter(handler -> EntityMetadata.acceptsPayload(handler, payloadType))
-                            .filter(handler -> receiverType == explicitType || namesPayload(handler, payloadType)
-                                               || payload.concerns(receiverType))
+                            .filter(handler -> receiverType == explicitType || payload.identity(receiverType) != null
+                                               || namesPayload(handler, payloadType)
+                                                  && (handler.kind() == EntityMetadata.HandlerKind.INTERCEPT_APPLY
+                                                      || !payload.changes(receiverType)))
                             .filter(result::add).forEach(unscanned::add);
                 }
                 EntityMetadata.HandlerMethod handler = unscanned.poll();
@@ -1492,7 +1522,9 @@ public final class MutationPlan {
             List<AncestorDependency> ancestors,
             List<Deferred> deferred, String signature) {
         List<Slot> candidates = slots.stream().filter(slot -> slot.modelType.equals(type)).toList();
-        Slot receiver = candidates.stream().filter(slot -> slot.receiver).findFirst().orElse(null);
+        // A method that a Model inherits can return the supertype.
+        Slot receiver = candidates.isEmpty() ? null : slots.stream()
+                .filter(slot -> slot.receiver && type.isAssignableFrom(slot.modelType)).findFirst().orElse(null);
         if (receiver != null || candidates.size() == 1) {
             (receiver == null ? candidates.getFirst() : receiver).write();
         } else if (candidates.isEmpty()) {
@@ -1581,6 +1613,12 @@ public final class MutationPlan {
     }
 
     static List<ResolvedModel> resolveReferencedModels(Object input) {
+        return resolveReferencedModels(input, null, List.of());
+    }
+
+    /** The given Graph replaces the IDs of the {@code graphProperties}. */
+    private static List<ResolvedModel> resolveReferencedModels(
+            Object input, ModelPipeline.ExplicitModelTarget graphTarget, Collection<String> graphProperties) {
         Object payload = payload(input);
         if (payload == null) {
             return List.of();
@@ -1591,7 +1629,8 @@ public final class MutationPlan {
                     Object id = property.read(payload);
                     if (id != null) {
                         merge(result, new ResolvedModel(
-                                repositoryId(id, type, property.name(), null, payload),
+                                graphTarget != null && graphTarget.selects(type) && graphProperties.contains(property.name())
+                                        ? graphTarget.modelId() : repositoryId(id, type, property.name(), null, payload),
                                 type, Access.READ_ONLY, List.of(property.name())));
                     }
                 }));
@@ -1719,6 +1758,12 @@ public final class MutationPlan {
             TargetPlan plan = graphTarget == null ? this
                     : graphPlans.computeIfAbsent(graphTarget.modelType(), this::compileForGraph);
             return plan.resolve(input, graphTarget, appliesOnly, null);
+        }
+
+        /** The payload properties of which a Graph of the given type replaces the IDs. */
+        List<String> replacedByGraph(ModelPipeline.ExplicitModelTarget graphTarget) {
+            return graphTarget == null ? List.of()
+                    : graphPlans.computeIfAbsent(graphTarget.modelType(), this::compileForGraph).graph.sources();
         }
 
         private Resolution resolve(Object input, ModelPipeline.ExplicitModelTarget graphTarget, boolean appliesOnly,
@@ -1960,7 +2005,7 @@ public final class MutationPlan {
         private Set<Property> graphProperties(Class<?> type) {
             Set<Property> own = new LinkedHashSet<>();
             Set<Property> changed = new LinkedHashSet<>();
-            boolean changesOwn = false;
+            boolean changesOwn = false, changesMember = false;
             for (Slot slot : slots) {
                 if (slot.collection || !EntityMetadata.compatibleTypes(slot.modelType, type)) { continue; }
                 if (!slot.associated()) {
@@ -1968,12 +2013,13 @@ public final class MutationPlan {
                     if (Objects.equals(slot.property.name(), EntityMetadata.of(slot.modelType).entityIdName())) {
                         own.add(slot.property);
                     }
-                    changesOwn |= slot.access.writes();
+                    changesOwn |= slot.handler != null && slot.access.writes();
+                    changesMember |= slot.handler == null && slot.access.writes();
                 } else if (slot.access.writes()) {
                     changed.add(slot.property);
                 }
             }
-            return changesOwn ? own : changed.size() == 1 ? changed : Set.of();
+            return changesOwn || changesMember && changed.isEmpty() ? own : changed.size() == 1 ? changed : Set.of();
         }
 
         private boolean selectedByGraph(Slot slot) { return graph != null && graph.slots().contains(slot); }
@@ -2517,12 +2563,10 @@ public final class MutationPlan {
             return associations.size() == 1 ? direct(modelType, associations.iterator().next()) : null;
         }
 
-        /** Whether an update with this payload identifies the Model, or reads or changes one in another way. */
-        private boolean concerns(Class<?> modelType) {
-            return identity(modelType) != null || EntityMetadata.of(type).handlerMethods().stream().anyMatch(
-                    handler -> handler.dynamicApplyResult() || handler.targetModelTypes().contains(modelType)
-                               || handler.modelParameters().stream()
-                                       .anyMatch(parameter -> parameter.modelType().equals(modelType)));
+        /** Whether an apply of this payload can change the Model, which then runs its own methods on the result. */
+        private boolean changes(Class<?> modelType) {
+            return EntityMetadata.of(type).applyMethods().stream().anyMatch(
+                    handler -> handler.dynamicApplyResult() || handler.targetModelTypes().contains(modelType));
         }
 
         private Property unambiguousIdentity(Class<?> modelType) {

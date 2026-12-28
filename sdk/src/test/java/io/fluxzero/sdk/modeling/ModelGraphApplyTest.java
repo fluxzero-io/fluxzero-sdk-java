@@ -26,6 +26,7 @@ import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
+import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import lombok.With;
 import org.junit.jupiter.api.AfterEach;
@@ -186,6 +187,149 @@ class ModelGraphApplyTest {
                     assertNull(Fluxzero.loadModel(a).get());
                     assertNull(Fluxzero.loadModel(b).get());
                 });
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void changesAreKeptWhenNavigatingToAnotherModel(boolean toParent, boolean typed) {
+        shipped(false).whenCommand(new ChangeBoth(order, a, toParent, typed)).expectSuccessfulResult()
+                .expectThat(fc -> {
+                    assertEquals(5, Fluxzero.loadModel(order).get().closed());
+                    assertEquals(5, Fluxzero.loadModel(a).get().version());
+                });
+    }
+
+    /** The Shipments share the change of the Order, which is made once. */
+    @ParameterizedTest
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void aChangeThatReturnedGraphsShareIsMadeOnce(boolean onlyChildren, boolean typed) {
+        shipped(false).whenCommand(new CloseWithShipments(order, onlyChildren, typed)).expectSuccessfulResult()
+                .expectThat(fc -> {
+                    assertEquals(1, Fluxzero.loadModel(order).get().closed());
+                    assertEquals(5, Fluxzero.loadModel(a).get().version());
+                    assertEquals(5, Fluxzero.loadModel(b).get().version());
+                });
+    }
+
+    @Test
+    void changesOfOneModelKeepTheirOrder() {
+        TestFixture.create().givenCommands(new Count("counter", 1)).whenCommand(new CountInTurns("counter"))
+                .expectSuccessfulResult()
+                .expectThat(fc -> {
+                    assertEquals(1234, Fluxzero.loadModel("counter", Counter.class).get().value());
+                    fc.cache().clear();
+                    assertEquals(1234, Fluxzero.loadModel("counter", Counter.class).get().value());
+                });
+    }
+
+    /** Later parts of the commit build on the change that the equal one follows, and see each revision once. */
+    @Test
+    void aGraphChangeWithoutEffectKeepsTheEarlierChange() {
+        seen.clear();
+        TestFixture.create().givenCommands(new Count("counter", 1)).whenCommand(new CountOnce("counter"))
+                .expectSuccessfulResult()
+                .expectThat(fc -> {
+                    assertEquals(List.of(1234, 123, 12, 1), seen);
+                    assertEquals(12345, Fluxzero.loadModel("counter", Counter.class).get().value());
+                    fc.cache().clear();
+                    assertEquals(12345, Fluxzero.loadModel("counter", Counter.class).get().value());
+                });
+    }
+
+    private static final List<Integer> seen = new ArrayList<>();
+
+    record CountOnce(String counterId) {
+        @InterceptApply List<Object> count(Graph<Counter> counter) {
+            return List.of(new Count(counterId, 2), counter.update(c -> c), counter.update(c -> c.next(3)), counter.update(c -> c),
+                           new Count(counterId, 4), new CountSeen(counterId));
+        }
+    }
+    record CountSeen(String counterId) {
+        @AssertLegal void check(Graph<Counter> counter) {
+            for (Graph<Counter> revision = counter; revision != null && revision.isPresent(); revision = revision.previous()) {
+                seen.add(revision.get().value());
+            }
+        }
+        @Apply Counter apply(Counter counter) { return counter.next(5); }
+    }
+
+    /** The change of the second Counter is stored after that of its Count, and so apart from the deletion. */
+    @Test
+    void anUpdateWithChangesInSeveralStepsIsPublishedOnce() {
+        List<MergeCounters> published = new ArrayList<>();
+        Object handler = new Object() {
+            @HandleEvent void handle(MergeCounters event) { published.add(event); }
+        };
+        TestFixture.create(handler).givenCommands(new Count("from", 1), new Count("to", 1))
+                .whenCommand(new MergeCounters("from", "to")).expectSuccessfulResult()
+                .expectThat(fc -> {
+                    assertEquals(1, published.size());
+                    assertEquals(123, Fluxzero.loadModel("to", Counter.class).get().value());
+                    assertTrue(Fluxzero.loadModel("from", Counter.class).isEmpty());
+                })
+                .andThen().whenCommand(new Count("from", 7)).expectSuccessfulResult();
+    }
+
+    record MergeCounters(String from, String to) {
+        @InterceptApply List<Object> merge() {
+            return List.of(Fluxzero.loadGraph(from, Counter.class).delete(), new Count(to, 2),
+                           Fluxzero.loadGraph(to, Counter.class).update(counter -> counter.next(3)));
+        }
+    }
+
+    /** An apply only stores Models of its own type; events that were stored that way must stay readable. */
+    @Test
+    void anApplyLeavesOutTheChangeOfAParent() {
+        shipped(false).whenCommand(new UpdateShipmentsOfClosed(order)).expectSuccessfulResult()
+                .expectThat(fc -> {
+                    fc.cache().clear();
+                    assertEquals(0, Fluxzero.loadModel(order).get().closed());
+                    assertEquals(5, Fluxzero.loadModel(a).get().version());
+                });
+    }
+
+    record CloseWithShipments(OrderId orderId, boolean onlyChildren, boolean typed) {
+        @InterceptApply List<Graph<?>> close(Graph<Order> order) {
+            Graph<Order> closed = order.update(current -> new Order(current.orderId(), current.closed() + 1));
+            Stream<Graph<?>> shipments = (typed ? closed.children(Shipment.class) : closed.children()).stream()
+                    .map(ChangeBoth::ship);
+            return (onlyChildren ? shipments : Stream.concat(Stream.of(closed), shipments)).toList();
+        }
+    }
+    @Model(searchable = false) record Counter(@EntityId String counterId, int value) {
+        Counter next(int digit) { return new Counter(counterId, value * 10 + digit); }
+    }
+    record CountInTurns(String counterId) {
+        @InterceptApply List<Object> count(Graph<Counter> counter) {
+            return List.of(counter.update(c -> c.next(2)), new Count(counterId, 3), counter.update(c -> c.next(4)));
+        }
+    }
+    record Count(String counterId, int digit) {
+        @Apply Counter create() { return new Counter(counterId, digit); }
+        @Apply Counter apply(Counter counter) { return counter.next(digit); }
+    }
+    record UpdateShipmentsOfClosed(OrderId orderId) {
+        @Apply List<Graph<Shipment>> apply(Graph<Order> order) {
+            return order.update(current -> new Order(current.orderId(), 1)).children().stream().map(ChangeBoth::ship).toList();
+        }
+    }
+
+    record ChangeBoth(OrderId orderId, ShipmentId shipmentId, boolean toParent, boolean typed) {
+        @InterceptApply Graph<?> change(Graph<Order> order, Graph<Shipment> shipment) {
+            if (toParent) {
+                Graph<Shipment> changed = ship(shipment);
+                return close(typed ? changed.parent(Order.class).orElseThrow() : changed.parents().getFirst());
+            }
+            Graph<Order> changed = close(order);
+            return ship((typed ? changed.children(Shipment.class) : changed.children()).stream()
+                                .filter(child -> child.id().toString().equals(shipmentId.toString())).findFirst().orElseThrow());
+        }
+        @SuppressWarnings("unchecked") private static Graph<Order> close(Graph<?> order) {
+            return ((Graph<Order>) order).update(current -> new Order(current.orderId(), 5));
+        }
+        @SuppressWarnings("unchecked") private static Graph<Shipment> ship(Graph<?> shipment) {
+            return ((Graph<Shipment>) shipment).update(current -> new Shipment(current.shipmentId(), current.orderId(), 5));
+        }
     }
 
     @ParameterizedTest

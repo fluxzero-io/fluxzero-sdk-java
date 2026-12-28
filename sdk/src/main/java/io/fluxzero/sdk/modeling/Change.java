@@ -142,6 +142,9 @@ public record Change(
                        combined, addition.cascadedDeletion);
     }
 
+    /** Whether this makes a new revision of its Model. An event that is only published does not. */
+    boolean revises() { return storeEvent || updateState; }
+
     /**
      * Returns a copy with the supplied event-storage, publication, and state-update effects, preserving the
      * remaining transition information.

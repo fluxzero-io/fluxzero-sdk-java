@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.function.Supplier;
 
 /**
  * The changes that are collected through the views of one {@link Graph#stageChanges()} call, until one of these views
@@ -134,6 +135,9 @@ final class ChangeSet {
         /** Whether the action is only checked. A new check is evaluated as the update that it checks. */
         boolean check(int index) { return evaluation.preview() == null && evaluation.actions().get(index).check(); }
 
+        /** Whether this evaluated an added action of which the result depends on other Models. */
+        boolean showsReads() { return evaluation.preview() != null && evaluation.preview().readsOthers; }
+
         /** Whether this evaluates a new check, which has to end as a commit of only that update would. */
         boolean newCheck() { return evaluation.preview() != null && evaluation.actions().getFirst().check(); }
     }
@@ -151,10 +155,26 @@ final class ChangeSet {
         }
     }
 
+    private static final ThreadLocal<ChangeSet> evaluated = new ThreadLocal<>();
+
     private volatile State state = State.EMPTY;
     private CompletableFuture<Void> completion;
 
     State state() { return state; }
+
+    /** Runs a function that was passed to an update of these changes. */
+    <R> R evaluate(Supplier<R> function) {
+        ChangeSet previous = evaluated.get();
+        evaluated.set(this);
+        try {
+            return function.get();
+        } finally {
+            evaluated.set(previous);
+        }
+    }
+
+    /** Whether this thread runs a function of these changes, which can read the views on them. */
+    boolean evaluating() { return evaluated.get() == this; }
 
     /**
      * Adds all actions, or none if one of them is refused.

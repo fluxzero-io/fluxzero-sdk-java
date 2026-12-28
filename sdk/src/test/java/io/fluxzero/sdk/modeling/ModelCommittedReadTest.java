@@ -220,6 +220,21 @@ class ModelCommittedReadTest {
         }).expectSuccessfulResult();
     }
 
+    /** Also if it found none in the state that the cache still showed. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aStagedFunctionSeesAJustCommittedChild(boolean async) throws Exception {
+        holdCacheAfterFirst(async);
+        fixture.givenCommands(new AddNote("note", "first"));
+        fixture.whenExecuting(fc -> {
+            Graph<Card> card = Fluxzero.loadModel("first", Card.class).stageChanges();
+            card.update(value -> new Card("first", 5 + card.children(Note.class).size()));
+            assertEquals(6, card.get().links());
+            Fluxzero.assertAndApply(new AddNote("later", "first"));
+            card.commit();
+        }).expectSuccessfulResult();
+        assertEquals(7, links("first"));
+    }
+
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void aRuleSeesAJustCommittedAlias(boolean async) throws Exception {
         holdCacheAfterFirst(async);

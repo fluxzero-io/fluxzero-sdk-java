@@ -3092,7 +3092,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                         .filter(Change::active).map(change -> {
                             if (change.deadlines() != null) { return change; }
                             Map<String, io.fluxzero.sdk.scheduling.DeadlineInfo> retained = DeadlineMetadata.get(
-                                    evaluation.deadlineOrigin(change.modelId()));
+                                    evaluation.origin(change.modelId()));
                             if (migration || existingEvent) {
                                 retained = DeadlineMetadata.read(message.getMetadata(), change.modelId(), retained);
                             }
@@ -3113,6 +3113,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                         message.getMessageId(), List.of());
                 if (direct && !graphPublished.isEmpty()
                     && !ordinaryEventIds.contains(message.getMessageId())) {
+                    // Published once, also if the changes of the message are stored in several steps.
+                    graphPublications.remove(message.getMessageId());
                     SerializedMessage publication = serialize(
                             message, commitId, protocolSteps.size(), false,
                             routingTarget(graphPublished, List.of()), eventTime, eventCause);
