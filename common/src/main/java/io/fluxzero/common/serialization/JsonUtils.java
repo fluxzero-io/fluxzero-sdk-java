@@ -184,7 +184,7 @@ public class JsonUtils {
     public static JsonMapper.Builder defaultWriterBuilder() {
         JsonMapper.Builder builder = JsonMapper.builder()
                 .addModule(new StripStringsModule()).addModule(new NullCollectionsAsEmptyModule())
-                .addModule(new Jdk8Module());
+                .addModule(new LazyCollectionsModule()).addModule(new Jdk8Module());
         builder = tryAddKotlinModule(builder);
         return builder
                 .enable(JsonParser.Feature.ALLOW_COMMENTS)
