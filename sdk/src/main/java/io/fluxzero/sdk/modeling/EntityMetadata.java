@@ -103,7 +103,7 @@ public final class EntityMetadata {
 
     /**
      * Returns and validates the centrally cached metadata, including all statically typed parent relations reachable
-     * from this type.
+     * from this type, and that each {@link Member} of a Model can be updated without changing the Model itself.
      * <p>
      * Same-type recursive relations and relations using untyped IDs are checked for concrete ID cycles when their
      * relationship deltas are committed.
@@ -112,10 +112,11 @@ public final class EntityMetadata {
         EntityMetadata result = of(type);
         ReflectionUtils.getTypeMetadata(type)
                 .specializedMetadata(
-                        ParentGraphValidation.class,
+                        TypeValidation.class,
                         ignored -> {
                             result.validateParentGraph();
-                            return ParentGraphValidation.INSTANCE;
+                            if (result.isModel()) { EmbeddedModelPlan.requireWithers(type); }
+                            return TypeValidation.INSTANCE;
                         });
         return result;
     }
@@ -2064,11 +2065,11 @@ public final class EntityMetadata {
             Class<?> modelType, boolean entityWrapped, boolean graphWrapped, boolean collectionWrapped) {
     }
 
-    private static final class ParentGraphValidation {
-        private static final ParentGraphValidation INSTANCE =
-                new ParentGraphValidation();
+    private static final class TypeValidation {
+        private static final TypeValidation INSTANCE =
+                new TypeValidation();
 
-        private ParentGraphValidation() {
+        private TypeValidation() {
         }
     }
 

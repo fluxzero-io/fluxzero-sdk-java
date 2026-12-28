@@ -18,6 +18,10 @@ import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.PayloadParameterResolver;
+import lombok.AllArgsConstructor;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.With;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -80,6 +84,161 @@ class ModelMemberContractTest {
         @Apply Availability apply(@jakarta.annotation.Nullable Availability previous) {
             return new Availability(availabilityId, active);
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aMethodThatChangesItsOwnObjectCannotUpdateAMember(boolean async) {
+        var fixture = async ? TestFixture.createAsync(Cabinet.class) : TestFixture.create(Cabinet.class);
+        fixture.givenCommands(new OpenCabinet("cabinet")).whenExecuting(fc -> {
+            Cabinet before = Fluxzero.loadModel("cabinet", Cabinet.class).get();
+            for (Object update : List.of(new RenameFile("cabinet", "file", "after"), new Relabel("cabinet", "label", "after"))) {
+                var error = assertThrows(IllegalStateException.class,
+                                         () -> Fluxzero.loadModel("cabinet", Cabinet.class).assertAndApply(update));
+                assertTrue(error.getMessage().contains("must be immutable"), error.getMessage());
+            }
+            for (boolean cached : new boolean[]{true, false}) {
+                Cabinet cabinet = Fluxzero.loadModel("cabinet", Cabinet.class).get();
+                Drawer drawer = (Drawer) cabinet.drawer();
+                assertEquals("before", drawer.getFiles().getFirst().name());
+                assertEquals("before", drawer.getLabel().text());
+                assertEquals("before", drawer.getText());
+                assertEquals(before, cabinet);
+                if (cached) { fc.cache().clear(); }
+            }
+        }).expectSuccessfulResult().expectNoErrors();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aModelOfWhichAMemberOnlyHasASetterIsRefused(boolean async) {
+        for (Class<?> type : List.of(Shelf.class, Closet.class)) {
+            var atRegistration = assertThrows(IllegalStateException.class, () -> {
+                var ignored = async ? TestFixture.createAsync(type) : TestFixture.create(type);
+            });
+            assertTrue(atRegistration.getMessage().contains("must be immutable"), atRegistration.getMessage());
+            (async ? TestFixture.createAsync() : TestFixture.create()).whenExecuting(fc -> {
+                var atFirstUse = assertThrows(IllegalStateException.class, () -> Fluxzero.loadModel("id", type));
+                assertEquals(atRegistration.getMessage(), atFirstUse.getMessage());
+            }).expectSuccessfulResult().expectNoErrors();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aModelCanHaveASetterNextToAWither(boolean async) {
+        var fixture = async ? TestFixture.createAsync(Locker.class) : TestFixture.create(Locker.class);
+        fixture.givenCommands(new OpenLocker("locker")).whenExecuting(fc -> {
+            Locker before = Fluxzero.loadModel("locker", Locker.class).get();
+            Fluxzero.assertAndApply(new RenameInLocker("locker", "file", "after"));
+            assertEquals("before", before.getFile().name());
+            for (boolean cached : new boolean[]{true, false}) {
+                assertEquals("after", Fluxzero.loadModel("locker", Locker.class).get().getFile().name());
+                if (cached) { fc.cache().clear(); }
+            }
+        }).expectSuccessfulResult().expectNoErrors();
+    }
+
+    @Test
+    void aMethodThatOnlyLooksLikeASetterIsNoReasonToRefuseAModel() {
+        TestFixture.create(Account.class).givenCommands(new OpenAccount("account", 1), new Configure("account", 2))
+                .whenExecuting(fc -> {
+                    fc.cache().clear();
+                    assertEquals(2, Fluxzero.loadModel("account", Account.class).get().getSettings().level());
+                }).expectSuccessfulResult().expectNoErrors()
+                .andThen().whenCommand(new Configure("account", -1)).expectExceptionalResult(IllegalArgumentException.class);
+    }
+
+    @Model(searchable = false) @lombok.Value static class Account {
+        @EntityId String accountId;
+        @Member Settings settings;
+        @Apply Account configure(Configure update) {
+            settingsAllowed(update.settings());
+            return new Account(accountId, update.settings());
+        }
+        void settingsAllowed(Settings settings) {
+            if (settings.level() < 0) { throw new IllegalArgumentException("level"); }
+        }
+    }
+    record Settings(@EntityId String settingsId, int level) {}
+    record OpenAccount(String accountId, int level) {
+        @Apply Account open() { return new Account(accountId, new Settings("settings", level)); }
+    }
+    record Configure(String accountId, Settings settings) {
+        Configure(String accountId, int level) { this(accountId, new Settings("settings", level)); }
+    }
+
+    @Model(searchable = false) @Data @AllArgsConstructor static class Shelf {
+        @EntityId String shelfId;
+        @Member File file;
+    }
+    @Model(searchable = false) record Closet(@EntityId String closetId, @Member Drawer drawer) {}
+    @Model(searchable = false) @Data @With @AllArgsConstructor static class Locker {
+        @EntityId String lockerId;
+        @Member File file;
+    }
+    record OpenLocker(String lockerId) {
+        @Apply Locker open() { return new Locker(lockerId, new File("file", "before")); }
+    }
+    record RenameInLocker(String lockerId, String fileId, String name) {
+        @Apply File rename(File file) { return new File(fileId, name); }
+    }
+    @Model(searchable = false) record Cabinet(@EntityId String cabinetId, @Member Compartment drawer) {}
+    /** Hides the setter of its implementation, so that it is only found when a value is updated. */
+    interface Compartment {}
+    @Data @AllArgsConstructor static class Drawer implements Compartment {
+        @EntityId String drawerId;
+        @Member List<File> files;
+        @Member Label label;
+        String text;
+        Drawer label(Label label) {
+            this.label = label;
+            this.text = label.text();
+            return this;
+        }
+    }
+    /** Its equality does not tell that it was changed. */
+    @lombok.Value @EqualsAndHashCode(of = "labelId") static class Label { @EntityId String labelId; String text; String text() { return text; } }
+    record File(@EntityId String fileId, String name) {}
+    record OpenCabinet(String cabinetId) {
+        @Apply Cabinet open() {
+            return new Cabinet(cabinetId, new Drawer("drawer", List.of(new File("file", "before")),
+                                                    new Label("label", "before"), "before"));
+        }
+    }
+    /** Whatever its name is, a method that returns another object does not change its own. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aWitherCanHaveTheNameOfASetter(boolean async) {
+        var fixture = async ? TestFixture.createAsync(Hall.class) : TestFixture.create(Hall.class);
+        fixture.givenCommands(new OpenHall("hall"), new Dim("hall", "lamp", 3), new Tune("hall", "radio", 4)).whenExecuting(fc -> {
+            for (boolean cached : new boolean[]{true, false}) {
+                assertEquals(new Hall("hall", new Lamp("lamp", 3), new Radio("radio", 4)),
+                             Fluxzero.loadModel("hall", Hall.class).get());
+                if (cached) { fc.cache().clear(); }
+            }
+        }).expectSuccessfulResult().expectNoErrors();
+    }
+
+    @Model(searchable = false) @lombok.Value static class Hall {
+        @EntityId String hallId;
+        @Member Lamp settings;
+        @Member Radio radio;
+        Hall settings(Lamp settings) { return new Hall(hallId, settings, radio); }
+        Hall setRadio(Radio radio) { return new Hall(hallId, settings, radio); }
+    }
+    record Lamp(@EntityId String lampId, int level) {}
+    record Radio(@EntityId String radioId, int channel) {}
+    record OpenHall(String hallId) {
+        @Apply Hall open() { return new Hall(hallId, new Lamp("lamp", 1), new Radio("radio", 1)); }
+    }
+    record Dim(String hallId, String lampId, int level) { @Apply Lamp dim(Lamp lamp) { return new Lamp(lampId, level); } }
+    record Tune(String hallId, String radioId, int channel) { @Apply Radio tune(Radio radio) { return new Radio(radioId, channel); } }
+    record RenameFile(String cabinetId, String fileId, String name) {
+        @Apply File rename(File file) { return new File(fileId, name); }
+    }
+    record Relabel(String cabinetId, String labelId, String text) {
+        @Apply Label relabel(Label label) { return new Label(labelId, text); }
     }
 
     @ParameterizedTest

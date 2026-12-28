@@ -38,6 +38,12 @@ record EmbeddedModelPlan(Class<?> rootType, List<EntityMetadata.HandlerMethod> m
         return result;
     }
 
+    /** See {@link AnnotatedEntityHolder#requireWithers(Class)}. */
+    static void requireWithers(Class<?> root) {
+        entityTypes(root).stream().filter(type -> !java.lang.reflect.Modifier.isAbstract(type.getModifiers()))
+                .forEach(AnnotatedEntityHolder::requireWithers);
+    }
+
     boolean dynamic() { return open(rootType); }
 
     private static boolean open(Class<?> root) {

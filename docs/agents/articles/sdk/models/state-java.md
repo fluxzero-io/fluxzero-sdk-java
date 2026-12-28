@@ -2,7 +2,8 @@
 
 ## Core rules
 
-1. Implement model state as immutable records or value objects.
+1. Implement model state as immutable records or value objects. An `@Apply` returns a new value. A Model
+   is refused at startup if a `@Member` only has a setter: use a record or add `@With`.
 2. Put action-specific `@AssertLegal`, `@InterceptApply` and `@Apply` methods on the command/update payload by default.
 3. Keep `@Apply` pure and deterministic. It is reused during event sourcing.
 4. Do not load, search, publish or perform I/O from `@Apply`.

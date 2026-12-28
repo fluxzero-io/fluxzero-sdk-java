@@ -33,6 +33,7 @@ import java.lang.reflect.RecordComponent;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -49,6 +50,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static io.fluxzero.common.ObjectUtils.call;
+import static io.fluxzero.common.ObjectUtils.capitalize;
 import static io.fluxzero.common.reflection.ReflectionUtils.copyFields;
 import static io.fluxzero.common.reflection.ReflectionUtils.getAnnotatedProperties;
 import static io.fluxzero.common.reflection.ReflectionUtils.getAnnotatedProperty;
@@ -105,6 +107,7 @@ public class AnnotatedEntityHolder {
 
     private final AccessibleObject location;
     private final BiFunction<Object, Object, Object> wither;
+    private final BiFunction<Object, Object, Object> modelWither;
     private final Class<?> holderType;
     private final boolean collectionHolder;
     private final boolean mapHolder;
@@ -220,50 +223,111 @@ public class AnnotatedEntityHolder {
                             return new Id(null, null);
                         }) :
                 v -> new Id(readProperty(pathToId, v).orElse(null), pathToId);
-        this.wither = computeWither(ownerType, location, serializer, member);
+        this.wither = computeWither(ownerType, location, serializer, member, false);
+        this.modelWither = computeWither(ownerType, location, serializer, member, true);
     }
 
-    private static BiFunction<Object, Object, Object> computeWither(
-            Class<?> ownerType, AccessibleObject location, Serializer serializer, Member member) {
-        String propertyName = decapitalize(Optional.of(getName(location)).map(name -> Optional.of(
+    /**
+     * Refuses a Model, or an owner inside it, with a member that can only be replaced with a setter. A Model is
+     * immutable: its member is replaced in a copy, while a setter would change a value that can be cached.
+     */
+    static void requireWithers(Class<?> ownerType) {
+        for (AccessibleObject location : getAnnotatedProperties(ownerType, Member.class)) {
+            Member member = ReflectionUtils.getAnnotation(location, Member.class).orElseThrow();
+            onlySetter(ownerType, location, member).ifPresent(setter -> { throw changesModel(location, setter); });
+        }
+    }
+
+    private static Optional<Method> onlySetter(Class<?> ownerType, AccessibleObject location, Member member) {
+        String propertyName = propertyName(location);
+        List<Method> methods = updateMethods(ownerType, location, member)
+                .filter(method -> ReflectionUtils.getAnnotation(method, AssertLegal.class).isEmpty()).toList();
+        return methods.stream().anyMatch(method -> !isVoid(method))
+               || computeRecordWither(ownerType, propertyName).isPresent()
+               || computeCopyMethodWither(ownerType, propertyName, true).isPresent() ? Optional.empty()
+                : methods.stream().filter(method -> !member.wither().isBlank() || isSetter(ownerType, method, propertyName))
+                        .findFirst();
+    }
+
+    /** If the member has its own field, another method with this parameter only looks like a setter. */
+    private static boolean isSetter(Class<?> ownerType, Method method, String propertyName) {
+        String name = sourceName(method);
+        return ReflectionUtils.getField(ownerType, propertyName)
+                .filter(field -> field.getType().equals(method.getParameterTypes()[0]))
+                .map(field -> !Modifier.isFinal(field.getModifiers())
+                              && (name.equals("set" + capitalize(propertyName)) || name.equals(propertyName)))
+                .orElse(name.startsWith("set") || name.equals(propertyName));
+    }
+
+    private static IllegalStateException changesModel(AccessibleObject location, Method method) {
+        return new IllegalStateException(
+                ("@Member %s can only be updated with %s, which changes its own object. A Model must be immutable: use a "
+                 + "record, or a Kotlin data class with its properties in the constructor, or add a method that returns "
+                 + "a changed copy, such as with%s(...).")
+                        .formatted(location, method, capitalize(propertyName(location))));
+    }
+
+    private static boolean isVoid(Method method) { return method.getReturnType().equals(void.class); }
+
+    private static String propertyName(AccessibleObject location) {
+        return decapitalize(Optional.of(getName(location)).map(name -> Optional.of(
                         getterPattern.matcher(name)).map(matcher -> matcher.matches() ? matcher.group(2) : name)
                 .orElse(name)).orElseThrow());
+    }
+
+    private static Stream<Method> updateMethods(Class<?> ownerType, AccessibleObject location, Member member) {
+        String propertyName = propertyName(location);
         Class<?>[] witherParams = new Class<?>[]{ReflectionUtils.getPropertyType(location)};
-        Stream<Method> witherCandidates = ReflectionUtils.getAllMethods(ownerType).stream().filter(
-                m -> m.getReturnType().isAssignableFrom(ownerType) || m.getReturnType().equals(void.class));
-        witherCandidates = member.wither().isBlank() ?
-                witherCandidates.filter(m -> Arrays.equals(witherParams, m.getParameterTypes())
-                                             && m.getName().toLowerCase().contains(propertyName.toLowerCase())) :
-                witherCandidates.filter(m -> Objects.equals(member.wither(), m.getName()));
-        Optional<BiFunction<Object, Object, Object>> wither =
-                witherCandidates.findFirst()
-                        .map(ReflectionUtils::ensureAccessible)
-                        .map(m -> (o, h) -> call(() -> m.invoke(o, h)));
-        return wither
+        Stream<Method> candidates = ReflectionUtils.getAllMethods(ownerType).stream().filter(
+                m -> m.getReturnType().isAssignableFrom(ownerType) || isVoid(m));
+        return member.wither().isBlank() ?
+                candidates.filter(m -> Arrays.equals(witherParams, m.getParameterTypes())
+                                       && m.getName().toLowerCase().contains(propertyName.toLowerCase())) :
+                candidates.filter(m -> Objects.equals(member.wither(), m.getName()));
+    }
+
+    /**
+     * Returns how the owner gets another value for this member. Because a Model is immutable, that is a changed copy.
+     */
+    private static BiFunction<Object, Object, Object> computeWither(
+            Class<?> ownerType, AccessibleObject location, Serializer serializer, Member member, boolean ofModel) {
+        Optional<Method> setter = ofModel ? onlySetter(ownerType, location, member) : Optional.empty();
+        if (setter.isPresent()) {
+            // Only the value tells the type of an owner that is declared as an interface or open class.
+            return (o, h) -> { throw changesModel(location, setter.get()); };
+        }
+        String propertyName = propertyName(location);
+        Optional<Field> field = ReflectionUtils.getField(ownerType, propertyName);
+        return updateMethods(ownerType, location, member)
+                .filter(m -> !ofModel || !isVoid(m))
+                // In a Model a method that is not named like a setter is most likely to return a copy.
+                .min(Comparator.comparing(m -> ofModel && m.getName().startsWith("set")))
+                .map(ReflectionUtils::ensureAccessible)
+                .<BiFunction<Object, Object, Object>>map(m -> ofModel ? modelWither(ownerType, location, m)
+                        : (o, h) -> call(() -> m.invoke(o, h)))
                 .or(() -> computeRecordWither(ownerType, propertyName))
-                .or(() -> computeCopyMethodWither(ownerType, propertyName))
+                .or(() -> computeCopyMethodWither(ownerType, propertyName, ofModel))
                 .orElseGet(() -> {
                     AtomicBoolean warningIssued = new AtomicBoolean();
-                    MemberInvoker field = ReflectionUtils.getField(ownerType, propertyName)
-                            .map(DefaultMemberInvoker::asInvoker).orElse(null);
+                    MemberInvoker invoker = field.map(DefaultMemberInvoker::asInvoker).orElse(null);
                     Function<Object, Object> ownerCloner = computeOwnerCloner(ownerType, serializer);
                     return (o, h) -> {
                         if (warningIssued.get()) {
                             return o;
                         }
-                        if (field == null) {
+                        if (invoker == null) {
                             if (warningIssued.compareAndSet(false, true)) {
                                 log.warn("No update function found for @Member {}. {}",
-                                         location, updateFunctionAdvice(ownerType, propertyName));
+                                         location, updateFunctionAdvice(ownerType, propertyName, ofModel));
                             }
                         } else {
                             try {
                                 o = ownerCloner.apply(o);
-                                field.invoke(o, h);
+                                invoker.invoke(o, h);
                             } catch (Exception e) {
                                 if (warningIssued.compareAndSet(false, true)) {
                                     log.warn("Not able to update @Member {}. {}", location,
-                                             updateFunctionAdvice(ownerType, propertyName), e);
+                                             updateFunctionAdvice(ownerType, propertyName, ofModel), e);
                                 }
                             }
                         }
@@ -272,8 +336,37 @@ public class AnnotatedEntityHolder {
                 });
     }
 
-    private static Optional<BiFunction<Object, Object, Object>> computeCopyMethodWither(Class<?> ownerType,
-                                                                                        String propertyName) {
+    /**
+     * Invokes a method that must return a changed copy of a Model or one of its members. If it changes its own object
+     * instead, the update is refused and the object gets its previous values back.
+     */
+    private static BiFunction<Object, Object, Object> modelWither(
+            Class<?> ownerType, AccessibleObject location, Method method) {
+        List<Field> changeable = ReflectionUtils.getTypeMetadata(ownerType).fields().stream()
+                .filter(field -> !Modifier.isStatic(field.getModifiers()) && !Modifier.isFinal(field.getModifiers()))
+                .map(ReflectionUtils::ensureAccessible).toList();
+        int member = changeable.stream().map(Field::getName).toList().indexOf(propertyName(location));
+        return (owner, holder) -> {
+            boolean changes = !Objects.equals(getValue(location, owner), holder);
+            Object[] values = changeable.stream().map(field -> getValue(field, owner)).toArray();
+            Object result = null;
+            try {
+                result = call(() -> method.invoke(owner, holder));
+            } finally {
+                if (member >= 0 && getValue(changeable.get(member), owner) != values[member]
+                    || changes && result == owner && Objects.equals(getValue(location, owner), holder)) {
+                    for (int i = 0; i < values.length; i++) {
+                        ReflectionUtils.setField(changeable.get(i), owner, values[i]);
+                    }
+                    throw changesModel(location, method);
+                }
+            }
+            return result;
+        };
+    }
+
+    private static Optional<BiFunction<Object, Object, Object>> computeCopyMethodWither(
+            Class<?> ownerType, String propertyName, boolean ofModel) {
         List<Field> fields = Arrays.stream(ownerType.getDeclaredFields())
                 .filter(field -> !Modifier.isStatic(field.getModifiers()))
                 .filter(field -> !field.isSynthetic())
@@ -290,10 +383,12 @@ public class AnnotatedEntityHolder {
             return Optional.empty();
         }
         int updateIndex = memberIndex;
-        return ReflectionUtils.getAllMethods(ownerType).stream()
-                .filter(method -> "copy".equals(method.getName()))
+        return Stream.concat(ReflectionUtils.getAllMethods(ownerType).stream(),
+                             ofModel ? Arrays.stream(ownerType.getDeclaredMethods()) : Stream.empty())
+                .filter(method -> !method.isSynthetic()
+                                  && "copy".equals(ofModel ? sourceName(method) : method.getName()))
                 .filter(method -> ownerType.isAssignableFrom(method.getReturnType()))
-                .filter(method -> method.getParameterCount() > updateIndex && matchesCopyParameters(method, fields))
+                .filter(method -> method.getParameterCount() > updateIndex && matchesCopyParameters(method, fields, ofModel))
                 .findFirst()
                 .map(ReflectionUtils::ensureAccessible)
                 .map(method -> (owner, holder) -> call(() -> {
@@ -305,9 +400,9 @@ public class AnnotatedEntityHolder {
                 }));
     }
 
-    private static boolean matchesCopyParameters(Method method, List<Field> fields) {
+    private static boolean matchesCopyParameters(Method method, List<Field> fields, boolean ofModel) {
         Class<?>[] parameterTypes = method.getParameterTypes();
-        if (parameterTypes.length != fields.size() && !copiesDataClass(method, fields)) {
+        if (parameterTypes.length != fields.size() && !(ofModel && copiesDataClass(method, fields))) {
             return false;
         }
         for (int i = 0; i < parameterTypes.length; i++) {
@@ -330,10 +425,15 @@ public class AnnotatedEntityHolder {
      */
     private static boolean copiesDataClass(Method method, List<Field> fields) {
         int copied = method.getParameterCount();
-        Set<String> methods = ReflectionUtils.getAllMethods(method.getDeclaringClass()).stream().map(Method::getName)
-                .collect(Collectors.toSet());
+        Set<String> methods = Arrays.stream(method.getDeclaringClass().getDeclaredMethods())
+                .map(AnnotatedEntityHolder::sourceName).collect(Collectors.toSet());
         return copied < fields.size() && methods.contains("component" + copied) && !methods.contains("component" + (copied + 1))
                && fields.stream().skip(copied).allMatch(field -> field.getType().getName().equals("kotlin.Lazy"));
+    }
+
+    /** Kotlin extends the name of a method that is internal, or that has the value of an inline class as parameter. */
+    private static String sourceName(Method method) {
+        return method.getName().split("[-$]", 2)[0];
     }
 
     private static Optional<BiFunction<Object, Object, Object>> computeRecordWither(Class<?> ownerType,
@@ -378,13 +478,13 @@ public class AnnotatedEntityHolder {
     }
 
 
-    private static String updateFunctionAdvice(Class<?> ownerType, String propertyName) {
+    private static String updateFunctionAdvice(Class<?> ownerType, String propertyName, boolean ofModel) {
         if (ownerType.isRecord()) {
             return "Record component '%s' could not be updated through the canonical constructor. Add an explicit wither such as with%s(...) or @Member(wither = \"...\")."
                     .formatted(propertyName,
-                               Character.toUpperCase(propertyName.charAt(0)) + propertyName.substring(1));
+                               capitalize(propertyName));
         }
-        return "Please add a wither or setter method.";
+        return ofModel ? "Please add a wither method." : "Please add a wither or setter method.";
     }
 
     /**
@@ -657,7 +757,8 @@ public class AnnotatedEntityHolder {
         } else {
             holder = updateList.getLast().after().get();
         }
-        Object result = wither.apply(owner, holder);
+        Object result = (updateList.getLast().before().root() instanceof ModelRoot<?> ? modelWither : wither)
+                .apply(owner, holder);
         return result == null ? owner : result;
     }
 

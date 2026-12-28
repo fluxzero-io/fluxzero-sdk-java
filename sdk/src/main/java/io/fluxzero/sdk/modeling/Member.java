@@ -169,7 +169,8 @@ public @interface Member {
      * entity.
      * <p>
      * Normally, Fluxzero automatically updates the container (for lists, maps, or singletons). This attribute is only
-     * necessary if a custom update method must be invoked instead.
+     * necessary if a custom update method must be invoked instead. It returns a changed copy of its object. A
+     * {@link Model} of which a member can only be replaced with a setter is refused, because a Model is immutable.
      */
     String wither() default "";
 }

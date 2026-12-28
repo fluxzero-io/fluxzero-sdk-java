@@ -48,9 +48,12 @@ class ModelKotlinTest {
         fixture.givenCommands(CreateMemberOwner("owner"))
             .whenExecuting { _ ->
                 val before = Fluxzero.loadModel("owner", KotlinMemberOwner::class.java).get()
+                assertEquals(listOf("before"), before.names)
                 Fluxzero.loadGraph("owner", KotlinMemberOwner::class.java)
                     .assertAndApply(RenameMember("member", "after"))
                 assertEquals("before", before.parts.single().name)
+                val after = Fluxzero.loadModel("owner", KotlinMemberOwner::class.java).get()
+                assertEquals(listOf("after"), after.names)
             }.expectSuccessfulResult().expectNoErrors()
             .expectThat { fc ->
                 (fc.modelRepository() as DefaultModelRepository).invalidateModels(listOf("owner"))
@@ -73,6 +76,28 @@ class ModelKotlinTest {
                 val after = Fluxzero.loadModel("note", KotlinMemberNote::class.java).get()
                 assertEquals(listOf("after", "kept", "opened"), listOf(after.parts.single().name, after.name, after.history.single()))
             }
+    }
+
+    /** Neither the list of a builder nor the state of a lazy property is data that is lost when a Model is stored. */
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun builtListsAndLazyPropertiesDoNotKeepAModelFromBeingRebuilt(async: Boolean) {
+        val fixture = if (async) TestFixture.createAsync() else TestFixture.create()
+        fixture.givenCommands(AddGeneratedLine("basket"), AddGeneratedLine("basket"),
+                CountLines("tally", "basket"), CountLines("tally", "basket"))
+            .whenExecuting { fc ->
+                val live = Fluxzero.loadModel("basket", KotlinBasket::class.java).get()
+                assertEquals(2, live.size)
+                assertEquals(live.lines, live.sorted)
+                fc.cache().clear()
+                val rebuilt = Fluxzero.loadModel("basket", KotlinBasket::class.java).get()
+                assertEquals(live, rebuilt)
+                assertEquals(live.sorted, rebuilt.sorted)
+                val tally = Fluxzero.loadModel("tally", KotlinTally::class.java).get()
+                assertEquals(listOf(0, 2, 2), tally.counts)
+                assertEquals(mapOf("first" to "changed", "last" to "2"), tally.labels)
+                assertEquals(setOf(0, 2), tally.sizes)
+            }.expectSuccessfulResult().expectNoErrors()
     }
 
     @Test
@@ -129,9 +154,11 @@ class ModelKotlinTest {
 }
 
 @Model(searchable = false)
-data class KotlinMemberOwner(@EntityId val id: String, @Member val parts: List<KotlinMember>) {
+data class KotlinMemberOwner(@EntityId val id: String, @Member var parts: List<KotlinMember>,
+                             val label: KotlinLabel = KotlinLabel("label"), internal val note: String = "note") {
     val names by lazy { parts.map { it.name } }
 }
+@JvmInline value class KotlinLabel(val text: String)
 @Model(searchable = false)
 data class KotlinMemberNote(
     @EntityId val id: String = "note", @Member val parts: List<KotlinMember> = listOf(), val name: String = "") {
@@ -142,6 +169,33 @@ data class KotlinMember(@EntityId val memberId: String, val name: String) {
     @Apply fun rename(command: RenameMember) = copy(name = command.name)
 }
 data class RenameMember(val memberId: String, val name: String)
+class KotlinSizes(val owner: String) : java.util.TreeSet<Int>()
+@Model(searchable = false)
+data class KotlinBasket(@EntityId val basketId: String, val lines: List<String>) {
+    val size by lazy { lines.size }
+    val sorted by lazy { lines.sorted() }
+    val pattern by lazy { Regex(lines.joinToString("|")) }
+}
+data class AddGeneratedLine(val basketId: String) {
+    @Apply fun apply(basket: KotlinBasket?) = KotlinBasket(basketId, buildList {
+        addAll(basket?.lines.orEmpty())
+        add(Fluxzero.generateId())
+    })
+}
+/** Its collections do not only follow from the constructor, so that they have to be kept. */
+@Model(searchable = false)
+data class KotlinTally(@EntityId val tallyId: String, val updates: Int) {
+    val counts by lazy { mutableListOf(0) }
+    val labels by lazy { mutableMapOf("first" to "default") }
+    val sizes by lazy { KotlinSizes(tallyId).apply { add(0) } }
+}
+data class CountLines(val tallyId: String, val basketId: String) {
+    @Apply fun apply(tally: KotlinTally?, basket: KotlinBasket) = KotlinTally(tallyId, (tally?.updates ?: 0) + 1).apply {
+        counts += tally?.counts.orEmpty().drop(1) + basket.size
+        labels += mapOf("first" to "changed", "last" to "${basket.size}")
+        sizes += basket.size
+    }
+}
 data class CreateMemberOwner(val id: String) {
     @Apply fun create() = KotlinMemberOwner(id, listOf(KotlinMember("member", "before")))
 }

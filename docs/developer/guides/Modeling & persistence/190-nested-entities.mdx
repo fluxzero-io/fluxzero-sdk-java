@@ -554,6 +554,10 @@ The notes share the invoice's persistence boundary, including its stream, snapsh
 An update to a note therefore loads and updates its owning Model. Choose this because the lifecycle belongs to the
 invoice; searchability, update frequency and convenient whole-document storage do not determine that boundary.
 
+A Model is immutable, so an updated note is placed in a copy of the invoice. A record and a Kotlin data class need
+nothing for that. Another class needs a wither, for example with Lombok's `@With`. A Model of which a member can only be
+replaced with a setter is refused at startup.
+
 A command changes a member by addressing the invoice with its typed ID and returning the note from `@Apply`:
 
 <Tabs>
