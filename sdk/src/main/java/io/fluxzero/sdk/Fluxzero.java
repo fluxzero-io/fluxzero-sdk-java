@@ -46,7 +46,6 @@ import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.configuration.spring.FluxzeroSpringConfig;
 import io.fluxzero.sdk.modeling.Aggregate;
 import io.fluxzero.sdk.modeling.Alias;
-import io.fluxzero.sdk.modeling.DelegatingEntity;
 import io.fluxzero.sdk.modeling.Entity;
 import io.fluxzero.sdk.modeling.EntityId;
 import io.fluxzero.sdk.modeling.Graph;
@@ -1112,16 +1111,15 @@ public interface Fluxzero extends AutoCloseable {
      * <p>
      * If the aggregate is loaded while handling an event of the aggregate, the returned Aggregate will automatically be
      * played back to the event currently being handled. Otherwise, the most recent state of the aggregate is loaded.
-     * Typed identifiers whose declared type is an independent {@link Model} are delegated to the model repository. This
-     * preserves source-compatible typed loads while migrating an aggregate root to an independent model.
      *
      * @throws IllegalArgumentException if a known legacy aggregate root type does not declare or inherit
      *                                  {@link Aggregate}; an empty untyped root is checked when its type becomes known
+     * @throws UnsupportedOperationException if the ID is that of a {@link Model}; use {@link #loadModel(Id)} instead
      * @see Aggregate for more info on how to define an event-sourced aggregate root
      */
     static <T> Entity<T> loadAggregate(Id<T> aggregateId) {
         if (aggregateId.getType().isAnnotationPresent(Model.class)) {
-            return legacyModelEntity(currentModelRepository().load(aggregateId), aggregateId, aggregateId.getType());
+            throw loadedAsModel(aggregateId, aggregateId.getType());
         }
         return playbackToHandledMessage(get().aggregateRepository().load(aggregateId));
     }
@@ -1149,11 +1147,12 @@ public interface Fluxzero extends AutoCloseable {
      *
      * @throws IllegalArgumentException if a known legacy aggregate root type does not declare or inherit
      *                                  {@link Aggregate}; an empty untyped root is checked when its type becomes known
+     * @throws UnsupportedOperationException if the type is a {@link Model}; use {@link #loadModel(Object, Class)} instead
      * @see Aggregate for more info on how to define an event-sourced aggregate root
      */
     static <T> Entity<T> loadAggregate(Object aggregateId, Class<T> aggregateType) {
         if (aggregateType.isAnnotationPresent(Model.class)) {
-            return legacyModelEntity(currentModelRepository().load(aggregateId, aggregateType), aggregateId, aggregateType);
+            throw loadedAsModel(aggregateId, aggregateType);
         }
         return playbackToHandledMessage(get().aggregateRepository().load(aggregateId, aggregateType));
     }
@@ -1460,6 +1459,8 @@ public interface Fluxzero extends AutoCloseable {
      * <p>
      * If the entity is loaded while handling an event its aggregate, the returned entity will automatically be played
      * back to the event currently being handled. Otherwise, the most recent state of the entity is loaded.
+     *
+     * @throws UnsupportedOperationException if the ID is that of a {@link Model}; use {@link #loadModel(Object)} instead
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     static <T> Entity<T> loadEntity(Object entityId) {
@@ -1474,13 +1475,13 @@ public interface Fluxzero extends AutoCloseable {
                 return aggregateEntity;
             }
             try {
-                return currentModelRepository().load(entityId);
+                return requireNoModel(currentModelRepository().load(entityId));
             } catch (EventSourcingException ignored) {
                 return aggregateEntity;
             }
         } catch (EventSourcingException aggregateFailure) {
             try {
-                return currentModelRepository().load(entityId);
+                return requireNoModel(currentModelRepository().load(entityId));
             } catch (EventSourcingException modelFailure) {
                 aggregateFailure.addSuppressed(modelFailure);
                 throw aggregateFailure;
@@ -1496,24 +1497,25 @@ public interface Fluxzero extends AutoCloseable {
      * <p>
      * If the entity is loaded while handling an event its aggregate, the returned entity will automatically be played
      * back to the event currently being handled. Otherwise, the most recent state of the entity is loaded.
+     *
+     * @throws UnsupportedOperationException if the ID is that of a {@link Model}; use {@link #loadModel(Id)} instead
      */
     static <T> Entity<T> loadEntity(Id<T> entityId) {
-        if (entityId.getType().isAnnotationPresent(Model.class)) {
-            return currentModelRepository().load(entityId);
-        }
         return loadEntity(entityId, entityId.getType());
     }
 
     /**
      * Loads an entity by functional ID and expected type. The type makes {@link EntityId} affixes available for
-     * independent models and entities embedded in legacy aggregates, including members added to an active
+     * entities embedded in legacy aggregates, including members added to an active
      * aggregate in the current handler before commit. An absent unmarked member yields an empty
      * entity retaining its ID and type; it can be inspected or validated but cannot be persisted as a standalone
      * aggregate. Create members through their owning root. Marked roots retain the normal aggregate fallback.
+     *
+     * @throws UnsupportedOperationException if the type is a {@link Model}; use {@link #loadModel(Object, Class)} instead
      */
     static <T> Entity<T> loadEntity(Object entityId, Class<T> entityType) {
         if (entityType.isAnnotationPresent(Model.class)) {
-            return currentModelRepository().load(entityId, entityType);
+            throw loadedAsModel(entityId, entityType);
         }
         String repositoryId = io.fluxzero.sdk.modeling.EntityMetadata.of(entityType).repositoryId(entityId);
         return loadAggregateFor(repositoryId).getEntity(entityId, entityType)
@@ -1521,33 +1523,17 @@ public interface Fluxzero extends AutoCloseable {
                         get().aggregateRepository().loadEntityFallback(entityId, entityType)));
     }
 
-    private static <T> Entity<T> legacyModelEntity(
-            Entity<T> initial, Object modelId, Class<T> modelType) {
-        return new DelegatingEntity<>(initial) {
-            @Override
-            public Entity<T> update(java.util.function.UnaryOperator<T> function) {
-                delegate = delegate.update(function);
-                return this;
-            }
+    private static <T> Entity<T> requireNoModel(Entity<T> entity) {
+        if (entity.type() != null && entity.type().isAnnotationPresent(Model.class)) {
+            throw loadedAsModel(entity.id(), entity.type());
+        }
+        return entity;
+    }
 
-            @Override
-            public Entity<T> apply(Message eventMessage) {
-                Fluxzero.get().executeStoredModelEvent(eventMessage).join();
-                delegate = currentModelRepository().load(modelId, modelType);
-                return this;
-            }
-
-            @Override
-            public <E extends Exception> Entity<T> assertLegal(Object update) throws E {
-                Fluxzero.assertLegal(update);
-                return this;
-            }
-
-            @Override
-            public Entity<T> commit() {
-                return this;
-            }
-        };
+    private static UnsupportedOperationException loadedAsModel(Object id, Class<?> type) {
+        return new UnsupportedOperationException(
+                "%s '%s' is a Model, which has no Entity. Load it as a Graph with Fluxzero.loadModel() instead."
+                        .formatted(type.getSimpleName(), id));
     }
 
     /**

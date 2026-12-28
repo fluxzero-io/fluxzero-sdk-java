@@ -331,8 +331,7 @@ public class FluxzeroSpringConfigTest {
         assertTrue(fluxzero.modelRepository().load("graph-one", ScannedModel.class).isEmpty());
         assertTrue(fluxzero.modelRepository().load("graph-two", ScannedModel.class).isEmpty());
         for (Object command : List.of(new ScannedUnsupportedCommand("graph-one"),
-                                      new ScannedIterableCommand("graph-one"), new ScannedEntityCommand("graph-one"),
-                                      new ScannedTextCommand("graph-one"), new ScannedPrimitiveCommand("graph-one"))) {
+                                      new ScannedIterableCommand("graph-one"), new ScannedTextCommand("graph-one"), new ScannedPrimitiveCommand("graph-one"))) {
             Exception failure = assertThrows(Exception.class, () -> fluxzero.commandGateway().sendAndWait(command));
             assertFalse(failure instanceof io.fluxzero.sdk.publishing.TimeoutException,
                         () -> command + ": " + failure);
@@ -711,13 +710,6 @@ public class FluxzeroSpringConfigTest {
         @Apply
         Iterable<Graph<ScannedModel>> apply(Graph<ScannedModel> model) {
             return List.of(model.delete());
-        }
-    }
-
-    record ScannedEntityCommand(String id) {
-        @Apply
-        Entity<ScannedModel> apply(Entity<ScannedModel> model) {
-            return model;
         }
     }
 

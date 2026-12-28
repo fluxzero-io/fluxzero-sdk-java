@@ -975,19 +975,13 @@ public abstract class DocumentGraphContract {
                     assertEquals(1, root.version());
                     retained.set(document);
                 }
-                @HandleEvent
-                void observeEntity(ObserveEntity event, Graph<Document> document, Entity<Root> root) {
-                    assertEquals(1, root.get().version());
-                    retained.set(document);
-                }
             };
             var reader = new TestFixture(
                     DefaultFluxzero.builder(),
                     fc -> List.of(handler), countHeadRequests(clients[1], headRequests, largestHeadBatch), !async) {};
             for (Object event : List.of(new ObserveDocument("one"), new ObserveDocuments(List.of("one", "two")),
                                         new ObserveDocumentChild(new DocumentChildId("child")),
-                                        new ObserveMixed("one", "root"), new ObservePlain("one", "root"),
-                                        new ObserveEntity("one", "root"))) {
+                                        new ObserveMixed("one", "root"), new ObservePlain("one", "root"))) {
                 retained.set(null);
                 headRequests.set(0);
                 largestHeadBatch.set(0);
@@ -1091,7 +1085,6 @@ public abstract class DocumentGraphContract {
     public record ObserveDocument(String id) {}
     public record ObserveMixed(String id, String rootId) {}
     public record ObservePlain(String id, String rootId) {}
-    public record ObserveEntity(String id, String rootId) {}
 
     @ParameterizedTest
     @CsvSource({"canonical,replace", "alias,replace", "canonical,delete", "alias,delete", "alias,move"})

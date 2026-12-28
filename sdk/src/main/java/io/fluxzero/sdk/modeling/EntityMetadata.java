@@ -808,7 +808,7 @@ public final class EntityMetadata {
     }
 
     /**
-     * Inspects one arbitrary handler parameter for a model value or {@code Entity<Model>} dependency.
+     * Inspects one arbitrary handler parameter for a model value or {@code Graph<Model>} dependency.
      * <p>
      * This method is not limited to model-aware apply methods and can also be used by regular message-handler
      * parameter resolvers.
@@ -837,7 +837,7 @@ public final class EntityMetadata {
                           + "to select its ordered ID collection.");
         }
         return Optional.of(new ModelParameter(
-                parameter, parameterType.modelType(), parameterType.entityWrapped(), parameterType.graphWrapped(),
+                parameter, parameterType.modelType(), parameterType.graphWrapped(),
                 parameterType.collectionWrapped(),
                 associationProperty,
                 association != null
@@ -1395,7 +1395,7 @@ public final class EntityMetadata {
 
     private static Optional<ParameterType> modelParameterType(Parameter parameter) {
         if (isModelType(parameter.getType())) {
-            return Optional.of(new ParameterType(parameter.getType(), false, false, false));
+            return Optional.of(new ParameterType(parameter.getType(), false, false));
         }
         if (List.class.equals(parameter.getType()) || Collection.class.equals(parameter.getType())) {
             List<Type> collectionArguments = ReflectionUtils.getTypeArguments(parameter.getParameterizedType());
@@ -1410,7 +1410,7 @@ public final class EntityMetadata {
             }
             Class<?> modelType = concreteType(graphArguments.getFirst());
             return isModelType(modelType)
-                    ? Optional.of(new ParameterType(modelType, false, true, true))
+                    ? Optional.of(new ParameterType(modelType, true, true))
                     : Optional.empty();
         }
         boolean entity = Entity.class.isAssignableFrom(parameter.getType());
@@ -1423,9 +1423,15 @@ public final class EntityMetadata {
             return Optional.empty();
         }
         Class<?> entityType = concreteType(arguments.getFirst());
-        return isModelType(entityType)
-                ? Optional.of(new ParameterType(entityType, entity, graph, false))
-                : Optional.empty();
+        if (!isModelType(entityType)) {
+            return Optional.empty();
+        }
+        if (entity) {
+            throw invalid("Parameter %s in %s cannot be an Entity, because %s is a Model. Use %s or Graph<%s> instead."
+                                  .formatted(parameter, parameter.getDeclaringExecutable().toGenericString(),
+                                             entityType.getName(), entityType.getSimpleName(), entityType.getSimpleName()));
+        }
+        return Optional.of(new ParameterType(entityType, true, false));
     }
 
     private static Class<?> concreteType(Type type) {
@@ -1822,14 +1828,14 @@ public final class EntityMetadata {
     }
 
     /**
-     * A model value, {@code Entity<Model>}, {@code Graph<Model>} or ordered graph collection parameter needed by a
+     * A model value, {@code Graph<Model>} or ordered graph collection parameter needed by a
      * handler.
      *
      * @param associationProperty explicit payload/metadata property qualifier, or {@code null} for automatic matching
      * @param associationExcludeMetadata whether the explicit qualifier must ignore message metadata
      */
     public record ModelParameter(
-            Parameter parameter, Class<?> modelType, boolean entityWrapped, boolean graphWrapped,
+            Parameter parameter, Class<?> modelType, boolean graphWrapped,
             boolean collectionWrapped,
             String associationProperty,
             boolean associationExcludeMetadata) {
@@ -2062,7 +2068,7 @@ public final class EntityMetadata {
     }
 
     private record ParameterType(
-            Class<?> modelType, boolean entityWrapped, boolean graphWrapped, boolean collectionWrapped) {
+            Class<?> modelType, boolean graphWrapped, boolean collectionWrapped) {
     }
 
     private static final class TypeValidation {

@@ -65,6 +65,7 @@ import static io.fluxzero.sdk.common.ClientUtils.getConsumerNamespace;
  *   Implicit value parameters must carry {@link Aggregate}, including through an interface or superclass. Explicit
  *   {@code Entity<T>} parameters and entity-context injection do not require that marker.</li>
  * </ul>
+ * A {@link Model} is injected as its value or as a {@link Graph}, and never as an {@link Entity}.
  *
  * <p>The entity is only resolved if:
  * <ul>
@@ -252,7 +253,7 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
         }
         Entity<?> entity = context.get().resolve(model.modelType(), model.associationProperty());
         return entity == null ? isNullable(parameter)
-                : model.entityWrapped() || model.graphWrapped() || entity.isPresent() || isNullable(parameter);
+                : model.graphWrapped() || entity.isPresent() || isNullable(parameter);
     }
 
     private static boolean requestWithoutModelContext(Object input) {
@@ -270,7 +271,7 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
             EntityMetadata.ExecutableParameters plan) {
         return (message.getMessageType() == MessageType.EVENT || message.getMessageType() == MessageType.NOTIFICATION
                 || message.getMessageType() == MessageType.SCHEDULE)
-               && !model.entityWrapped() && !model.graphWrapped() && !isNullable(parameter)
+               && !model.graphWrapped() && !isNullable(parameter)
                && DeserializingMessage.getCurrent() == message && !Entity.isLoading()
                && documentFallbackResolver(message, plan) == null;
     }
@@ -301,7 +302,6 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
                 if (model.graphWrapped()) { return graph; }
                 // Ordinary Model parameters keep strict values, without materializing unrelated Graph targets.
                 Entity<?> entity = binding.strictEntity(graph, fallback);
-                if (model.entityWrapped()) { return entity; }
                 if (entity.isPresent() || isNullable(parameter)) { return entity.get(); }
                 throw missingModel(input, new IllegalStateException(
                         "Model parameter %s resolved to a missing or deleted model".formatted(parameter)));
@@ -311,7 +311,6 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
                 input instanceof DeserializingMessage message ? modelContext(message, plan) : null);
         Entity<?> entity = context == null ? null
                 : context.resolve(model.modelType(), model.associationProperty());
-        if (model.entityWrapped()) { return entity; }
         if (model.graphWrapped()) {
             return entity == null ? null : Graphs.lazy(entity, context, modelRepository(input));
         }

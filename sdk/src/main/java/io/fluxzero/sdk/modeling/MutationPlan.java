@@ -430,7 +430,7 @@ public final class MutationPlan {
                                 .flatMap(method -> Arrays.stream(method.executable().getParameterTypes()))
                                 .anyMatch(input -> Entity.class.isAssignableFrom(input) || Graph.class.isAssignableFrom(input))
                         : handlers.getFirst().modelParameters().stream()
-                                .anyMatch(parameter -> parameter.entityWrapped() || parameter.graphWrapped());
+                                .anyMatch(EntityMetadata.ModelParameter::graphWrapped);
                 bound &= replay.direct() || replay.targets.replaysOnly(type);
                 replays.put(type, replay);
             }
@@ -644,7 +644,7 @@ public final class MutationPlan {
                 }
             }
             return new ApplyCompatibility(factoryType, handler.modelParameters().stream()
-                    .filter(p -> !p.entityWrapped() && !p.graphWrapped() && !p.collectionWrapped()
+                    .filter(p -> !p.graphWrapped() && !p.collectionWrapped()
                                  && !ReflectionUtils.isNullable(p.parameter())).toList(),
                     !ReflectionUtils.getAnnotation(handler.executable(), Apply.class).orElseThrow()
                             .disableCompatibilityCheck());

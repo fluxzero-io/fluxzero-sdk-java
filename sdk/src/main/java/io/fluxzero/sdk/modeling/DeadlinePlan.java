@@ -87,7 +87,6 @@ final class DeadlinePlan {
                                                             + " Graphs: "
                                                                 + parameter));
                 if (model.collectionWrapped()
-                        || model.entityWrapped()
                         || model.associationProperty() != null) {
                     throw new IllegalArgumentException(
                             "@Deadline accepts Model ancestors and Graph parameters: " + parameter);
