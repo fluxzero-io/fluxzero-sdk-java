@@ -56,7 +56,6 @@ import static io.fluxzero.sdk.web.HttpRequestMethod.OPTIONS;
 import static io.fluxzero.sdk.web.HttpRequestMethod.WS_HANDSHAKE;
 import static io.fluxzero.sdk.web.HttpRequestMethod.isWebsocket;
 import static io.fluxzero.sdk.web.DefaultWebRequestContext.getWebRequestContext;
-import static io.fluxzero.sdk.web.WebUtils.getWebPatterns;
 import static java.util.Arrays.stream;
 import static java.util.stream.Stream.concat;
 
@@ -318,13 +317,13 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
         boolean hasAnyHandlers = false;
         List<WebPattern> registeredPatterns = new ArrayList<>();
         for (MethodHandlerMatcher<DeserializingMessage> m : methodHandlerMatchers) {
-            List<WebPattern> webPatterns = getWebPatterns(asClass(handler), handler, m.getExecutable());
-            registeredPatterns.addAll(webPatterns);
-            for (WebPattern pattern : webPatterns) {
+            var declaration = WebUtils.resolveWebPatterns(asClass(handler), handler, m.getExecutable());
+            registeredPatterns.addAll(declaration.patterns());
+            for (WebPattern pattern : declaration.patterns()) {
                 if (ANY.equals(pattern.getMethod())) {
                     hasAnyHandlers = true;
                 }
-                routes.add(pattern, new WebMethodMatcher(m, pattern));
+                routes.add(pattern, new WebMethodMatcher(m, pattern, declaration));
             }
         }
         if (selection != null
@@ -412,6 +411,7 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
                 .filter(m -> Objects.equals(context.getOrigin(), m.pattern().getOrigin()))
                 .map(m -> {
                     context.setPathMap(m.pathParameters());
+                    context.matchedPatterns = m.value().declaration;
                     return m.value();
                 });
         if (handler.isPresent()) {
@@ -459,6 +459,7 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
     static final class WebMethodMatcher implements WebRouteHandler {
         private final MethodHandlerMatcher<DeserializingMessage> matcher;
         private final WebPattern pattern;
+        private final WebUtils.HandlerPatterns declaration;
         private HandlerMatcher<Object, DeserializingMessage> group, headGroup;
 
         private HandlerMatcher<Object, DeserializingMessage> matcherFor(DeserializingMessage message) {

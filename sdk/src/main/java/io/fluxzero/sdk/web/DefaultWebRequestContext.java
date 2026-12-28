@@ -18,6 +18,7 @@ package io.fluxzero.sdk.web;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.Metadata;
+import io.fluxzero.common.handling.HandlerDescriptor;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.common.serialization.JsonUtils;
 import io.fluxzero.sdk.common.HasMessage;
@@ -69,6 +70,21 @@ public class DefaultWebRequestContext implements WebRequestContext {
         return message.computeContextIfAbsent(DefaultWebRequestContext.class, DefaultWebRequestContext::new);
     }
 
+    /**
+     * Resolves the handler's declared patterns for metrics, independent of any instance path.
+     *
+     * @hidden
+     */
+    public static List<WebPattern> getMetricPatterns(DeserializingMessage message, HandlerDescriptor handler) {
+        var context = message.getContext(DefaultWebRequestContext.class).orElse(null);
+        var match = context == null ? null : context.matchedPatterns;
+        // A different handler may have matched this request before an asynchronous completion.
+        if (match != null && match.targetClass() == handler.getTargetClass() && match.method().equals(handler.getMethod())) {
+            return match.metricPatterns();
+        }
+        return WebUtils.getWebPatterns(handler.getTargetClass(), null, handler.getMethod());
+    }
+
     static String contentType(HasMessage message) {
         var metadata = message.getMetadata();
         if (message instanceof DeserializingMessage wire) {
@@ -97,6 +113,8 @@ public class DefaultWebRequestContext implements WebRequestContext {
     private final Map<String, List<String>> queryParameters;
     private final Map<String, String> cookieMap;
     private Map<String, String> pathMap = new LinkedHashMap<>();
+    // Each successful route match replaces the previous match for this request.
+    WebUtils.HandlerPatterns matchedPatterns;
     private Map<String, List<Object>> formParameterValues;
     private Map<String, List<String>> formParameters;
     private Map<String, List<WebFormPart>> formParts;

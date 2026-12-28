@@ -151,11 +151,28 @@ public class WebUtils {
      * @return a list of {@link WebPattern} instances associated with the method
      */
     public static List<WebPattern> getWebPatterns(Class<?> targetClass, @Nullable Object handler, Executable method) {
+        return resolveWebPatterns(targetClass, handler, method).patterns();
+    }
+
+    record HandlerPatterns(Class<?> targetClass, Executable method, String root, List<WebPattern> patterns) {
+        List<WebPattern> metricPatterns() {
+            // Metrics omit instance paths and follow the current configuration, even at async completion.
+            String currentRoot = getHandlerPath(targetClass, null, method);
+            return root.equals(currentRoot) ? patterns : buildPatterns(
+                    ReflectionUtils.getMethodAnnotations(method, HandleWeb.class), currentRoot);
+        }
+    }
+
+    static HandlerPatterns resolveWebPatterns(Class<?> targetClass, @Nullable Object handler, Executable method) {
         var annotations = ReflectionUtils.getMethodAnnotations(method, HandleWeb.class);
         if (annotations.isEmpty()) {
-            return List.of();
+            return new HandlerPatterns(targetClass, method, "", List.of());
         }
         String root = getHandlerPath(targetClass, handler, method);
+        return new HandlerPatterns(targetClass, method, root, buildPatterns(annotations, root));
+    }
+
+    private static List<WebPattern> buildPatterns(List<Annotation> annotations, String root) {
         return annotations.stream().flatMap(a -> ReflectionUtils.getAnnotationAs(a, HandleWeb.class, WebParameters.class)
                         .stream().flatMap(webParameters -> webParameters.getWebPatterns(root))).toList();
     }
