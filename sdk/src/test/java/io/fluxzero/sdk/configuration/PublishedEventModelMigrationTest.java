@@ -224,6 +224,30 @@ class PublishedEventModelMigrationTest {
     }
 
     @Test
+    void anEventThatCannotBeAppliedIsOnlySkippedIfItWasMigratedBefore() {
+        var client = LocalClient.newInstance(null);
+        var serializer = new JacksonSerializer();
+        try (var application = (DefaultFluxzero) DefaultFluxzero.builder().disableAutomaticTracking().build(client)) {
+            application.registerHandlers(LegacyModel.class);
+            client.getGatewayClient(EVENT).append(Guarantee.STORED,
+                    new Message(new LegacyIncrement("legacy", 1)).serialize(serializer),
+                    new Message(new LegacyLimit("legacy", 1)).serialize(serializer),
+                    new Message(new LegacyIncrement("legacy", 5)).serialize(serializer),
+                    new Message(new LegacyLimit("legacy", 5)).serialize(serializer)).join();
+            var events = serializer.deserializeMessages(
+                    client.getTrackingClient(EVENT).readFromIndex(0L, 100).stream(), EVENT).toList();
+            events.subList(0, 3).forEach(event -> application.migratePublishedEvent(event).join());
+            application.migratePublishedEvent(events.get(1)).join();
+            assertThrows(java.util.concurrent.CompletionException.class,
+                         () -> application.migratePublishedEvent(events.get(3)).join());
+            // The changes of a type that was added later were never stored.
+            application.registerHandlers(LegacyLimitLog.class);
+            assertThrows(java.util.concurrent.CompletionException.class,
+                         () -> application.migratePublishedEvent(events.get(1)).join());
+        }
+    }
+
+    @Test
     void storedEventRetryAlsoRemainsApplyOnlyWithoutPublication() {
         var rejected = new AtomicBoolean();
         var client = conflictingClient(rejected);
@@ -352,6 +376,19 @@ class PublishedEventModelMigrationTest {
     }
     @Model(persistence = ModelPersistence.DOCUMENT)
     private record DocumentCounter(@EntityId String id, int value) {}
+
+    @Model(searchable = false)
+    private record LegacyLimitLog(@EntityId String limit) {
+        @Apply static LegacyLimitLog create(LegacyLimit event) { return new LegacyLimitLog("" + event.limit()); }
+    }
+
+    private record LegacyLimit(String id, int limit) {
+        @Apply
+        LegacyModel apply(LegacyModel current) {
+            if (current.value() > limit) { throw new IllegalStateException("Above the limit: " + current); }
+            return new LegacyModel(id, current.value() + 1);
+        }
+    }
 
     private record DocumentIncrement(String id, int delta) {
         @InterceptApply

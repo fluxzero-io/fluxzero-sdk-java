@@ -77,8 +77,10 @@ public abstract class PublishedEventModelMigrationContract {
             long childRevision;
             try (var migration = migration(storage)) {
                 var replay = migration.replay();
-                lastEvent = append(storage, serializer, new SetRoot("root", "first"));
-                lastEvent = append(storage, serializer, new SetChild("child", "root", "first"));
+                append(storage, serializer, new SetRoot("root", "first"));
+                append(storage, serializer, new MentionChild("child"));
+                append(storage, serializer, new SetChild("child", "root", "first"));
+                lastEvent = append(storage, serializer, new MentionChild("child"));
                 awaitBoundary(storage, migration.name(), lastEvent);
                 assertCurrent(reader, "first", "first");
                 assertTrue(storage.getSearchClient().getModelMigrations(new GetModelMigrations(10)).getMigrations().isEmpty());
@@ -103,8 +105,8 @@ public abstract class PublishedEventModelMigrationContract {
                 awaitBoundary(storage, migration.name(), lastEvent);
                 assertCurrent(reader, "second", null);
                 assertTrue(reader.modelRepository().loadCurrentState("child", Child.class).head().isDeleted());
-                assertEquals(5, storage.getTrackingClient(EVENT).readFromIndex(0L, 100).size(),
-                        "Replay must never republish the five original events");
+                assertEquals(7, storage.getTrackingClient(EVENT).readFromIndex(0L, 100).size(),
+                        "Replay must never republish the seven original events");
                 assertEquals(legacy.deserializeDocument(), storage.getSearchClient().fetch(new GetDocument("root", "legacy-roots"))
                         .orElseThrow().deserializeDocument());
                 replay.cancel();
@@ -269,15 +271,55 @@ public abstract class PublishedEventModelMigrationContract {
         }
     }
 
+    /** After a crash, the consumer reads events again that it already stored. Later events can have changed the Model. */
+    @Test
+    void anEventThatWasMigratedBeforeDoesNotStopTheMigration() throws Exception {
+        Client[] clients = clients("migrated-again-" + UUID.randomUUID());
+        var serializer = new JacksonSerializer();
+        try {
+            append(clients[0], serializer, new SetRate("rate", 2));
+            append(clients[0], serializer, new SetPrice("price", "rate", 10));
+            // The first time, this changes the Rate only: the Price already has this total.
+            append(clients[0], serializer, new RaiseBoth("rate", "price", 20));
+            for (int total : List.of(30, 40)) {
+                long last = append(clients[0], serializer, new RaisePrice("price", total));
+                clients[0].getTrackingClient(EVENT).resetPosition("migrated-again", 0L).join();
+                try (var migration = PublishedEventModelMigration.builder().name("migrated-again")
+                        .client(new BorrowedClient(clients[0])).modelTypes(Rate.class, Price.class).build()) {
+                    migration.replay();
+                    awaitBoundary(clients[0], migration.name(), last);
+                }
+            }
+            try (var reader = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook()
+                    .build(new BorrowedClient(clients[1]))) {
+                reader.registerHandlers(Rate.class, Price.class);
+                assertEquals(40, reader.modelRepository().load("price", Price.class).get().total());
+            }
+        } finally {
+            Arrays.stream(clients).distinct().forEach(Client::shutDown);
+        }
+    }
+
     @Model(name = "MigrationRate", searchable = false)
     public record Rate(@EntityId String rateId, int factor) { }
     @Model(name = "MigrationPrice", searchable = false)
     public record Price(@EntityId String priceId, int total) { }
+    public record RaiseBoth(String rateId, String priceId, int total) {
+        @Apply Rate apply(Rate rate) { return new Rate(rateId, rate.factor() + 1); }
+        @Apply Price apply(Price price) { return new Price(priceId, total); }
+    }
     public record SetRate(String rateId, int factor) {
         @Apply Rate apply(@Nullable Rate previous) { return new Rate(rateId, factor); }
     }
     public record SetPrice(String priceId, String rateId, int amount) {
         @Apply Price apply(@Nullable Price previous, Rate rate) { return new Price(priceId, amount * rate.factor()); }
+    }
+
+    public record RaisePrice(String priceId, int total) {
+        @Apply Price apply(Price price) {
+            if (price.total() != total - 10) { throw new IllegalStateException("Cannot raise " + price); }
+            return new Price(priceId, total);
+        }
     }
 
     private static void assertHistoricalDeletion(
@@ -427,5 +469,10 @@ public abstract class PublishedEventModelMigrationContract {
     }
     public record SetChild(String id, String rootId, String name) {
         @Apply Child apply(@Nullable Child previous) { return name == null ? null : new Child(id, rootId, name); }
+    }
+    /** Changes nothing, so that there is nothing to migrate. */
+    public record MentionChild(String id) {
+        @Apply(eventPublication = EventPublication.ALWAYS, publicationStrategy = EventPublicationStrategy.PUBLISH_ONLY)
+        Child apply(@Nullable Child current) { return current; }
     }
 }

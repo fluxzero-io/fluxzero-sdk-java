@@ -84,7 +84,14 @@ when finished.
 The runner registers only the catalog and one globally ordered, single-threaded EVENT consumer. It does not start
 ordinary handlers or automatic Model commands during replay, and does not republish historical events. It registers
 and maintains the declared Graph projections using their normal completion policy. Each Model commit completes before the durable consumer position advances. Source-event identity
-makes restart overlap idempotent. Model documents and Graph projections are stored in their configured collections throughout replay. Give them
+makes restart overlap idempotent for the Models that an event changed. If the event now changes another Model as well,
+that change is not stored and a warning is logged; if it now creates another Model, the migration stops, because the
+type of that Model may have been added later. An event that changed nothing leaves no trace: if a crash makes the
+consumer read it again, it is applied to the state that later events made. For example, an update that sets a rate to
+the value that it already had then undoes a later change of that rate, and a deletion of a Model that did not exist yet
+deletes the Model that was created afterwards. This can affect the events of the last batch, at most 100 by default.
+After such a crash, compare the values or run the migration again into an empty target. Model documents and Graph projections are stored in their configured collections
+throughout replay. Give them
 collections distinct from those still owned by the old application, including explicit Graph projection collections.
 Validate values, relationships and ordinary searches through a separate reader, then compare against the old application.
 Searches expose the latest indexed state; they do not provide historical versions of search documents.

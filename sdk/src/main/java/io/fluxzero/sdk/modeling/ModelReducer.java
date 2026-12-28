@@ -1180,6 +1180,14 @@ public final class ModelReducer {
                        .filter(method -> method.kind() == EntityMetadata.HandlerKind.APPLY).count();
     }
 
+    /** Whether every Model that the update can change has one of the given types. */
+    boolean changesOnly(Collection<Class<?>> modelTypes) {
+        return Stream.concat(applyMethods().stream().flatMap(apply -> apply.targetModelTypes().stream()),
+                             embedded.stream().filter(EmbeddedModelPlan::writes).map(EmbeddedModelPlan::rootType))
+                       .allMatch(type -> modelTypes.stream().anyMatch(known -> EntityMetadata.compatibleTypes(type, known)))
+               && applyMethods().stream().noneMatch(EntityMetadata.HandlerMethod::dynamicApplyResult);
+    }
+
     private List<EntityMetadata.HandlerMethod> applyMethods() {
         return handlers.methods().stream().filter(handler -> handler.kind() == EntityMetadata.HandlerKind.APPLY).toList();
     }

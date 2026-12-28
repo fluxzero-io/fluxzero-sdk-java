@@ -18,6 +18,8 @@ package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.Registration;
+import io.fluxzero.common.api.modeling.GetModelChange;
+import io.fluxzero.common.api.modeling.GetModelChangeResult;
 import io.fluxzero.common.api.modeling.CommitModelsResult;
 import io.fluxzero.common.api.modeling.ModelConflictPolicy;
 import io.fluxzero.common.api.modeling.ModelGraphEdge;
@@ -598,6 +600,9 @@ final class ModelPipeline {
             }
             evaluated = true;
         } catch (Throwable failure) {
+            if (request.mode() == Mode.MIGRATE && migratedBefore(request.message(), failure)) {
+                return CompletableFuture.completedFuture(null);
+            }
             if (!entry.hasDependencies() || !ModelBatchScope.canReevaluate(failure)) {
                 entry.fail(preparationFailure(request, attempt, failure));
                 return attempt.completion();
@@ -642,6 +647,30 @@ final class ModelPipeline {
             entry.fail(failure);
         }
         return attempt.completion();
+    }
+
+    /**
+     * Whether this event was stored before, for all types of Models that it changes. When a migration reads it again,
+     * later events can have changed its Models, so that it can no longer be applied.
+     */
+    private boolean migratedBefore(DeserializingMessage event, Throwable failure) {
+        if (!(failure instanceof Exception)) { return false; }
+        try {
+            GetModelChangeResult stored = eventStoreClient.getModelChange(new GetModelChange(event.getMessageId(), 0));
+            if (!event.getIndex().equals(stored.getEventIndex())) { return false; }
+            List<Class<?>> types = stored.getTargets().stream().<Class<?>>flatMap(target -> repository.knownModelType(
+                    target.getModelType(), target.getModelId()).stream()).toList();
+            if (!definitionFor(event).reducer().changesOnly(types)) {
+                log.warn("Event {} was migrated before, but only for {}. It can no longer be applied, so other Models that "
+                         + "it can change may be missing.", event.getMessageId(), types);
+                return false;
+            }
+        } catch (Exception unknownCommit) {
+            return false;
+        }
+        log.info("Event {} was migrated before and is skipped, because it can no longer be applied: {}",
+                 event.getMessageId(), failure.getMessage());
+        return true;
     }
 
     /** Reports the loss of a document that this update read as a conflict, once it is certain that it is final. */

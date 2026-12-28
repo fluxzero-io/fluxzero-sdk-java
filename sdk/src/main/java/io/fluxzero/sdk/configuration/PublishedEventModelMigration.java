@@ -58,8 +58,9 @@ import static io.fluxzero.sdk.tracking.ConsumerHandlingMode.SYNC;
  * <p>The consumer name must remain stable across restarts and application instances. Fluxzero fixes the consumer to
  * one globally ordered tracker and one synchronous handler thread; extra application instances therefore act as
  * failover candidates. Each event's Model commit completes before the next event is reduced and before the durable
- * consumer position advances. The durable position and idempotent source-event identity make restart overlap safe and
- * allow a reading application to coordinate legacy-event Graph injection through {@link
+ * consumer position advances. The durable position and idempotent source-event identity make restart overlap safe,
+ * except for an event that changed nothing: it leaves no trace, so when it is delivered again it is applied to the
+ * state that later events made. Setting a value to what it already was can then undo a later change. They also allow a reading application to coordinate legacy-event Graph injection through {@link
  * io.fluxzero.sdk.persisting.repository.ModelRepository#followPublishedEventMigration(String)}.</p>
  *
  * <p>A legacy Aggregate application and this migration may run concurrently as separate applications. If an old
