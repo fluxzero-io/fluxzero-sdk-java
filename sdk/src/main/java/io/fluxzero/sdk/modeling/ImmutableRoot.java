@@ -135,7 +135,6 @@ public abstract class ImmutableRoot<T> extends ImmutableEntity<T> implements Per
             Transition<S, E> transition,
             ReplayFailure<S, E> failure) {
         boolean wasLoading = Entity.isLoading();
-        var previousRoutes = new LinkedHashMap<>(ImmutableEntity.snapshotLoadingRouteCache());
         var previousEntities = new LinkedHashMap<>(AnnotatedEntityHolder.snapshotLoadingEntityCache());
         var previousRouteValues = new LinkedHashMap<>(AnnotatedEntityHolder.snapshotLoadingRouteValuesCache());
         boolean ownsReplayTrigger = replayTrigger.get() == null;
@@ -145,7 +144,6 @@ public abstract class ImmutableRoot<T> extends ImmutableEntity<T> implements Per
                 replayTrigger.set(Optional.ofNullable(DeserializingMessage.getCurrent()));
             }
             Entity.loading.set(true);
-            ImmutableEntity.clearLoadingRouteCache();
             AnnotatedEntityHolder.clearLoadingEntityCache();
             AnnotatedEntityHolder.clearLoadingRouteValuesCache();
             S state = initial;
@@ -164,7 +162,6 @@ public abstract class ImmutableRoot<T> extends ImmutableEntity<T> implements Per
         } finally {
             AnnotatedEntityHolder.restoreLoadingRouteValuesCache(previousRouteValues);
             AnnotatedEntityHolder.restoreLoadingEntityCache(previousEntities);
-            ImmutableEntity.restoreLoadingRouteCache(previousRoutes);
             Entity.loading.set(wasLoading);
             exitReplay(replayToken);
             if (ownsReplayTrigger) { replayTrigger.remove(); }

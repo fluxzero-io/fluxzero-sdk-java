@@ -20,6 +20,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.common.reflection.ReflectionUtils;
+import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.Serializer;
@@ -118,7 +119,6 @@ public class ImmutableEntity<T> implements Entity<T> {
             B extends ImmutableEntityBuilder<T, C, B>> {
     }
 
-    private static final ThreadLocal<Map<RouteCacheKey, String>> loadingRouteCache = ThreadLocal.withInitial(HashMap::new);
     private static final Map<RoutingKeyOverlapCacheKey, Boolean> routingKeyOverlapsCurrentIdCache =
             new ConcurrentHashMap<>();
     @JsonProperty
@@ -465,21 +465,62 @@ public class ImmutableEntity<T> implements Entity<T> {
         if (directTarget != null) {
             return List.of(directTarget);
         }
-        if (!Entity.isLoading() || !isRoot() || explicitlyTargetsCurrent(payload)) {
-            return possibleTargets(payload);
-        }
-        RouteCacheKey cacheKey = routeCacheKey(payload);
-        if (cacheKey == null) {
-            return possibleTargets(payload);
-        }
-        String cached = loadingRouteCache.get().get(cacheKey);
-        if (cached != null) {
-            return cachedTargets(cached, payload);
-        }
-        Iterable<Entity<?>> resolved = possibleTargets(payload);
-        cacheResolvedTargets(cacheKey, resolved);
-        return resolved;
+        return possibleTargets(payload);
     }
+
+    @Override
+    public Iterable<Entity<?>> possibleTargets(Object update) {
+        if (!Entity.isLoading() || update == null) { return Entity.super.possibleTargets(update); }
+        NamedIds named = new NamedIds(update instanceof HasMessage message ? message.getPayload() : update);
+        // Finds the same member as an update of the current value does, but faster, as a rebuild can have many events.
+        for (Entity<?> entity : entities()) {
+            if (named.isIn(entity)) { return List.of(entity); }
+        }
+        return Entity.super.possibleTargets(update);
+    }
+
+    /** The IDs in an update, which are read once instead of again for each member. */
+    private static final class NamedIds {
+        private final Object payload;
+        private final Object routingKey;
+        private final Map<String, NamedId> ids = new HashMap<>();
+        private NamedId last;
+
+        private NamedIds(Object payload) {
+            this.payload = payload;
+            routingKey = getAnnotatedPropertyValue(payload, io.fluxzero.sdk.publishing.routing.RoutingKey.class).orElse(null);
+        }
+
+        /** Whether the update names the entity or a member of it. */
+        private boolean isIn(Entity<?> entity) {
+            if (entity.id() == null || entity.idProperty() == null) { return false; }
+            NamedId named = named(entity.idProperty());
+            if (entity.id().equals(named.value() == null ? routingKey : named.value())) { return true; }
+            if (entity.isEmpty() || getAnnotatedProperties(entity.type(), Member.class).isEmpty()) { return false; }
+            if (named.present() && !namesMemberOfSameType(entity, named)) { return false; }
+            for (Entity<?> member : entity.entities()) {
+                if (member.isPresent() && isIn(member)) { return true; }
+            }
+            return false;
+        }
+
+        /** An update that names another entity of this type is only meant for a member if that can have the same type. */
+        private static boolean namesMemberOfSameType(Entity<?> entity, NamedId named) {
+            return named.value() != null && EntityMetadata.of(entity.type()).hasSelfReferentialMember()
+                   && !((ImmutableEntity<?>) entity).matchesCurrentRoute(named.value().toString());
+        }
+
+        private NamedId named(String property) {
+            if (last == null || !property.equals(last.property())) {
+                last = ids.computeIfAbsent(property, name -> new NamedId(
+                        name, ReflectionUtils.hasProperty(name, payload),
+                        ReflectionUtils.readProperty(name, payload).orElse(null)));
+            }
+            return last;
+        }
+    }
+
+    private record NamedId(String property, boolean present, Object value) {}
 
     private Entity<?> resolveDirectTarget(Object payload) {
         Object routingKey = getRoutingKey(payload);
@@ -527,59 +568,6 @@ public class ImmutableEntity<T> implements Entity<T> {
         return List.copyOf(results);
     }
 
-    private Iterable<Entity<?>> cachedTargets(String cached, Object payload) {
-        Entity<?> directTarget = resolveDirectTarget(cached);
-        if (directTarget != null) {
-            return List.of(directTarget);
-        }
-        Iterable<Entity<?>> resolved = possibleTargets(payload);
-        RouteCacheKey cacheKey = routeCacheKey(payload);
-        if (cacheKey != null) {
-            cacheResolvedTargets(cacheKey, resolved);
-        }
-        return resolved;
-    }
-
-    private void cacheResolvedTargets(RouteCacheKey cacheKey, Iterable<Entity<?>> resolvedTargets) {
-        List<Entity<?>> resolved = new ArrayList<>();
-        resolvedTargets.forEach(resolved::add);
-        if (resolved.isEmpty()) {
-            loadingRouteCache.get().remove(cacheKey);
-            return;
-        }
-        Entity<?> first = resolved.getFirst();
-        if (explicitlyTargets(first, cacheKey.routeValue(), cacheKey.payloadType())) {
-            loadingRouteCache.get().remove(cacheKey);
-            return;
-        }
-        String directChildKey = first.id() == null ? null : first.id().toString();
-        if (directChildKey == null) {
-            for (Object alias : first.aliases()) {
-                if (alias != null) {
-                    directChildKey = alias.toString();
-                    break;
-                }
-            }
-        }
-        if (directChildKey == null) {
-            loadingRouteCache.get().remove(cacheKey);
-        } else {
-            loadingRouteCache.get().put(cacheKey, directChildKey);
-        }
-    }
-
-    private RouteCacheKey routeCacheKey(Object payload) {
-        Object routingKey = getRoutingKey(payload);
-        String routeValue = Optional.ofNullable(routingKey).map(Object::toString)
-                .or(() -> idProperty() == null ? Optional.empty()
-                        : ReflectionUtils.readProperty(idProperty(), payload).map(Object::toString))
-                .orElse(null);
-        if (routeValue == null) {
-            return null;
-        }
-        return new RouteCacheKey(type(), id() == null ? null : id().toString(), payload.getClass(), routeValue);
-    }
-
     private DescendantTargetMetadata computeDescendantTargetMetadata() {
         return computeDescendantTargetMetadata(type(), new HashSet<>());
     }
@@ -610,26 +598,6 @@ public class ImmutableEntity<T> implements Entity<T> {
         return new DescendantTargetMetadata(properties, certain);
     }
 
-    private boolean explicitlyTargets(Entity<?> entity, String routeValue, Class<?> payloadType) {
-        if (matchesRoute(entity, routeValue)) {
-            return true;
-        }
-        String childIdProperty = entity.idProperty();
-        return childIdProperty != null && ReflectionUtils.hasProperty(childIdProperty, payloadType);
-    }
-
-    private boolean matchesRoute(Entity<?> entity, String routeValue) {
-        if (entity.id() != null && routeValue.equals(entity.id().toString())) {
-            return true;
-        }
-        for (Object alias : entity.aliases()) {
-            if (alias != null && routeValue.equals(alias.toString())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     private boolean matchesAliases(String routeValue) {
         for (Object alias : aliases()) {
             if (alias != null && routeValue.equals(alias.toString())) {
@@ -643,9 +611,6 @@ public class ImmutableEntity<T> implements Entity<T> {
         return (id() != null && routeValue.equals(id().toString())) || matchesAliases(routeValue);
     }
 
-    record RouteCacheKey(Class<?> entityType, String entityId, Class<?> payloadType, String routeValue) {
-    }
-
     private record RoutingKeyOverlapCacheKey(Class<?> entityType, Class<?> payloadType) {
     }
 
@@ -657,30 +622,6 @@ public class ImmutableEntity<T> implements Entity<T> {
 
     private record DescendantTargetMetadata(Set<String> idProperties, boolean certain) {
         private static final DescendantTargetMetadata CERTAIN_EMPTY = new DescendantTargetMetadata(Set.of(), true);
-    }
-
-    /**
-     * Returns a copy of the current thread's loading-route cache for later restoration.
-     */
-    public static Map<?, String> snapshotLoadingRouteCache() {
-        return new HashMap<>(loadingRouteCache.get());
-    }
-
-    /**
-     * Replaces the current thread's loading-route cache with a snapshot obtained from {@link
-     * #snapshotLoadingRouteCache()}.
-     */
-    @SuppressWarnings("unchecked")
-    public static void restoreLoadingRouteCache(Map<?, String> snapshot) {
-        loadingRouteCache.get().clear();
-        loadingRouteCache.get().putAll((Map<RouteCacheKey, String>) snapshot);
-    }
-
-    /**
-     * Clears the current thread's loading-route cache.
-     */
-    public static void clearLoadingRouteCache() {
-        loadingRouteCache.get().clear();
     }
 
     protected <E extends Exception> void assertApplyCompatibility(DeserializingMessage message, Entity<?> entity) throws E {

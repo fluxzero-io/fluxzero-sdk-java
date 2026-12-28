@@ -241,6 +241,69 @@ class ModelMemberContractTest {
         @Apply Label relabel(Label label) { return new Label(labelId, text); }
     }
 
+    /** Also if the update does not say in which child of the Model its member is. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void theSameUpdateCanChangeMembersOfDifferentChildren(boolean async) {
+        var fixture = async ? TestFixture.createAsync(Street.class) : TestFixture.create(Street.class);
+        fixture.givenCommands(new Build("street"), new Paint("street", "a", 1), new Paint("street", "b", 2),
+                              new MoveToEven("street", "a"), new Paint("street", "a", 3),
+                              // From now on two sides have this door, of which an update changes the first.
+                              new AddDoor("street", "odd", "b"), new Paint("street", "b", 4))
+                .whenExecuting(fc -> {
+                    for (boolean cached : new boolean[]{true, false}) {
+                        assertEquals(new Street("street", List.of(
+                                             new Side("odd", List.of(new Door("b", 4))),
+                                             new Side("even", List.of(new Door("b", 2), new Door("a", 3))))),
+                                     Fluxzero.loadModel("street", Street.class).get());
+                        if (cached) { fc.cache().clear(); }
+                    }
+                }).expectSuccessfulResult().expectNoErrors();
+    }
+
+    @Model(searchable = false) record Street(@EntityId String streetId, @Member List<Side> sides) {
+        @Apply Street move(MoveToEven update) {
+            Side odd = sides.getFirst(), even = sides.getLast();
+            return new Street(streetId, List.of(
+                    new Side("odd", List.of()), new Side("even", List.of(even.doors().getFirst(), odd.doors().getFirst()))));
+        }
+    }
+    record Side(@EntityId String sideId, @Member List<Door> doors) {}
+    record Door(@EntityId String doorId, int color) {
+        @Apply Door paint(Paint update) { return new Door(doorId, update.color()); }
+    }
+    record Build(String streetId) {
+        @Apply Street build() {
+            return new Street(streetId, List.of(new Side("odd", List.of(new Door("a", 0))), new Side("even", List.of(new Door("b", 0)))));
+        }
+    }
+    record Paint(String streetId, String doorId, int color) {}
+    record MoveToEven(String streetId, String moved) {}
+    record AddDoor(String streetId, String sideId, String doorId) { @Apply Door add() { return new Door(doorId, 0); } }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void modelsThatInheritAMemberEachUpdateItTheirOwnWay(boolean async) {
+        (async ? TestFixture.createAsync() : TestFixture.create()).whenExecuting(fc -> {
+            Fluxzero.loadModel("gate", Gate.class).update(gate -> new Gate("gate", new Door("door", 0)));
+            Fluxzero.loadModel("shed", Shed.class).update(shed -> new Shed("shed", new Door("door", 0)));
+            assertEquals(1, Fluxzero.loadModel("gate", Gate.class).assertAndApply(new Paint(null, "door", 1)).get().door.color());
+            assertEquals(2, Fluxzero.loadModel("shed", Shed.class).assertAndApply(new Paint(null, "door", 2)).get().door.color());
+        }).expectSuccessfulResult().expectNoErrors();
+    }
+
+    @AllArgsConstructor static abstract class Building { @Member final Door door; }
+    @Model(searchable = false) static class Gate extends Building {
+        @EntityId final String gateId;
+        Gate(String gateId, Door door) { super(door); this.gateId = gateId; }
+        Gate withDoor(Door door) { return new Gate(gateId, door); }
+    }
+    @Model(searchable = false) static class Shed extends Building {
+        @EntityId final String shedId;
+        Shed(String shedId, Door door) { super(door); this.shedId = shedId; }
+        Shed withDoor(Door door) { return new Shed(shedId, door); }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void preexistingHistoryUsesCorrectedMemberSemanticsWithoutAnOptIn(boolean async) {

@@ -91,7 +91,7 @@ import static java.beans.Introspector.decapitalize;
  */
 @Slf4j
 public class AnnotatedEntityHolder {
-    private static final Map<AccessibleObject, AnnotatedEntityHolder> cache = new ConcurrentHashMap<>();
+    private static final Map<Location, AnnotatedEntityHolder> cache = new ConcurrentHashMap<>();
     /**
      * Replay-local cache for wrapper reuse while event sourcing an aggregate.
      * <p>
@@ -138,8 +138,12 @@ public class AnnotatedEntityHolder {
      */
     public static AnnotatedEntityHolder getEntityHolder(Class<?> ownerType, AccessibleObject location,
                                                         EntityHelper entityHelper, Serializer serializer) {
-        return cache.computeIfAbsent(location,
-                                     l -> new AnnotatedEntityHolder(ownerType, l, entityHelper, serializer));
+        return cache.computeIfAbsent(new Location(ownerType, location), ignored ->
+                new AnnotatedEntityHolder(ownerType, location, entityHelper, serializer));
+    }
+
+    /** Types that inherit a member from the same class each have their own way to update it. */
+    private record Location(Class<?> ownerType, AccessibleObject member) {
     }
 
     /**
