@@ -21,6 +21,10 @@ import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
+import io.fluxzero.sdk.publishing.routing.RoutingKey;
+import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import jakarta.annotation.Nullable;
 import org.junit.jupiter.api.Test;
 import java.util.Map;
@@ -235,6 +239,49 @@ class AliasMutationTargetTest {
                     new RenameByEmail("shared", 3));
             assertEquals(new Account("first", "released", "first-user", 2), read(app, "first"));
             assertEquals(3, read(app, "second").number());
+        }
+    }
+
+    @Test void anAliasThatIsReleasedInTheBatchCanBeUsedAgain() {
+        TestFixture.createAsync(PutInTenant.class).whenExecuting(fc -> fc.commandGateway().sendAndForget(
+                        new PutInTenant("tenant", "first", "shared"), new PutInTenant("tenant", "first", "released"),
+                        new PutInTenant("tenant", "second", "shared")))
+                .expectNoErrors()
+                .expectThat(fc -> assertEquals("released", Fluxzero.loadModel("first", Account.class).get().email()))
+                .expectThat(fc -> assertEquals("shared", Fluxzero.loadModel("second", Account.class).get().email()));
+    }
+
+    @Test void takingAnAliasThatIsAlreadyReleasedIsEvaluatedOnce() {
+        class Handler {
+            @HandleCommand void handle(String email) {
+                Fluxzero.assertAndApply(new Put("first", "released", "first-user", 2));
+                Fluxzero.assertAndApply(new TakeEmail("second", email));
+            }
+        }
+        checks.set(0);
+        TestFixture.createAsync(new Handler()).givenCommands(new PutInTenant("tenant", "first", "shared"))
+                .whenCommand("shared").expectNoErrors()
+                .expectThat(fc -> assertEquals("shared", Fluxzero.loadModel("second", Account.class).get().email()))
+                .expectThat(fc -> assertEquals(1, checks.get()));
+    }
+
+    record TakeEmail(String accountId, String email) {
+        @InterceptApply TakeEmail count() { checks.incrementAndGet(); return this; }
+        @Apply Account apply() { return new Account(accountId, email, accountId + "-user", 1); }
+    }
+
+    /** Commands with the same routing key see the changes that are still pending in the batch. */
+    record PutInTenant(@RoutingKey String tenantId, String accountId, String email) {
+        @Apply Account apply(@Nullable Account before) { return new Account(accountId, email, accountId + "-user", 1); }
+    }
+
+    @Test void anUpdateIsNotAffectedByARefusedUpdateThatWantedTheSameAlias() {
+        try (var app = app()) {
+            commit(app, new Put("owner", "taken", "owner-user", 1));
+            assertThrows(Exception.class, () -> batch(app,
+                    new Put("other", "taken", "other-user", 1), new RenameByEmail("taken", 2)));
+            assertEquals(2, read(app, "owner").number());
+            assertNull(read(app, "other"));
         }
     }
 

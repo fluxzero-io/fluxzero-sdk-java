@@ -1966,10 +1966,11 @@ final class ModelPipeline {
                         Object staged = entry.getValue();
                         if (staged != null && target.modelType().isInstance(staged)
                             && EntityMetadata.of(staged.getClass()).aliases(staged).contains(selector.lookup())) {
+                            // Storage may still refuse the pending update that uses this alias.
+                            pending.overlayExactIdentity(entry.getKey(), target.modelType());
                             if (owner != null && !owner.equals(entry.getKey())) {
                                 throw new IllegalStateException("Alias '" + selector.lookup() + "' has multiple owners");
                             }
-                            pending.overlayExactIdentity(entry.getKey(), target.modelType());
                             owner = entry.getKey();
                         }
                     }

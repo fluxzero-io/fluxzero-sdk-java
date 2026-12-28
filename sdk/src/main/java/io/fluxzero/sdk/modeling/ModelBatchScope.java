@@ -490,8 +490,13 @@ public final class ModelBatchScope {
         exact.addFirst(value);
         beforeAliases.stream().filter(alias -> !alias.equals(modelId) && !afterAliases.contains(alias))
                 .forEach(alias -> candidates(repositoryOwner, namespace, alias).addFirst(value.removedAlias()));
-        afterAliases.stream().filter(alias -> !alias.equals(modelId))
-                .forEach(alias -> candidates(repositoryOwner, namespace, alias).addFirst(value));
+        afterAliases.stream().filter(alias -> !alias.equals(modelId)).forEach(alias -> {
+            if (producer != null && !beforeAliases.contains(alias)) {
+                // Storage refuses this alias until an earlier update in the batch has released it.
+                withDependency(producer, () -> lookup(namespace, alias, false, repositoryOwner));
+            }
+            candidates(repositoryOwner, namespace, alias).addFirst(value);
+        });
     }
 
     private ConcurrentLinkedDeque<PendingValue> candidates(
