@@ -8,7 +8,7 @@ so the rest of the application only sees the new class.
 
 The example is a command `AddProduct` with a price that was a number. Now the price also has a currency.
 
-## Is an upcaster needed?
+## Changes that need an upcaster
 
 | The change | What to do |
 | --- | --- |
@@ -52,10 +52,11 @@ public class AddProductUpcaster {
 - Carry over every old value. Fill in a fixed value, such as `EUR`, only when it was true for all old data.
 - Use only the JSON that comes in. Do not query, send a message or read the clock: the upcaster runs again at each
   read and must always give the same result.
-- A later change gets its own method, with `revision = 1`. Data of revision 0 then goes through both. Never change or
-  remove an upcaster that is in production.
+- A later change gets its own method, with `revision = 1`. Data of revision 0 then goes through both.
+- An upcaster in production usually stays as it is. Changing it is right when it has a bug, and removing it when its
+  result is no longer needed.
 
-## 3. Test it with old data
+## 3. Test with old data
 
 Put the old JSON in a file, with the type and the revision it was stored with:
 
@@ -69,7 +70,7 @@ Put the old JSON in a file, with the type and the revision it was stored with:
 }
 ```
 
-Test the upcaster, and test that a Model can still be built from its old events:
+Test the upcaster by itself, and test that the application still handles the old command:
 
 ```java
 final TestFixture fixture = TestFixture.create(new AddProductUpcaster());
@@ -81,8 +82,8 @@ void anOldPriceGetsACurrency() {
 }
 
 @Test
-void aProductIsBuiltFromItsOldEvent() {
-    fixture.givenModelEvents(new ProductId("p1"), "/catalog/add-product-revision-0.json")
+void aProductIsMadeFromAnOldCommand() {
+    fixture.givenCommands("/catalog/add-product-revision-0.json")
             .whenQuery(new GetProduct(new ProductId("p1")))
             .expectResult("/catalog/product.json");
 }
@@ -104,99 +105,9 @@ An upcaster works on one stored type. Look for each stored type that has the cha
   as well. A search still looks at the old shape until the document is stored again; see
   `/docs/sdk/guides/migrate-document-collection` and, for a Model, `/docs/sdk/models/migration-testing`.
 
-## Other changes
-
-### The class also gets another name
-
-Take and return `Data`, and set the new type and revision:
-
-```java
-@Upcast(type = "com.example.shop.catalog.api.CreateProduct", revision = 0)
-Data<ObjectNode> toAddProduct(Data<ObjectNode> data) {
-    JsonNode amount = data.getValue().remove("price");
-    data.getValue().putObject("price").put("currency", "EUR").set("amount", amount);
-    return data.withType("com.example.shop.catalog.api.AddProduct").withRevision(1);
-}
-```
-
-### One event becomes two
-
-Return a stream. Each part has its own type and revision, and the order of the stream is the order of the events:
-
-```java
-@Upcast(type = "com.example.shop.catalog.api.ChangeProduct", revision = 0)
-Stream<Data<JsonNode>> split(Data<JsonNode> old) {
-    JsonNode json = old.getValue();
-    JsonNode rename = JsonUtils.newObjectNode("productId", json.get("productId"), "name", json.get("name"));
-    JsonNode status = JsonUtils.newObjectNode("productId", json.get("productId"), "status", json.get("status"));
-    return Stream.of(
-            new Data<>(rename, "com.example.shop.catalog.api.RenameProduct", 0, old.getFormat()),
-            new Data<>(status, "com.example.shop.catalog.api.SetProductStatus", 0, old.getFormat()));
-}
-```
-
-Test it with a file that has the old event. `whenUpcasting` gives a list, so `rename-and-status.json` is an array with
-both events:
-
-```java
-final TestFixture fixture = TestFixture.create(new ChangeProductUpcaster());
-
-@Test
-void anOldChangeBecomesTwoEvents() {
-    fixture.whenUpcasting("/catalog/change-product-revision-0.json")
-            .expectResult("/catalog/rename-and-status.json");
-}
-
-@Test
-void aProductIsBuiltFromTheOldChange() {
-    fixture.givenModelEvents(new ProductId("p1"),
-                    "/catalog/add-product.json", "/catalog/change-product-revision-0.json")
-            .whenQuery(new GetProduct(new ProductId("p1")))
-            .expectResult("/catalog/changed-product.json");
-}
-```
-
-### An event is no longer needed
-
-A `void` method drops it. Handlers no longer get the event, and a Model is built without it:
-
-```java
-@Upcast(type = "com.example.shop.catalog.api.ProductViewed", revision = 0)
-void drop(ObjectNode json) {
-}
-```
-
-### The metadata changes
-
-Return `Metadata`. The payload stays the same and gets the next revision:
-
-```java
-@Upcast(type = "com.example.shop.catalog.api.AddProduct", revision = 1)
-Metadata addSource(Metadata metadata) {
-    return metadata.with("source", "import");
-}
-```
-
-To use metadata for a field of the payload, add a parameter `Metadata` to an ordinary upcaster. A document and a JSON
-file in a test have no message metadata, and reading them then fails. Make the parameter `@Nullable`, or test with a
-`SerializedMessage` instead of a file when the method returns `Metadata`.
-
-## When it goes wrong
-
-| Mistake | What happens |
-| --- | --- |
-| No upcaster for a renamed or moved field | The field is `null`, without an error |
-| No upcaster for a field with another type | Handlers skip the old message, and a Model with that event cannot be loaded |
-| The class is renamed without an alias or upcaster | The same |
-| An upcaster that throws | The same |
-| A step is missing, such as 0 to 1 when the class has revision 2 | The data is read as it is; a moved field is `null` |
-| Two upcasters for the same type and revision | The application does not start |
-
-During a release the old version may still run next to the new one. It can read data with a higher revision, but a
-field that it does not find there is `null`. When that is a problem, stop the old version first.
-
 ## See also
 
-- `/docs/sdk/manuals/versioning`: the rules in short.
+- `/docs/sdk/manuals/versioning`: rename a class, split or drop a message, change metadata, and what happens without a
+  correct upcaster.
 - `/docs/sdk/deep-dives/downcasting`: give an older shape to a client.
 - `/docs/sdk/manuals/test-json`: JSON files in tests.

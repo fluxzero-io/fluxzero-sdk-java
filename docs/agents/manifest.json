@@ -10276,7 +10276,7 @@
     {
       "path": "/docs/sdk/manuals/versioning",
       "title": "Change the shape of stored data",
-      "summary": "Manual for changing a stored command, event or document type: @Revision on the class, an @Upcast method per old revision, which changes need one, testing with a JSON file of the old shape, edge cases and what not to do.",
+      "summary": "Manual for changing a stored command, event or document type: @Revision on the class, an @Upcast method per old revision, renaming a class, splitting or dropping a message, changing metadata, testing with a JSON file of the old shape, and the result without a correct upcaster.",
       "source": "articles/sdk/manuals/versioning.md",
       "symbols": [
         "Revision",
@@ -10285,7 +10285,14 @@
         "io.fluxzero.sdk.common.serialization.casting.Upcast",
         "registerCasters",
         "whenUpcasting",
-        "@revision"
+        "@revision",
+        "Data.withType",
+        "Data.withRevision",
+        "givenModelEvents",
+        "rename a class",
+        "split an event",
+        "drop an event",
+        "upcast metadata"
       ],
       "links": [
         {
@@ -10950,19 +10957,14 @@
     {
       "path": "/docs/sdk/guides/upcast-stored-data",
       "title": "Upcast stored data",
-      "summary": "Guide for changing a class whose data is already stored: is an upcaster needed, raising @Revision, writing and testing the @Upcast method, one method for several types, a class that is renamed, an event that becomes two or disappears, changed metadata, and what goes wrong without it.",
+      "summary": "Guide for changing a class whose data is already stored: which changes need an upcaster, raising @Revision, writing and testing the @Upcast method, and one method for several stored types.",
       "source": "articles/sdk/guides/upcast-stored-data.md",
       "symbols": [
         "@Upcast",
         "@Revision",
         "Upcast",
-        "Data.withType",
-        "Data.withRevision",
         "whenUpcasting",
-        "givenModelEvents",
-        "rename a field",
-        "split an event",
-        "drop an event"
+        "rename a field"
       ],
       "links": [
         {

@@ -223,7 +223,7 @@ does ask for one.
 | **Data protection and versioning** | | |
 | Keep a sensitive value out of the message log | `@ProtectData` on the field; `@DropProtectedData` on the handler that uses it last | `/docs/sdk/manuals/protected-data` |
 | Give a client outside the application the older shape that it expects | `@Downcast` and `Fluxzero.downcast(value, revision)` | `/docs/sdk/deep-dives/downcasting` |
-| Rename a stored class and change its shape, split an event, or drop it | `@Upcast` with `Data<ObjectNode>`, `Stream<Data<JsonNode>>` or `void` | `/docs/sdk/guides/upcast-stored-data` |
+| Rename a stored class and change its shape, split an event, or drop it | `@Upcast` with `Data<ObjectNode>`, `Stream<Data<JsonNode>>` or `void` | `/docs/sdk/manuals/versioning` |
 | A secret in a properties file | A value that starts with `encrypted`; `ApplicationProperties` decrypts it | `/docs/sdk/manuals/configuration` |
 | **Metrics** | | |
 | Application metrics | `Fluxzero.publishMetrics(...)` | `/docs/sdk/manuals/metrics` |
