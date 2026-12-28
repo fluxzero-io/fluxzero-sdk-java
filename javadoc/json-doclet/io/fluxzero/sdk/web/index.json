@@ -690,6 +690,11 @@
     "qualifiedName" : "io.fluxzero.sdk.web.WebUtils",
     "kind" : "class"
   }, {
+    "file" : "WebUtils.HandlerPatterns.json",
+    "name" : "WebUtils.HandlerPatterns",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebUtils$HandlerPatterns",
+    "kind" : "record"
+  }, {
     "file" : "WebsocketHandlerDecorator.json",
     "name" : "WebsocketHandlerDecorator",
     "qualifiedName" : "io.fluxzero.sdk.web.WebsocketHandlerDecorator",

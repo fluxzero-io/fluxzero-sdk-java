@@ -78,6 +78,27 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "buildPatterns",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebUtils#buildPatterns",
+    "returnType" : "java.util.List<io.fluxzero.sdk.web.WebPattern>",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "annotations",
+      "type" : "java.util.List<java.lang.annotation.Annotation>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "root",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "concatenateUrlParts",
     "qualifiedName" : "io.fluxzero.sdk.web.WebUtils#concatenateUrlParts",
     "returnType" : "java.lang.String",
@@ -436,6 +457,35 @@
     "varArgs" : false,
     "documentation" : " Replaces named path parameter with provided value.\n <p>\n Example usage:\n <pre>{@code\n replacePathParameter(\"/users/{userId}/games/{gameId}\", \"userId\", \"123\");\n      // → \"/users/123/games/{gameId}\"\n }</pre>\n"
   }, {
+    "name" : "resolveWebPatterns",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebUtils#resolveWebPatterns",
+    "returnType" : "io.fluxzero.sdk.web.WebUtils.HandlerPatterns",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "targetClass",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "handler",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "jakarta.annotation.Nullable",
+        "values" : {}
+      } ]
+    }, {
+      "name" : "method",
+      "type" : "java.lang.reflect.Executable",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "serializationFormat",
     "qualifiedName" : "io.fluxzero.sdk.web.WebUtils#serializationFormat",
     "returnType" : "java.lang.String",
@@ -497,5 +547,11 @@
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],
-  "nestedTypes" : [ ]
+  "nestedTypes" : [ {
+    "name" : "HandlerPatterns",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebUtils$HandlerPatterns",
+    "kind" : "record",
+    "modifiers" : [ "final", "static" ],
+    "annotations" : [ ]
+  } ]
 }

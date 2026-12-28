@@ -21,6 +21,14 @@
   "superClass" : "java.lang.Object",
   "interfaces" : [ "io.fluxzero.sdk.web.WebHandlerMatcher.WebRouteHandler" ],
   "fields" : [ {
+    "name" : "declaration",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$WebMethodMatcher.declaration",
+    "type" : "io.fluxzero.sdk.web.WebUtils.HandlerPatterns",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "group",
     "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$WebMethodMatcher.group",
     "type" : "io.fluxzero.common.handling.HandlerMatcher<java.lang.Object,io.fluxzero.sdk.common.serialization.DeserializingMessage>",

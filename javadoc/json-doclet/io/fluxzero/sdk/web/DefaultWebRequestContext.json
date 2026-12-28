@@ -90,6 +90,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "matchedPatterns",
+    "qualifiedName" : "io.fluxzero.sdk.web.DefaultWebRequestContext.matchedPatterns",
+    "type" : "io.fluxzero.sdk.web.WebUtils.HandlerPatterns",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "metadata",
     "qualifiedName" : "io.fluxzero.sdk.web.DefaultWebRequestContext.metadata",
     "type" : "io.fluxzero.common.api.Metadata",
@@ -440,6 +448,27 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Returns the request message metadata.\n"
+  }, {
+    "name" : "getMetricPatterns",
+    "qualifiedName" : "io.fluxzero.sdk.web.DefaultWebRequestContext#getMetricPatterns",
+    "returnType" : "java.util.List<io.fluxzero.sdk.web.WebPattern>",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "handler",
+      "type" : "io.fluxzero.common.handling.HandlerDescriptor",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Resolves the handler's declared patterns for metrics, independent of any instance path.\n\n @hidden\n"
   }, {
     "name" : "getParameter",
     "qualifiedName" : "io.fluxzero.sdk.web.DefaultWebRequestContext#getParameter",

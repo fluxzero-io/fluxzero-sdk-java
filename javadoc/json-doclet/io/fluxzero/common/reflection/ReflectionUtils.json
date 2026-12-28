@@ -77,6 +77,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "missingPackageInfoNames",
+    "qualifiedName" : "io.fluxzero.common.reflection.ReflectionUtils.missingPackageInfoNames",
+    "type" : "java.util.Set<java.lang.String>",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "packageAnnotationsCache",
     "qualifiedName" : "io.fluxzero.common.reflection.ReflectionUtils.packageAnnotationsCache",
     "type" : "java.util.function.BiFunction<java.lang.Package,java.lang.Boolean,java.util.Collection<? extends java.lang.annotation.Annotation>>",
@@ -1218,27 +1226,6 @@
     "parameters" : [ {
       "name" : "childPackageName",
       "type" : "java.lang.String",
-      "varArgs" : false,
-      "annotations" : [ ]
-    } ],
-    "thrownTypes" : [ ],
-    "varArgs" : false,
-    "documentation" : null
-  }, {
-    "name" : "getFirstKnownAncestorPackage",
-    "qualifiedName" : "io.fluxzero.common.reflection.ReflectionUtils#getFirstKnownAncestorPackage",
-    "returnType" : "java.lang.Package",
-    "modifiers" : [ "private", "static" ],
-    "annotations" : [ ],
-    "typeParameters" : [ ],
-    "parameters" : [ {
-      "name" : "childPackageName",
-      "type" : "java.lang.String",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "loader",
-      "type" : "java.lang.ClassLoader",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -2726,11 +2713,6 @@
     "parameters" : [ {
       "name" : "name",
       "type" : "java.lang.String",
-      "varArgs" : false,
-      "annotations" : [ ]
-    }, {
-      "name" : "loader",
-      "type" : "java.lang.ClassLoader",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
