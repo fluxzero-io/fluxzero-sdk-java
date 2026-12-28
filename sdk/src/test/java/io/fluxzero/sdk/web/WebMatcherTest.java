@@ -23,6 +23,7 @@ import java.util.Collections;
 
 import static io.fluxzero.common.MessageType.WEBREQUEST;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
@@ -41,6 +42,19 @@ class WebMatcherTest {
 
         assertTrue(matcher.canHandle(m));
         assertEquals("henk", matcher.getInvoker(handler, m).orElseThrow().invoke());
+    }
+
+    @Test
+    void metricsReuseThePatternsRegisteredForTheMatchedHandler() {
+        var handler = new GetHandler();
+        var config = HandlerConfiguration.<DeserializingMessage>builder().methodAnnotation(HandleWeb.class).build();
+        var matcher = WebHandlerMatcher.create(handler, Collections.emptyList(), config);
+        var message = new DeserializingMessage(WebRequest.get("/abc/42").build(), WEBREQUEST, null);
+
+        // A metric label alone cannot distinguish reuse from rebuilding the same patterns.
+        var invoker = matcher.getInvoker(handler, message).orElseThrow();
+        var context = DefaultWebRequestContext.getWebRequestContext(message);
+        assertSame(context.matchedPatterns.patterns(), DefaultWebRequestContext.getMetricPatterns(message, invoker));
     }
 
     @Test

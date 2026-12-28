@@ -33,6 +33,9 @@ import io.fluxzero.sdk.tracking.TrackSelf;
 import io.fluxzero.sdk.tracking.Tracker;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
+import io.fluxzero.sdk.web.HandleGet;
+import io.fluxzero.sdk.web.Path;
+import io.fluxzero.sdk.web.WebRequest;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -40,6 +43,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -157,6 +161,104 @@ class HandlerMonitorTest {
         }
 
         verify(applicationGateway, never()).forNamespace(anyString());
+    }
+
+    @Test
+    void automaticHeadUsesRequestMethodAndDeclaredPattern() {
+        class Orders {
+            @HandleGet("/orders/{id}")
+            String order() {
+                return "order";
+            }
+        }
+
+        TestFixture.create(new Orders())
+                .whenWebRequest(WebRequest.builder().method("HEAD").url("/orders/9").build())
+                .<HandleMessageEvent>expectMetric(e -> "HEAD /orders/{id}".equals(e.getPayloadType()));
+    }
+
+    @Test
+    void multiplePatternsUseRequestPathWithoutQuery() {
+        class Products {
+            @HandleGet({"/blue/{id}", "/red/{id}"})
+            String product() {
+                return "product";
+            }
+        }
+
+        TestFixture.create(new Products()).whenGet("/red/3?token=secret")
+                .<HandleMessageEvent>expectMetric(e -> "GET /red/3".equals(e.getPayloadType()));
+    }
+
+    @Test
+    void metricOmitsInstanceSpecificPath() {
+        class Seller {
+            @Path
+            final String prefix = "/seller/42";
+
+            @HandleGet("items/{id}")
+            String item() {
+                return "item";
+            }
+        }
+
+        TestFixture.create(new Seller()).whenGet("/seller/42/items/5")
+                .<HandleMessageEvent>expectMetric(e -> "GET /items/{id}".equals(e.getPayloadType()));
+    }
+
+    @Test
+    void completionKeepsItsOwnPatternAfterAPassiveHandlerMatches() {
+        @LocalHandler(logMetrics = true)
+        class Orders {
+            final CompletableFuture<String> result = new CompletableFuture<>();
+
+            @HandleGet("/orders/{id}")
+            CompletableFuture<String> order() {
+                return result;
+            }
+        }
+
+        @LocalHandler(logMetrics = true)
+        class Audit {
+            @HandleGet(value = "/orders/{orderId}", passive = true)
+            void observe() {
+            }
+        }
+
+        var orders = new Orders();
+        TestFixture.create(orders, new Audit()).whenApplying(fc -> {
+            var response = fc.webRequestGateway().send(WebRequest.get("/orders/101").build());
+            orders.result.complete("order");
+            return response.join();
+        }).<HandleMessageEvent>expectMetric(e -> "Audit".equals(e.getHandler())
+                                               && "GET /orders/{orderId}".equals(e.getPayloadType()))
+                .<CompleteMessageEvent>expectMetric(e -> "Orders".equals(e.getHandler())
+                                                         && "GET /orders/{id}".equals(e.getPayloadType()));
+    }
+
+    @Test
+    void completionResolvesConfiguredPathAgain() {
+        @Path("${metrics.prefix}")
+        class Reports {
+            final CompletableFuture<String> result = new CompletableFuture<>();
+
+            @HandleGet("reports/{id}")
+            CompletableFuture<String> report() {
+                return result;
+            }
+        }
+
+        var reports = new Reports();
+        var prefix = new AtomicReference<>("");
+        var builder = DefaultFluxzero.builder().replacePropertySource(
+                source -> key -> "metrics.prefix".equals(key) ? prefix.get() : source.get(key));
+        TestFixture.create(builder, reports).whenApplying(fc -> {
+            var response = fc.webRequestGateway().send(WebRequest.get("/reports/7").build());
+            prefix.set("/archive");
+            reports.result.complete("report");
+            return response.join();
+        }).<HandleMessageEvent>expectMetric(e -> "GET /reports/{id}".equals(e.getPayloadType()) && !e.isCompleted())
+                .<CompleteMessageEvent>expectMetric(e -> "GET /archive/reports/{id}".equals(e.getPayloadType()));
     }
 
     @Test

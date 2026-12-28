@@ -43,7 +43,7 @@ import static io.fluxzero.sdk.common.ClientUtils.getLocalHandlerAnnotation;
 import static io.fluxzero.sdk.common.ClientUtils.isLocalSelfHandler;
 import static io.fluxzero.sdk.common.ClientUtils.isSelfTracking;
 import static io.fluxzero.sdk.publishing.internal.AutomaticMetrics.forMonitor;
-import static io.fluxzero.sdk.web.WebUtils.getWebPatterns;
+import static io.fluxzero.sdk.web.DefaultWebRequestContext.getMetricPatterns;
 import static java.time.temporal.ChronoUnit.NANOS;
 
 @Slf4j
@@ -203,7 +203,7 @@ public class HandlerMonitor implements HandlerInterceptor {
     private String formatHandlerType(DeserializingMessage message, HandlerDescriptor handler) {
         if (message.getMessageType() == MessageType.WEBREQUEST) {
             try {
-                var webPatterns = getWebPatterns(handler.getTargetClass(), null, handler.getMethod());
+                var webPatterns = getMetricPatterns(message, handler);
                 String uriPattern = webPatterns.size() == 1
                         ? webPatterns.getFirst().getUri() : WebRequest.getPathForLogging(message.getMetadata());
                 return "%s %s".formatted(WebRequest.getMethod(message.getMetadata()), uriPattern);
