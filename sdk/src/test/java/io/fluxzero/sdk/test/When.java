@@ -75,6 +75,12 @@ import java.util.function.UnaryOperator;
  * To represent an older serialized payload in upcasting tests, add an {@code @revision} property next to
  * {@code @class}. The class name and revision are used as serialization metadata and removed from the payload before
  * upcasting. A regular {@code revision} property remains part of the payload.
+ * <p>
+ * An older message of any kind, given as resource file, {@code Data} or {@code SerializedMessage}, is upcast like a
+ * stored message. If an upcaster splits it, every result is handled, in order and with the same message ID. For a request,
+ * the result to expect is the answer to the first of them that is answered, as its sender only gets one answer. If an
+ * upcaster drops the message, there is nothing to test, which gives a
+ * {@link io.fluxzero.sdk.common.serialization.DeserializationException}.
  *
  * @see When
  * @see TestFixture

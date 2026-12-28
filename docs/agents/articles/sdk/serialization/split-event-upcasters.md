@@ -9,6 +9,10 @@ old writer's stored bytes; the Model migration article describes the retained-st
 
 For this TestFixture setup, `givenModelEvents(..., SerializedMessage)` and `givenEvents(SerializedMessage)` deserialize the input as an event stream and flatten every result from a one-to-many upcaster.
 
+The fixture does the same for an old command, query, custom message, metric, schedule or web request: every result is
+handled in order, and a dropped message is handled by nobody. In a When method such as `whenCommand(...)`, the result to
+expect is the answer to the first result that is answered; a dropped message gives a `DeserializationException`.
+
 ## Choose the proof boundary
 
 `whenUpcasting(...)` directly verifies a caster result. It does not prove that serialized legacy event data passes

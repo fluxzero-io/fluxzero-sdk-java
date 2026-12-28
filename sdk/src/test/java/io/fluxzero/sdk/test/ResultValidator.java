@@ -21,6 +21,7 @@ import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.scheduling.Schedule;
 import io.fluxzero.sdk.scheduling.ScheduledCommand;
 import io.fluxzero.sdk.scheduling.client.LocalSchedulingClient;
@@ -720,17 +721,18 @@ public class ResultValidator<R> implements Then<R> {
     protected List<Schedule> scheduledCommands(Collection<? extends Schedule> schedules) {
         return schedules.stream()
                 .filter(schedule -> schedule.getPayload() instanceof ScheduledCommand)
-                .map(this::scheduledCommand)
+                .flatMap(this::scheduledCommand)
                 .collect(toList());
     }
 
-    protected Schedule scheduledCommand(Schedule schedule) {
+    protected Stream<Schedule> scheduledCommand(Schedule schedule) {
         ScheduledCommand scheduledCommand = (ScheduledCommand) schedule.getPayload();
-        Message command = fluxzero.serializer()
-                .deserializeMessage(scheduledCommand.getCommand(), MessageType.COMMAND)
-                .toMessage();
-        return new Schedule(command.getPayload(), command.getMetadata(), command.getMessageId(),
-                            command.getTimestamp(), schedule.getScheduleId(), schedule.getDeadline());
+        return fluxzero.serializer()
+                .deserializeMessages(Stream.of(scheduledCommand.getCommand()), MessageType.COMMAND)
+                .map(DeserializingMessage::toMessage)
+                .map(command -> new Schedule(
+                        command.getPayload(), command.getMetadata(), command.getMessageId(),
+                        command.getTimestamp(), schedule.getScheduleId(), schedule.getDeadline()));
     }
 
     protected void recordMissedExpected(MessageType messageType, String topic, Collection<?> expected,
