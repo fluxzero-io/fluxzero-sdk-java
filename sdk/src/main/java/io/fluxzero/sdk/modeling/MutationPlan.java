@@ -408,6 +408,71 @@ public final class MutationPlan {
         private record ReplayKey(Class<?> payloadType, Class<?> modelType) {
         }
 
+        /** Whether replay gives the applies that made this change through a Graph the same Models. */
+        boolean replaySelects(DeserializingMessage message, MutationPlan plan, ModelPipeline.ExplicitModelTarget graphTarget,
+                              Change change, Map<String, String> aliasBindings) {
+            Class<?> type = change.after() == null ? change.beforeType() : change.after().getClass();
+            MutationPlan replay = compileReplay(message.getPayloadClass(), type);
+            if (replay.empty() || replay.direct()) { return true; }
+            // The applies of a member select their Models by the IDs in the update, unless the Graph replaced them.
+            AssertionScope scope = new AssertionScope(message, null);
+            List<String> replaced = plan.targets().replacedByGraph(graphTarget);
+            List<ResolvedModel> models = new ArrayList<>();
+            List<ResolvedModel> unqualified = new ArrayList<>();
+            for (EntityMetadata.ModelParameter parameter : replay.reducer().embedded().stream()
+                    .flatMap(member -> member.methods().stream())
+                    .flatMap(method -> method.modelParameters().stream()).toList()) {
+                DirectReferences replayed = directReferences(message, parameter);
+                if (!replayed.present()) { continue; }
+                if (!replayed.equals(scope.references(parameter, replaced))) { return false; }
+                (parameter.collectionWrapped() ? replayed.modelIds() : Stream.ofNullable(replayed.modelId()).toList())
+                        .forEach(id -> models.add(new ResolvedModel(id, parameter.modelType(), Access.READ_ONLY, List.of(
+                                Objects.requireNonNullElse(parameter.associationProperty(),
+                                                           EntityMetadata.of(parameter.modelType()).entityIdName())))));
+            }
+            Resolution selected = plan.targets().resolve(message, graphTarget, true);
+            // Models that were selected by an alias, with the owner that is stored with the event.
+            Map<EntityMetadata.ModelParameter, DirectReferences> aliases = new HashMap<>();
+            selected.aliasTargets().forEach(alias -> aliases.put(alias.parameter(), DirectReferences.scalar(aliasBindings.get(
+                    alias.modelType().getName() + ":" + alias.values().getFirst().property().property().name()))));
+            DeserializingMessage stored = aliasBindings.isEmpty() ? message : message.withMetadata(
+                    message.getMetadata().with(ModelEventMetadata.ALIAS_BINDINGS,
+                                               JsonUtils.asJson(aliasBindings)));
+            try {
+                Resolution replayed = replay.targets().resolveReplay(
+                        stored, new ResolvedModel(change.modelId(), type, Access.READ_WRITE, List.of()));
+                models.addAll(replayed.models());
+                Stream.concat(replay.reducer().embedded().stream().map(EmbeddedModelPlan::rootType),
+                              replay.reducer().handlerMethods().stream()
+                                      .map(EntityMetadata.HandlerMethod::receiverModelType).filter(Objects::nonNull))
+                        .forEach(receiver -> unqualified.add(
+                                new ResolvedModel(change.modelId(), receiver, Access.READ_WRITE, List.of())));
+                replayed.references().forEach((parameter, reference) -> {
+                    if (parameter.associationProperty() == null && reference.modelId() != null) {
+                        unqualified.add(new ResolvedModel(
+                                reference.modelId(), parameter.modelType(), Access.READ_ONLY, List.of()));
+                    }
+                });
+                return selected.ancestorDependencies().containsAll(replayed.ancestorDependencies())
+                       && replayed.references().entrySet().stream().allMatch(entry -> entry.getValue().equals(
+                               selected.references().getOrDefault(entry.getKey(), aliases.getOrDefault(entry.getKey(),
+                                       // Without a property for it, the Graph selected this Model.
+                                       DirectReferences.scalar(graphTarget.modelId())))))
+                       // Without an association, replay uses the Model that the ID property names, or else the only one.
+                       && unqualified.stream().allMatch(expected -> {
+                           String id = EntityMetadata.of(expected.modelType()).entityIdName();
+                           List<ResolvedModel> possible = models.stream().filter(model ->
+                                   EntityMetadata.compatibleTypes(expected.modelType(), model.modelType())).toList();
+                           List<ResolvedModel> named = possible.stream()
+                                   .filter(model -> model.sourceProperties().contains(id)).toList();
+                           return (named.isEmpty() ? possible : named).stream().map(ResolvedModel::modelId).distinct()
+                                   .toList().equals(List.of(expected.modelId()));
+                       });
+            } catch (RuntimeException unresolvable) {
+                return false;
+            }
+        }
+
         /** Returns what replaying the payload on a Model of this concrete type is certain to repeat. */
         ReplayProof replayProof(Class<?> payloadType, Class<?> modelType) {
             return replayProofs.computeIfAbsent(new ReplayKey(payloadType, modelType), this::compileReplayProof);

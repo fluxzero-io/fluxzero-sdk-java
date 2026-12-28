@@ -49,7 +49,8 @@ the load with a `ModelReadException`. The Model class can move or be renamed whi
 of which a field differs after it is serialized and read back, such as a `transient` or ignored field, is not stored; a
 warning says so. The same holds for a `SortedSet` or `SortedMap` with its own comparator, if natural order differs. This needs a Runtime that
 announces support in the WebSocket handshake; with an older one, and for events stored before, the SDK runs the `@Apply`
-again on the recorded input.
+again on the recorded input. With such a Runtime, an update through a Graph is refused if only the Graph identifies the Models
+that it uses, because it could not be read back. Put their IDs in the update, or upgrade the Runtime.
 
 `Fluxzero.assertAndApply(...)` and `assertAndApply`, `apply`, `update` and `delete` on a loaded Graph await their Model
 commit. A value staged with `graph.stageChanges()` or changed inside a running Model operation is not evidence of

@@ -448,6 +448,27 @@ class ModelSupertypeAccessTest {
                 .expectResult(List.of(new Cat("tom", 116), new Lion("leo2", 1), new Strokes("count", 1))).expectNoErrors();
     }
 
+    /** Replay cannot tell which of the two is the Model of the Graph, because no property has the name of its ID. */
+    @Test
+    void anUpdateIsRefusedIfAnOlderRuntimeCannotTellTheSubtypeFromTheSupertype() {
+        for (boolean older : new boolean[]{true, false}) {
+            TestFixture fixture = TestFixture.createAsync(
+                    DefaultFluxzero.builder(), older ? new WithoutOutcomesClient() : LocalClient.newInstance(null));
+            fixture.registerHandlers(Pet.class).givenCommands(new AdoptCat("tom", 1), new AdoptCat("kit", 10))
+                    .whenExecuting(fc -> Fluxzero.loadModel("tom", Cat.class).assertAndApply(new FeedCat(new CatId("tom"), "kit")));
+            assertEquals(new Cat("tom", older ? 1 : 11), fixture.getFluxzero().apply(fc -> {
+                fc.cache().clear();
+                return Fluxzero.loadModel("tom", Cat.class).get();
+            }));
+            // An inherited method that returns the supertype changes its own Model.
+            assertEquals(new Cat("kit", older ? 11 : 21), fixture.getFluxzero().apply(fc -> {
+                Fluxzero.assertAndApply(new FeedLike("kit", "tom"));
+                fc.cache().clear();
+                return Fluxzero.loadModel("kit", Cat.class).get();
+            }));
+        }
+    }
+
     static class CatId extends Id<Cat> { CatId(String id) { super(id); } }
     record FeedCat(CatId cat, String other) {
         @Apply Cat apply(Cat cat, @Association("other") Pet other) { return new Cat(cat.petId(), cat.meals() + other.meals()); }

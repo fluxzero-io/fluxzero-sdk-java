@@ -21,6 +21,7 @@ import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
@@ -963,6 +964,99 @@ class ModelWriteTest {
     }
 
     record Look() {}
+
+    static Stream<Arguments> updatesOfSelectedAccounts() {
+        return Stream.of(Arguments.of(new Collect("second"), false), Arguments.of(new CollectOf("second"), true),
+                         Arguments.of(new Reward(5), true), Arguments.of(new CollectFrom("first", "second"), false),
+                         Arguments.of(new CollectByAlias("4"), false), Arguments.of(new CollectOrReward(), true),
+                         Arguments.of(new WeighCoin("second", "coin"), true), Arguments.of(new WeighCoin(null, "coin"), true),
+                         Arguments.of(new WeighCoin("first", "coin"), false), Arguments.of(new PourCoin("second", "coin", "second"), true),
+                         Arguments.of(new PourCoin(null, "coin", "second"), true), Arguments.of(new PourCoin("first", "coin", "second"), false),
+                         Arguments.of(new CollectInto("second", "second"), true), Arguments.of(new CollectInto("first", "second"), false),
+                         Arguments.of(new CheckCoin("first", "coin", "second"), false));
+    }
+
+    /** By default an alias selects no Model to change, but replaying the event does look at it. */
+    @Test
+    void anOlderRuntimeCanReadAnUpdateOfTheAliasThroughAGraph() {
+        TestFixture.createAsync(DefaultFluxzero.builder(), new WithoutOutcomesClient())
+                .registerHandlers(Tip.class).givenCommands(new LeaveTip("tip", 4, "4"))
+                .whenApplying(fc -> {
+                    Fluxzero.loadModel("tip", Tip.class).assertAndApply(new ChangeCode("5"));
+                    fc.cache().clear();
+                    return Fluxzero.loadModel("tip", Tip.class).get().code();
+                }).expectResult("5");
+    }
+
+    /** Without the stored result, a rebuild selects the Models again, and it does not know which one the Graph was. */
+    @ParameterizedTest
+    @MethodSource("updatesOfSelectedAccounts")
+    void anUpdateIsRefusedIfAnOlderRuntimeCouldNotReadItBack(Object update, boolean refused) {
+        for (boolean older : new boolean[]{true, false}) {
+            TestFixture fixture = TestFixture.createAsync(DefaultFluxzero.builder().replacePropertySource(
+                            source -> new SimplePropertySource(Map.of("fluxzero.model.aliasTargets", "true"))),
+                    older ? new WithoutOutcomesClient() : LocalClient.newInstance(null));
+            fixture.registerHandlers(Purse.class, Tip.class)
+                    .givenCommands(new OpenPurse("first", 1), new OpenPurse("second", 4), new LeaveTip("tip", 4, "4"))
+                    .whenExecuting(fc -> Fluxzero.loadModel("first", Purse.class).assertAndApply(update));
+            Purse stored = fixture.getFluxzero().apply(fc -> {
+                fc.cache().clear();
+                return Fluxzero.loadModel("first", Purse.class).get();
+            });
+            if (update instanceof WeighCoin || update instanceof PourCoin || update instanceof CheckCoin) {
+                assertEquals(older && refused ? 0 : update instanceof WeighCoin ? 1 : 4, stored.coin().weight());
+                continue;
+            }
+            assertEquals(older && refused ? update instanceof CollectOrReward ? 2 : 1 : update instanceof Reward ? 6 : 5,
+                         stored.balance());
+        }
+    }
+
+    @Model(searchable = false)
+    record Purse(@EntityId String purseId, int balance, @Member Coin coin) {
+        Purse(String purseId, int balance) { this(purseId, balance, new Coin("coin", 0)); }
+        @Apply Purse collect(CollectOf update, @Association("from") Purse other) { return plus(other.balance()); }
+        @Apply Purse collect(CollectInto update, @Association("from") Purse other) { return plus(other.balance()); }
+        Purse plus(int amount) { return new Purse(purseId, balance + amount); }
+    }
+    record Coin(@EntityId String coinId, int weight) {
+        @Apply Coin apply(WeighCoin update, Purse purse) { return new Coin(coinId, purse.balance()); }
+        @AssertLegal void check(CheckCoin update, @Association("from") Purse other) {}
+        @Apply Coin apply(CheckCoin update, Purse purse) { return new Coin(coinId, 4 * purse.balance()); }
+        @Apply Coin apply(PourCoin update, @Association("from") Purse other) { return new Coin(coinId, other.balance()); }
+    }
+    record WeighCoin(String purseId, String coinId) {}
+    record PourCoin(String purseId, String coinId, String from) {}
+    record CheckCoin(String purseId, String coinId, String from) {}
+    record CollectInto(String purseId, String from) {}
+    @Model(searchable = false) record Tip(@EntityId String tipId, int amount, @Alias String code) {}
+    record LeaveTip(String tipId, int amount, String code) { @Apply Tip apply() { return new Tip(tipId, amount, code); } }
+    record ChangeCode(String code) { @Apply Tip apply(Tip tip) { return new Tip(tip.tipId(), tip.amount(), code); } }
+    record CollectByAlias(String code) { @Apply Purse apply(Purse purse, Tip tip) { return purse.plus(tip.amount()); } }
+    /** Only after a conflict it adds an update that cannot be read back. */
+    record CollectOrReward() {
+        @InterceptApply Object intercept(Purse purse) {
+            return purse.balance() == 1 ? new Interrupted() : new Reward(5 - purse.balance());
+        }
+    }
+    record Interrupted() {
+        @Apply Purse apply(Purse purse) {
+            Fluxzero fluxzero = Fluxzero.get();
+            java.util.concurrent.CompletableFuture.runAsync(() -> fluxzero.execute(
+                    fc -> Fluxzero.assertAndApply(new SetBalance("first", 2)))).join();
+            return purse.plus(100);
+        }
+    }
+    record SetBalance(String purseId, int balance) { @Apply Purse apply(Purse purse) { return new Purse(purseId, balance); } }
+    record OpenPurse(String purseId, int balance) { @Apply Purse apply() { return new Purse(purseId, balance); } }
+    record Collect(String purseId) {
+        @Apply Purse apply(Purse purse) { return purse.plus(Fluxzero.loadModel(purseId, Purse.class).get().balance()); }
+    }
+    record CollectOf(String from) {}
+    record CollectFrom(String purseId, String from) {
+        @Apply Purse apply(Purse purse, @Association("from") Purse other) { return purse.plus(other.balance()); }
+    }
+    record Reward(int amount) { @Apply List<Purse> apply(Purse purse) { return List.of(purse.plus(amount)); } }
 
     record RenameWithNote(String itemId, String name) {
         @InterceptApply List<?> intercept() { return List.of(this, new CreateNote(name, itemId, "added")); }

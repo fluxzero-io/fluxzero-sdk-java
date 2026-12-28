@@ -963,19 +963,20 @@ final class ModelPipeline {
             boolean migration,
             boolean existingEvent) {
         ModelConflictPolicy effectiveConflictPolicy =
-                evaluation.conflictPolicy(conflictPolicy);
+                requireReplay(evaluation).conflictPolicy(conflictPolicy);
         Retry retry = effectiveConflictPolicy == ModelConflictPolicy.ACCEPT
                 ? Retry.accepting((result, current) -> {
                     try {
-                        return CompletableFuture.completedFuture(
-                                rebase(entry, message, current, result.getRebaseStateIndex(), migration));
+                        return CompletableFuture.completedFuture(requireReplay(
+                                rebase(entry, message, current, result.getRebaseStateIndex(), migration)));
                     } catch (Throwable failure) {
                         return CompletableFuture.failedFuture(failure);
                     }
                 })
                 : Retry.conflicts(
                         conflictResolver, maxConflictRetries,
-                        (conflict, current) -> reload(entry, message, current, conflict, migration, existingEvent));
+                        (conflict, current) -> reload(entry, message, current, conflict, migration, existingEvent)
+                                .thenApply(this::requireReplay));
         ModelCommitAdmission.Session admissionSession =
                 effectiveConflictPolicy == ModelConflictPolicy.ACCEPT
                         ? commitAdmission.open() : null;
@@ -1003,6 +1004,29 @@ final class ModelPipeline {
         }
         return committed.handle((commitResult, failure) ->
                 finishEvaluation(evaluation, effectiveConflictPolicy, failure));
+    }
+
+    /**
+     * Refuses an update through a Graph if this Runtime does not keep the resulting values, and replaying the event
+     * would not select the Models that the Graph selected. It would be stored, but could not be read back.
+     */
+    private CommitAttempt requireReplay(CommitAttempt evaluation) {
+        for (CommitAttempt.Step step : evaluation.steps()) {
+            DeserializingMessage message = step.message();
+            ExplicitModelTarget target = ExplicitModelTarget.of(message);
+            if (target == null || step.changes().stream().noneMatch(Change::storeOutcome)
+                || eventStoreClient.supportsModelEventEffects()) { continue; }
+            for (Change change : step.changes()) {
+                if (change.storeOutcome() && change.configuration().eventSourced()
+                    && !compiler.replaySelects(message, definitionFor(message), target, change, step.aliasBindings())) {
+                    throw new UnsupportedOperationException(
+                            "%s cannot be applied to %s '%s' through its Graph with this Runtime: the update itself does not identify the Models that it uses. Upgrade the Runtime, or add their IDs to the update."
+                                    .formatted(message.getPayloadClass().getName(), target.modelType().getSimpleName(),
+                                               target.modelId()));
+                }
+            }
+        }
+        return evaluation;
     }
 
     /**
