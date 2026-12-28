@@ -2674,7 +2674,7 @@
         },
         {
           "path": "/docs/sdk/guides/repair-failed-messages",
-          "description": "Repair a bounded set of failed messages"
+          "description": "Repair failed messages"
         },
         {
           "path": "/docs/sdk/tracking/error-policy",
@@ -8373,7 +8373,7 @@
     {
       "path": "/docs/sdk/deep-dives/web",
       "title": "Web endpoints in depth",
-      "summary": "Less common forms of a web endpoint: combined paths, path patterns, headers, cookies and forms, file upload and download, and strict body binding with a size limit.",
+      "summary": "Less common forms of a web endpoint: combined paths, path patterns, headers, cookies and forms, file upload and download, strict body binding with a size limit, and webhooks.",
       "source": "articles/sdk/deep-dives/web.md",
       "symbols": [
         "@Path on a package",
@@ -8388,7 +8388,8 @@
         "BodyBinding.EXACT",
         "BodyBinding.STRICT",
         "maxBodyBytes",
-        "Content-Disposition"
+        "Content-Disposition",
+        "webhook"
       ],
       "links": [
         {
@@ -8402,6 +8403,10 @@
         {
           "path": "/docs/sdk/guides/receive-webhooks",
           "description": "Receive webhooks"
+        },
+        {
+          "path": "/docs/sdk/manuals/errors",
+          "description": "Errors"
         }
       ]
     },
@@ -8487,7 +8492,7 @@
     {
       "path": "/docs/sdk/deep-dives/documents",
       "title": "Documents in depth",
-      "summary": "Less common ways to store, read and delete documents: bulk updates, deleting the results of a search, retention, start and end times, @SearchExclude and @SearchInclude, metadata, and @HandleDocument behavior.",
+      "summary": "Less common ways to store, read and delete documents: bulk updates, moving to another collection, deleting the results of a search, retention, start and end times, @SearchExclude and @SearchInclude, metadata, and @HandleDocument behavior.",
       "source": "articles/sdk/deep-dives/documents.md",
       "symbols": [
         "IndexOperation",
@@ -8504,7 +8509,9 @@
         "addMetadata",
         "matchMetadata",
         "@HandleDocument",
-        "Fluxzero.keyValueStore"
+        "Fluxzero.keyValueStore",
+        "Search.move",
+        "DocumentStore.moveDocument"
       ],
       "links": [
         {
@@ -8522,6 +8529,36 @@
         {
           "path": "/docs/sdk/operations/search-maintenance",
           "description": "Search maintenance operations"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/deep-dives/protected-data",
+      "title": "Protected data in depth",
+      "summary": "What happens to protected data when a Model is deleted: the lifetime of a value, a deletion plan with descendants, what is gone and what stays, keeping a child, protecting a part of a details value, and older defaults versions.",
+      "source": "articles/sdk/deep-dives/protected-data.md",
+      "symbols": [
+        "ModelRepository.deleteModel",
+        "planDeletion",
+        "ModelDeletionCascade",
+        "ModelDeletionCascade.DESCENDANTS",
+        "ModelDeletionCascade.NONE",
+        "fluxzero.protectedData.manageLifecycle",
+        "fluxzero.protectedData.dropOnModelDeletion",
+        "fluxzero.test.restoreProtectedData"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/manuals/protected-data",
+          "description": "Protected data"
+        },
+        {
+          "path": "/docs/sdk/guides/erase-personal-data",
+          "description": "Erase personal data"
+        },
+        {
+          "path": "/docs/sdk/validation/protected-data",
+          "description": "Protected Data Lifecycle And Testing"
         }
       ]
     },
@@ -8571,6 +8608,48 @@
         {
           "path": "/docs/sdk/guides/replay-while-live",
           "description": "Replay old messages without delaying new ones"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/replaying-and-moving-handlers",
+          "description": "Replaying and moving handlers"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/deep-dives/replaying-and-moving-handlers",
+      "title": "Replaying and moving handlers",
+      "summary": "What to consider when a handler is in two consumers: which consumer a handler has, which handlers can be replayed, a replay for a class with its own @Consumer, moving at a fixed index and back, and consumers on the builder.",
+      "source": "articles/sdk/deep-dives/replaying-and-moving-handlers.md",
+      "symbols": [
+        "exclusive",
+        "minIndex",
+        "maxIndexExclusive",
+        "exclusiveBeforeMinIndex",
+        "exclusiveAfterMaxIndex",
+        "ConsumerConfiguration",
+        "addConsumerConfiguration",
+        "FluxzeroCustomizer",
+        "IndexUtils.indexFromTimestamp",
+        "merge consumers",
+        "split consumer",
+        "Tracker.current"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/guides/replay-while-live",
+          "description": "Replay old messages without delaying new ones"
+        },
+        {
+          "path": "/docs/sdk/guides/move-handler-between-consumers",
+          "description": "Move a handler to another consumer"
+        },
+        {
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Consumers"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/consumers",
+          "description": "Consumers in depth"
         }
       ]
     },
@@ -8611,6 +8690,10 @@
         {
           "path": "/docs/sdk/guides/erase-personal-data",
           "description": "Erase personal data"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/protected-data",
+          "description": "Protected data in depth"
         }
       ]
     },
@@ -9095,7 +9178,7 @@
         },
         {
           "path": "/docs/sdk/guides/repair-failed-messages",
-          "description": "Repair a bounded set of failed messages"
+          "description": "Repair failed messages"
         },
         {
           "path": "/docs/sdk/guides/move-handler-between-consumers",
@@ -9865,6 +9948,46 @@
         {
           "path": "/docs/sdk/guides/sign-in-users",
           "description": "Sign in users"
+        },
+        {
+          "path": "/docs/sdk/manuals/sign-in",
+          "description": "Sign-in"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/sign-in",
+      "title": "Sign-in",
+      "summary": "Manual for the client-bff library: its endpoints, the user mapper, the frontend script with the session and CSRF header, its settings, and testing with FluxzeroIdpStub.",
+      "source": "articles/sdk/manuals/sign-in.md",
+      "symbols": [
+        "client-bff",
+        "OidcUserMapper",
+        "FluxzeroOidcUserMapper",
+        "FluxzeroOidcUser",
+        "FluxzeroIdpStub",
+        "session cookie",
+        "X-CSRF-Token",
+        "client.js",
+        "fluxzero.auth.frontend-origin",
+        "fluxzero.auth.oidc.disabled"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/guides/sign-in-users",
+          "description": "Sign in users"
+        },
+        {
+          "path": "/docs/sdk/manuals/users",
+          "description": "Users and senders"
+        },
+        {
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Authorization"
+        },
+        {
+          "path": "/docs/sdk/guides/receive-webhooks",
+          "description": "Receive webhooks"
         }
       ]
     },
@@ -10158,7 +10281,7 @@
       "links": [
         {
           "path": "/docs/sdk/guides/repair-failed-messages",
-          "description": "Repair a bounded set of failed messages"
+          "description": "Repair failed messages"
         },
         {
           "path": "/docs/sdk/tracking/error-policy",
@@ -10388,6 +10511,10 @@
         {
           "path": "/docs/sdk/deep-dives/consumers",
           "description": "Less common settings of a consumer"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/replaying-and-moving-handlers",
+          "description": "Replaying and moving handlers"
         }
       ]
     },
@@ -10456,6 +10583,10 @@
         {
           "path": "/docs/sdk/guides/erase-personal-data",
           "description": "Erase personal data"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/protected-data",
+          "description": "Protected data in depth"
         }
       ]
     },
@@ -10874,7 +11005,7 @@
     {
       "path": "/docs/sdk/guides/schedule-and-cancel-deadline",
       "title": "Schedule and cancel a deadline",
-      "summary": "Declare delayed work on a Model with @Deadline so Model changes schedule, move and cancel it; manual scheduling only when no Model owns the work.",
+      "summary": "Guide for work at a later moment that a Model change can cancel: a @Deadline on the Model, the command with its rule, and the tests.",
       "source": "articles/sdk/guides/schedule-and-cancel-deadline.md",
       "symbols": [
         "Deadline",
@@ -10883,10 +11014,7 @@
         "expiry",
         "timeout",
         "reminder",
-        "Schedule",
-        "scheduleCommand",
-        "cancelSchedule",
-        "expectOnlyActiveScheduledCommands"
+        "expectNoSchedules"
       ],
       "links": [
         {
@@ -10900,21 +11028,13 @@
         {
           "path": "/docs/sdk/essentials",
           "description": "Fluxzero essentials"
-        },
-        {
-          "path": "/docs/sdk/scheduling",
-          "description": "Scheduling"
-        },
-        {
-          "path": "/docs/sdk/scheduling/model-deadlines",
-          "description": "Declarative Model Deadlines"
         }
       ]
     },
     {
       "path": "/docs/sdk/guides/receive-webhooks",
       "title": "Receive webhooks",
-      "summary": "Guide for webhooks: an endpoint that checks a signature over the raw body and publishes an event, a @Stateful process that matches the event to its own ID, duplicate deliveries, and the tests.",
+      "summary": "Guide for webhooks: an endpoint that checks a signature and publishes an event, a @Stateful process that matches the event to its own ID, and the tests.",
       "source": "articles/sdk/guides/receive-webhooks.md",
       "symbols": [
         "webhook",
@@ -10937,10 +11057,6 @@
           "description": "Web endpoints"
         },
         {
-          "path": "/docs/sdk/manuals/users",
-          "description": "Users and senders"
-        },
-        {
           "path": "/docs/sdk/manuals/configuration",
           "description": "Configuration values"
         },
@@ -10949,15 +11065,19 @@
           "description": "@Stateful"
         },
         {
-          "path": "/docs/sdk/manuals/errors",
-          "description": "Errors"
+          "path": "/docs/sdk/manuals/authorization",
+          "description": "Authorization"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/web",
+          "description": "Web endpoints in depth"
         }
       ]
     },
     {
       "path": "/docs/sdk/guides/upcast-stored-data",
       "title": "Upcast stored data",
-      "summary": "Guide for changing a class whose data is already stored: which changes need an upcaster, raising @Revision, writing and testing the @Upcast method, and one method for several stored types.",
+      "summary": "Guide for changing a class whose data is already stored: raising @Revision, writing and testing the @Upcast method, and the other stored types.",
       "source": "articles/sdk/guides/upcast-stored-data.md",
       "symbols": [
         "@Upcast",
@@ -10984,10 +11104,6 @@
           "description": "JSON files in tests"
         },
         {
-          "path": "/docs/sdk/serialization/type-aliases",
-          "description": "Type aliases"
-        },
-        {
           "path": "/docs/sdk/models/migration-testing",
           "description": "Testing Model migrations and retained storage"
         }
@@ -10996,14 +11112,12 @@
     {
       "path": "/docs/sdk/guides/migrate-document-collection",
       "title": "Migrate a document collection",
-      "summary": "Guide for stored documents that get a new shape, with a revision, an upcaster and a @HandleDocument handler that stores them again, and for moving documents to another collection.",
+      "summary": "Guide for stored documents that get a new shape: a revision, an upcaster and a @HandleDocument handler that stores them again.",
       "source": "articles/sdk/guides/migrate-document-collection.md",
       "symbols": [
         "@HandleDocument",
         "@Revision",
         "@Upcast",
-        "Search.move",
-        "DocumentStore.moveDocument",
         "@Searchable",
         "migrate documents",
         "minIndex"
@@ -11022,36 +11136,21 @@
           "description": "Revisions and upcasters"
         },
         {
-          "path": "/docs/sdk/manuals/consumers",
-          "description": "Consumers"
-        },
-        {
-          "path": "/docs/sdk/operations/search-maintenance",
-          "description": "Search maintenance operations"
-        },
-        {
-          "path": "/docs/sdk/guides/upcast-stored-data",
-          "description": "Upcast stored data"
+          "path": "/docs/sdk/deep-dives/documents",
+          "description": "Documents in depth"
         }
       ]
     },
     {
       "path": "/docs/sdk/guides/move-handler-between-consumers",
       "title": "Move a handler to another consumer",
-      "summary": "Guide for moving a handler to a consumer of its own, or back into a shared consumer, at a fixed index without missing a message, with @Consumer on the class or with consumers on the builder.",
+      "summary": "Guide for giving a handler its own consumer in a running application, at a fixed moment, without missing a message or handling one twice.",
       "source": "articles/sdk/guides/move-handler-between-consumers.md",
       "symbols": [
         "@Consumer",
-        "ConsumerConfiguration",
-        "addConsumerConfiguration",
         "minIndex",
-        "maxIndexExclusive",
         "exclusiveBeforeMinIndex",
-        "exclusiveAfterMaxIndex",
-        "IndexUtils.indexFromTimestamp",
-        "split consumer",
-        "merge consumers",
-        "FluxzeroCustomizer"
+        "split consumer"
       ],
       "links": [
         {
@@ -11063,15 +11162,15 @@
           "description": "Consumers"
         },
         {
-          "path": "/docs/sdk/guides/replay-while-live",
-          "description": "Replay old messages without delaying new ones"
+          "path": "/docs/sdk/deep-dives/replaying-and-moving-handlers",
+          "description": "Replaying and moving handlers"
         }
       ]
     },
     {
       "path": "/docs/sdk/guides/replay-while-live",
       "title": "Replay old messages without delaying new ones",
-      "summary": "Guide for replaying old messages in a second, non-exclusive consumer while the existing consumer handles new messages, and when a new consumer name is enough.",
+      "summary": "Guide for letting a handler handle old messages again in a second, non-exclusive consumer while its own consumer handles new messages.",
       "source": "articles/sdk/guides/replay-while-live.md",
       "symbols": [
         "@Consumer",
@@ -11092,30 +11191,22 @@
           "description": "Consumers"
         },
         {
-          "path": "/docs/sdk/guides/move-handler-between-consumers",
-          "description": "Move a handler to another consumer"
-        },
-        {
-          "path": "/docs/sdk/guides/migrate-document-collection",
-          "description": "Migrate a document collection"
+          "path": "/docs/sdk/deep-dives/replaying-and-moving-handlers",
+          "description": "Replaying and moving handlers"
         }
       ]
     },
     {
       "path": "/docs/sdk/guides/erase-personal-data",
       "title": "Erase personal data",
-      "summary": "Guide for removing the personal data of one person for good: @ProtectData on a details value and on the command fields that carry it, deleting the Model on request, what is gone afterwards and what stays.",
+      "summary": "Guide for removing the personal data of one person for good: @ProtectData, deleting the Model with its descendants, copies elsewhere, and the tests.",
       "source": "articles/sdk/guides/erase-personal-data.md",
       "symbols": [
         "@ProtectData",
-        "ModelRepository.deleteModel",
-        "ModelDeletionCascade",
         "erase personal data",
         "GDPR",
-        "fluxzero.protectedData.manageLifecycle",
-        "fluxzero.protectedData.dropOnModelDeletion",
-        "planDeletion",
-        "DropProtectedData"
+        "ModelRepository.deleteModel",
+        "planDeletion"
       ],
       "links": [
         {
@@ -11127,12 +11218,16 @@
           "description": "Protected data"
         },
         {
-          "path": "/docs/sdk/manuals/model",
-          "description": "@Model"
-        },
-        {
           "path": "/docs/sdk/manuals/parent",
           "description": "@Parent, which puts a Model below another"
+        },
+        {
+          "path": "/docs/sdk/deep-dives/protected-data",
+          "description": "Protected data in depth"
+        },
+        {
+          "path": "/docs/sdk/manuals/documents",
+          "description": "Documents"
         }
       ]
     },
@@ -11334,7 +11429,7 @@
     {
       "path": "/docs/sdk/guides/start-a-project",
       "title": "Start a project",
-      "summary": "Guide for a new application: generate the starter with fz init, check the Java version, what the starter contains and how to replace its example.",
+      "summary": "Guide for a new application: generate the starter with fz init, check the Java version, run it and replace its example.",
       "source": "articles/sdk/guides/start-a-project.md",
       "symbols": [
         "fz init",
@@ -11369,13 +11464,17 @@
         {
           "path": "/docs/sdk/essentials/example-app",
           "description": "Example application"
+        },
+        {
+          "path": "/docs/sdk/manuals/users",
+          "description": "Users and senders"
         }
       ]
     },
     {
       "path": "/docs/sdk/guides/run-and-test-locally",
       "title": "Run and test locally",
-      "summary": "Guide for the local environment: start it with start_dev or fz dev, let it own build and tests, wait for the result of a change, which tests run, and the fallback.",
+      "summary": "Guide for the local environment: start it, load data, wait for the result of a change, and look at the running application.",
       "source": "articles/sdk/guides/run-and-test-locally.md",
       "symbols": [
         "fz dev",
@@ -11385,8 +11484,7 @@
         "get_status",
         "get_active_problems",
         "dev.yaml",
-        "local environment",
-        "affected tests"
+        "local environment"
       ],
       "links": [
         {
@@ -11408,6 +11506,10 @@
         {
           "path": "/docs/sdk/manuals/test-json",
           "description": "JSON test files"
+        },
+        {
+          "path": "/docs/sdk/manuals/local-environment",
+          "description": "Local environment"
         }
       ]
     },
@@ -11449,6 +11551,10 @@
         {
           "path": "/docs/cloud",
           "description": "Cloud"
+        },
+        {
+          "path": "/docs/sdk/manuals/local-environment",
+          "description": "Local environment"
         }
       ]
     },
@@ -11485,13 +11591,52 @@
         {
           "path": "/docs/sdk/project-setup/kotlin",
           "description": "Kotlin project setup"
+        },
+        {
+          "path": "/docs/sdk/manuals/local-environment",
+          "description": "Local environment"
+        }
+      ]
+    },
+    {
+      "path": "/docs/sdk/manuals/local-environment",
+      "title": "Local environment",
+      "summary": "Manual for the local environment: starting it, which tests run after a change, the tools of the fluxzero-dev server, startup commands, the keys of .fluxzero/dev.yaml, and profiles.",
+      "source": "articles/sdk/manuals/local-environment.md",
+      "symbols": [
+        "fz dev",
+        "start_dev",
+        "fluxzero-dev",
+        "get_workflow",
+        "get_status",
+        "wait_for_change",
+        "get_active_problems",
+        "search_audit_trail",
+        "get_trace",
+        "search_application_logs",
+        "dev.yaml",
+        "profiles",
+        "Devboard"
+      ],
+      "links": [
+        {
+          "path": "/docs/sdk/guides/run-and-test-locally",
+          "description": "Run and test locally"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-fixture",
+          "description": "TestFixture"
+        },
+        {
+          "path": "/docs/sdk/manuals/test-json",
+          "description": "JSON test files"
         }
       ]
     },
     {
       "path": "/docs/sdk/guides/sign-in-users",
       "title": "Sign in users",
-      "summary": "Guide for browser sign-in with the client-bff library: the endpoints it serves, the mapper from a signed-in person to the Sender, creating the user, the frontend script and the tests.",
+      "summary": "Guide for browser sign-in with the client-bff library: the dependency, the user mapper, creating the user, the frontend script and the tests.",
       "source": "articles/sdk/guides/sign-in-users.md",
       "symbols": [
         "client-bff",
@@ -11519,15 +11664,19 @@
           "description": "Roles and requirements"
         },
         {
-          "path": "/docs/sdk/guides/receive-webhooks",
-          "description": "Receive webhooks"
+          "path": "/docs/sdk/manuals/sign-in",
+          "description": "Sign-in"
+        },
+        {
+          "path": "/docs/sdk/manuals/serve-static",
+          "description": "Static files"
         }
       ]
     },
     {
       "path": "/docs/sdk/guides/repair-failed-messages",
-      "title": "Repair a bounded set of failed messages",
-      "summary": "Repair a selected historical error range with trigger filters, one-off attempts and a fixed end that excludes new repair failures.",
+      "title": "Repair failed messages",
+      "summary": "Guide for doing the work of failed messages again: fix the cause, choose the period, run a temporary error consumer, check and clean up.",
       "source": "articles/sdk/guides/repair-failed-messages.md",
       "symbols": [
         "@HandleError",
@@ -11538,10 +11687,6 @@
       ],
       "links": [
         {
-          "path": "/docs/sdk/manuals/web-requests",
-          "description": "Outgoing web requests"
-        },
-        {
           "path": "/docs/sdk/manuals/errors",
           "description": "Errors"
         },
@@ -11550,8 +11695,8 @@
           "description": "Error Corrections And Compensation"
         },
         {
-          "path": "/docs/sdk/tracking/error-policy",
-          "description": "Consumer Error Policies"
+          "path": "/docs/sdk/manuals/consumers",
+          "description": "Consumers"
         }
       ]
     },

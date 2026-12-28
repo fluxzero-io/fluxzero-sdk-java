@@ -1,58 +1,46 @@
 # Replay old messages without delaying new ones
 
-This guide shows how to let a handler handle old messages again without holding up the new ones. Use it when a
-view must be filled again, or a changed handler must see the past again, and the handler may not fall behind on
-what happens now.
+This guide shows how to let a handler handle old messages again while it keeps up with the new ones, for example to
+fill a view again after a change.
 
-**The simple way is often enough.** A handler with a new consumer name and `minIndex = 0` handles the whole log
-again and then goes on with new messages; see `/docs/sdk/manuals/consumers`. Until it has caught up, new messages
-wait. Follow this guide only when that wait is a problem.
+If new messages may wait until the replay is done, do not follow this guide. Give the handler a new consumer name and
+`minIndex = 0`; see `/docs/sdk/manuals/consumers`.
 
-## 1. Add a replay consumer
+## 1. Check that the handler can run twice
+
+During the replay a message can be handled twice, and an old message can be handled after a newer one. Go on when that
+gives the same result, as for a handler that stores one document per customer under the ID of that customer.
+
+If the handler sends mail, calls another system or depends on the order of messages, first read
+`/docs/sdk/deep-dives/replaying-and-moving-handlers`.
+
+## 2. Add a replay consumer
 
 ```java
-@Consumer(name = "customer-index-rebuild", minIndex = 0, maxIndexExclusive = Rebuild.UNTIL, exclusive = false)
+@Consumer(name = "customer-index-replay", minIndex = 0, maxIndexExclusive = CustomerIndex.REPLAY_UNTIL,
+          exclusive = false)
 public class CustomerIndex {
+    /** 2027-01-15T08:00:00Z in milliseconds since 1970, as an index. */
+    static final long REPLAY_UNTIL = 1_800_000_000_000L << 16;
+
     @HandleEvent
     void handle(RegisterCustomer event) {
         Fluxzero.index(new CustomerSummary(event.customerId(), event.details().name()));
     }
 }
-
-public class Rebuild {
-    /** 2027-01-15T08:00:00Z in milliseconds since 1970, as an index. */
-    public static final long UNTIL = 1_800_000_000_000L << 16;
-}
 ```
 
-- `exclusive = false` lets the handler be in two consumers. It stays in the consumer it had, which goes on with
-  new messages, and it is in `customer-index-rebuild` as well, which starts at the beginning of the log.
-- `maxIndexExclusive` ends the second consumer. Take the moment of the release: everything after it is handled by
-  the first consumer. Without it the handler gets every new message twice, for as long as the annotation is
-  there.
-- An annotation needs a constant, so the index is written as a number: the time in milliseconds, shifted 16
-  bits. `IndexUtils.indexFromTimestamp(instant)` gives the same number.
+1. Set `REPLAY_UNTIL` to a moment just after the release is fully rolled out.
+2. Keep `exclusive = false`. The handler then also stays in the consumer that it has without this annotation: that of a
+   `@Consumer` on its package, one that is configured on the builder, or else the default consumer of its package. That
+   consumer goes on with the new messages.
 
-## 2. Check that the handler can run twice
+If the class already has a `@Consumer`, do not replace it: the handler would leave that consumer. Put the replay
+consumer on a subclass; see `/docs/sdk/deep-dives/replaying-and-moving-handlers`.
 
-The messages before the moment of the release are handled twice: once in the past by the first consumer, and
-once now by the second. The two consumers also run at the same time, so an old message can be handled after a
-newer one.
+## 3. Test the replay
 
-- A handler that stores a document under its ID is fine when the document only depends on that one message.
-- A handler that sends mail, calls another system or sends a command does that again. Do not use this guide for
-  it without a check in the handler.
-- A handler whose result depends on the order of messages can end with an old value over a newer one. Use the
-  simple way for it.
-
-## 3. Remove the replay consumer
-
-When the second consumer has reached its end, remove the `@Consumer` annotation, or put back the one the class had.
-
-## Test it
-
-Use the asynchronous fixture; the synchronous one gives each message to its handlers directly and reads nothing
-again. Give an event, and expect its effect twice, or once when the effect is a document under an ID:
+Use the asynchronous fixture, with a time before `REPLAY_UNTIL`. Both consumers get the event; the view must be right:
 
 ```java
 TestFixture.createAsync(new CustomerIndex())
@@ -62,8 +50,12 @@ TestFixture.createAsync(new CustomerIndex())
         .expectResult(result -> result.size() == 1);
 ```
 
+## 4. Deploy, and remove the replay consumer
+
+Deploy the application. When the view is complete, remove the annotation and the constant.
+
 ## See also
 
-- `/docs/sdk/manuals/consumers`: a new name and `minIndex = 0`, the simple way.
-- `/docs/sdk/guides/move-handler-between-consumers`: move a handler at a fixed index.
-- `/docs/sdk/guides/migrate-document-collection`: store documents again in a new shape.
+- `/docs/sdk/manuals/consumers`: consumers, and the replay with a new name.
+- `/docs/sdk/deep-dives/replaying-and-moving-handlers`: what to consider before a replay, and a class with its own
+  consumer.

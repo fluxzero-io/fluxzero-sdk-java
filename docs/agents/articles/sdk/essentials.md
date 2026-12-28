@@ -280,7 +280,7 @@ does ask for one.
 | Let a new handler process existing messages, or replay an existing handler | `/docs/sdk/manuals/consumers` |
 | Repair earlier failures within a fixed range | `/docs/sdk/guides/repair-failed-messages` |
 | Choose what happens when a handler fails | `/docs/sdk/manuals/consumers` |
-| Split a consumer, or merge two consumers | `/docs/sdk/guides/move-handler-between-consumers` |
+| Move a handler to another consumer | `/docs/sdk/guides/move-handler-between-consumers` |
 | Replay old messages without delaying new ones | `/docs/sdk/guides/replay-while-live` |
 | Intercept messages | `/docs/sdk/manuals/interceptors` |
 | Add a custom handler parameter | `/docs/sdk/manuals/parameters` |

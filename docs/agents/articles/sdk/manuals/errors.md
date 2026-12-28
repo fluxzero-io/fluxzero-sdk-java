@@ -63,13 +63,24 @@ exception.
 
 ## Repair earlier failures
 
-After fixing the cause, run a temporary error consumer over a fixed historical range. Filter by the original
-payload, message type and failing consumer. Wait for the repaired operation to finish. Keep new failures outside
-the range so a failed repair cannot feed itself.
+After fixing the cause, a temporary consumer of the error log can do the failed work again. The steps are in
+`/docs/sdk/guides/repair-failed-messages`. The parts of that handler have these reasons:
 
-Follow `/docs/sdk/guides/repair-failed-messages` for that procedure. For a temporary failure during ordinary
-processing, use the built-in retry policy on the original consumer; see `/docs/sdk/tracking/error-policy`.
-Do not implement retry by immediately resending every message from an unbounded error consumer.
+| Part | Reason |
+| --- | --- |
+| A new consumer name | A name that was used before has a stored position and can skip the period |
+| `minIndex` and `maxIndexExclusive` before the start of the repair | A repair that fails gives a new error outside the period, so it does not repeat itself |
+| `consumer` in `@Trigger` | Only the errors of the handler that failed; the same event can also have failed elsewhere |
+| A `Throwable` parameter | Leaves out ordinary log lines, which can have the same trigger |
+| `sendCommandAndWait` | A new failure is reported as an error of the repair consumer |
+| Only the failed work, not the event again | Publishing the event again reaches every other handler too |
+
+Leave the error handler of the repair consumer as it is: a failed repair is reported and the next one goes on. An
+asynchronous fixture can test which errors the handler gets, not from which position a running application reads them.
+
+For a temporary failure during ordinary processing, use the built-in retry policy on the original consumer; see
+`/docs/sdk/tracking/error-policy`. Do not implement retry by immediately resending every message from an unbounded
+error consumer.
 
 ## Edge cases
 

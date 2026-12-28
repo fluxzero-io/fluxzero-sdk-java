@@ -3,20 +3,10 @@
 This guide shows how to change a class whose data is already stored. Use it when a field of a command, event,
 document or Model is renamed, moved, or gets another type.
 
-Fluxzero never rewrites a stored message. An upcaster brings the old JSON to the current shape each time it is read,
-so the rest of the application only sees the new class.
-
 The example is a command `AddProduct` with a price that was a number. Now the price also has a currency.
 
-## Changes that need an upcaster
-
-| The change | What to do |
-| --- | --- |
-| The application has never run in production | Change the class; there is no old data |
-| A new field that may be `null`, or a field that is gone | Nothing |
-| A field is renamed, moved, or gets another type | The steps below |
-| A value of an enum is renamed or gone | The steps below; otherwise the old value cannot be read |
-| Only the name or the package of the class changes | A type alias; see `/docs/sdk/serialization/type-aliases` |
+If the application has never run in production, only change the class. For another change, such as a new field, another
+class name or a message that is split, first look in the table of `/docs/sdk/manuals/versioning`.
 
 ## 1. Raise the revision
 
@@ -30,8 +20,7 @@ public record AddProduct(@NotNull ProductId productId, @NotNull String name, @No
 }
 ```
 
-A class without `@Revision` has revision 0. Do not forget this step: without it new data is stored as revision 0 as
-well, and the upcaster also changes the new data.
+A class without `@Revision` has revision 0. Without this step the upcaster also changes new data.
 
 ## 2. Write the upcaster
 
@@ -47,14 +36,12 @@ public class AddProductUpcaster {
 }
 ```
 
-`type` and `revision` are those of the stored data. The result has the next revision.
+1. Give `type` and `revision` the values of the stored data.
+2. Carry over every old value. Fill in a fixed value, such as `EUR`, only when it was true for all old data.
+3. Use only the JSON that comes in. Do not query, send a message or read the clock.
 
-- Carry over every old value. Fill in a fixed value, such as `EUR`, only when it was true for all old data.
-- Use only the JSON that comes in. Do not query, send a message or read the clock: the upcaster runs again at each
-  read and must always give the same result.
-- A later change gets its own method, with `revision = 1`. Data of revision 0 then goes through both.
-- An upcaster in production usually stays as it is. Changing it is right when it has a bug, and removing it when its
-  result is no longer needed.
+If the class changes again later, or a shipped upcaster has a bug, see "Edge cases" in
+`/docs/sdk/manuals/versioning`.
 
 ## 3. Test with old data
 
@@ -89,21 +76,19 @@ void aProductIsMadeFromAnOldCommand() {
 }
 ```
 
-## 4. Check the other stored types
+## 4. Change the other stored types
 
-An upcaster works on one stored type. Look for each stored type that has the changed field:
+Look for each stored type that has the changed field, and give each a revision and an upcaster. One method can serve
+several types:
 
-- **Another command or event with a `Money`.** Give it a new revision too. One method can serve several types:
+```java
+@Upcast(type = "com.example.shop.catalog.api.AddProduct", revision = 0)
+@Upcast(type = "com.example.shop.catalog.api.ChangePrice", revision = 0)
+ObjectNode priceWithCurrency(ObjectNode json) { ... }
+```
 
-  ```java
-  @Upcast(type = "com.example.shop.catalog.api.AddProduct", revision = 0)
-  @Upcast(type = "com.example.shop.catalog.api.ChangePrice", revision = 0)
-  ObjectNode priceWithCurrency(ObjectNode json) { ... }
-  ```
-
-- **The Model or a document.** When its own shape changes and it can be searched, it needs a revision and an upcaster
-  as well. A search still looks at the old shape until the document is stored again; see
-  `/docs/sdk/guides/migrate-document-collection` and, for a Model, `/docs/sdk/models/migration-testing`.
+If a Model or a document with the field can be searched, also store it again; see
+`/docs/sdk/guides/migrate-document-collection` and, for a Model, `/docs/sdk/models/migration-testing`.
 
 ## See also
 

@@ -14,6 +14,7 @@ This article has the less common forms of a web endpoint. Start with `/docs/sdk/
 | Let the caller download a file | A `WebResponse` with a content type and a `Content-Disposition` header |
 | Refuse JSON with unknown fields, or with a field that occurs twice | `bodyBinding = BodyBinding.EXACT` or `STRICT` |
 | Refuse a body that is too large | `maxBodyBytes` |
+| Receive a call from another system | See "Webhooks" |
 
 ## Paths
 
@@ -116,6 +117,32 @@ OrderId place(OrderDetails details) {
 A body above `maxBodyBytes` gives a 413. Use `EXACT` for a caller that must notice its own mistakes, such as another
 system. For the application's own screens the default is enough.
 
+## Webhooks
+
+A webhook is a call from another system. The steps are in `/docs/sdk/guides/receive-webhooks`.
+
+**The body as it was sent.** A `String body` parameter has the exact text, with its spaces. A signature must be checked
+over that text, not over an object made from it.
+
+**A webhook with the ID of a Model.** No process is needed. The endpoint sends the command itself:
+
+```java
+Fluxzero.sendCommandAndWait(new Message(new MarkInvoicePaid(invoiceId, reference)).addUser(Sender.system));
+```
+
+The request has no user, so a command that requires one is refused. Give the system user with it, and do not open the
+command with `@NoUserRequired`. A failure reaches the caller as an error status, such as a 404 for an unknown invoice,
+and the caller delivers again later.
+
+**A second delivery.** Other systems may deliver the same thing twice. Do not refuse it: the caller would keep sending
+it. An `@Apply` that gives the same state again, such as `invoice.withPaymentId(reference)`, changes nothing and
+publishes no event. A process that is finished is deleted, so a second delivery reaches no instance and the caller gets
+a success status. The same holds for a reference that no process knows.
+
+**A failure after the answer.** When the endpoint publishes an event, the caller has its success status before a process
+handles it. Let the process wait for its command with `sendCommandAndWait`: when that fails, the process is not deleted
+and a later delivery reaches it again. For repairing it, see `/docs/sdk/manuals/errors`.
+
 ## Edge cases
 
 - **An empty body.** With the default, the parameter is `null` and the method is called. Put `@NotNull` on the
@@ -135,5 +162,4 @@ system. For the application's own screens the default is enough.
 ## More
 
 The Javadoc of `HandleWeb` and `BodyBinding` has the exact contract. Static files are in
-`/docs/sdk/manuals/serve-static`, and a call from another system with a signature is in
-`/docs/sdk/guides/receive-webhooks`.
+`/docs/sdk/manuals/serve-static`.

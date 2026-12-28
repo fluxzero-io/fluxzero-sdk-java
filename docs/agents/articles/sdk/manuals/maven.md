@@ -98,7 +98,7 @@ Fluxzero artifacts and plugins come from the Fluxzero repository:
 | --- | --- |
 | Use a Maven of the machine | `./mvnw`; keep `mvnw`, `mvnw.cmd` and `.mvn/wrapper` in the project |
 | Give a Fluxzero artifact its own version | The BOM |
-| Add `test-server` or `proxy` and a main class in the tests to run locally | The local environment; see `/docs/sdk/guides/run-and-test-locally` |
+| Add `test-server` or `proxy` and a main class in the tests to run locally | The local environment; see `/docs/sdk/manuals/local-environment` |
 | Put a token or password in the POM | Maven settings or environment variables |
 | Ignore warnings about the model of the POM | Fix them; pin the version of every plugin you declare |
 

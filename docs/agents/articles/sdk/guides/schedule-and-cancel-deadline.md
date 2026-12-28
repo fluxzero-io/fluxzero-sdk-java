@@ -1,12 +1,11 @@
 # Schedule and cancel a deadline
 
-Use `@Deadline` on the Model that the deadline belongs to. The method states what should happen and when, given the
-Model's current state. Fluxzero schedules, moves and cancels the work whenever a Model change alters that answer.
-There is no schedule call and no cancel call in your code.
+This guide shows how to let something happen at a later moment, unless a Model changes before that. The example is a
+booking hold that expires unless it is confirmed.
 
-## Declare the deadline
+If the work does not follow from the state of a Model, choose another way in `/docs/sdk/manuals/scheduling`.
 
-A booking hold expires unless it is confirmed first.
+## 1. Declare the deadline on the Model
 
 ```java
 @Model
@@ -18,10 +17,19 @@ public record BookingHold(@EntityId HoldId holdId, Instant expiresAt, boolean co
 }
 ```
 
-The payload is sent as a command at `expiresAt`. Handle it like any other command:
+Return `null` for every state in which nothing must happen. Do not schedule or cancel anything yourself: Fluxzero sets,
+moves or cancels the deadline when the Model changes.
+
+If the delay is fixed, or the Model needs more than one deadline, see "Deadline options" in
+`/docs/sdk/manuals/scheduling`. If the time depends on a parent or a cron expression, see
+`/docs/sdk/deep-dives/scheduling`.
+
+## 2. Handle the command
+
+The payload arrives as a command at `expiresAt`:
 
 ```java
-public record ExpireBookingHold(HoldId holdId) {
+public record ExpireBookingHold(@NotNull HoldId holdId) {
     @AssertLegal
     void assertNotConfirmed(BookingHold hold) {
         if (hold.confirmed()) {
@@ -36,61 +44,39 @@ public record ExpireBookingHold(HoldId holdId) {
 }
 ```
 
-The rule is needed. A confirmation cancels the deadline, but a command that was already sent at that moment still
-arrives, and without the rule it would expire a confirmed hold.
+Always add the rule, although a confirmation cancels the deadline. The command can still come for a confirmed hold:
 
-## Changes that update the schedule
+- The confirmation came just too late: the command was sent a moment before.
+- Someone else sent the command, such as an administrator or another handler, without a schedule.
 
-| Model change | Effect |
-| --- | --- |
-| The hold is created | The deadline is scheduled |
-| `expiresAt` changes while it is still in the future | The deadline moves |
-| `confirmed` becomes `true`, so the method returns `null` | The deadline is cancelled |
-| The hold is deleted | The deadline is cancelled |
-| Any other field changes | Nothing |
-
-## Deadlines with a fixed delay
-
-Return the payload and put the timing on the annotation. The delay counts from the change that first produced the
-payload.
+## 3. Test the deadline
 
 ```java
-@Deadline(value = "warning", delay = 1, timeUnit = TimeUnit.HOURS)
-WarnBookingHold warning() {
-    return confirmed ? null : new WarnBookingHold(holdId);
+final TestFixture fixture = TestFixture.create()
+        .atFixedTime(Instant.parse("2027-01-15T08:00:00Z"))
+        .givenCommands("/booking/place-hold.json"); // expires at 08:15
+
+@Test
+void anOpenHoldExpires() {
+    fixture.whenTimeElapses(Duration.ofMinutes(15))
+            .expectEvents("/booking/expire-hold.json");
+}
+
+@Test
+void aConfirmationCancelsTheDeadline() {
+    fixture.whenCommand("/booking/confirm-hold.json")
+            .expectNoSchedules();
+}
+
+@Test
+void aConfirmedHoldCannotExpire() {
+    fixture.givenCommands("/booking/confirm-hold.json")
+            .whenCommand("/booking/expire-hold.json")
+            .expectExceptionalResult(BookingErrors.alreadyConfirmed);
 }
 ```
 
-Give each deadline on a Model its own name, such as `"warning"` here. `cron` works the same way and fires once, at
-the first match.
+## See also
 
-## Test it
-
-```java
-TestFixture.create()
-        .atFixedTime(start)
-        .givenCommands("/booking/place-hold.json")
-        .whenCommand("/booking/confirm-hold.json")
-        .expectOnlyActiveScheduledCommands();
-```
-
-The place-hold fixture gives `expiresAt` fifteen minutes after `start`. Also send `"/booking/expire-hold.json"`
-after confirmation and expect `BookingErrors.alreadyConfirmed` and no events.
-
-Assert the complete set of active scheduled commands after creation, after a change and after cancellation. Use
-`whenTimeElapses(...)` to prove that the command arrives.
-
-## Notes
-
-- The method must be pure: derive the time from Model state, not from the clock.
-- Give the deadline command an `@AssertLegal` rule for the state it needs, as above. Fluxzero does not check that
-  for you.
-- A deadline whose time has passed is not rescheduled by a later change. Return `null` first and a payload later to
-  start a new one.
-
-## Schedules without a Model
-
-Use `Fluxzero.scheduleCommand(command, scheduleId, deadline)` and `Fluxzero.cancelSchedule(scheduleId)`, with a
-stable schedule ID. For recurring work, put `@Periodic` on the payload. See `/docs/sdk/manuals/scheduling`.
-
-More options of `@Deadline`: `/docs/sdk/deep-dives/scheduling`.
+- `/docs/sdk/manuals/scheduling`: when a deadline is set, moved or cancelled, and the other kinds of delayed work.
+- `/docs/sdk/deep-dives/scheduling`: the less common options.

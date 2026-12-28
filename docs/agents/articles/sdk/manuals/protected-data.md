@@ -115,4 +115,5 @@ import io.fluxzero.sdk.publishing.dataprotection.ProtectData;
 ## More
 
 `/docs/sdk/validation/protected-data` describes what happens when a value is missing, and erasing a Model with
-its personal data is in `/docs/sdk/guides/erase-personal-data`.
+its personal data is in `/docs/sdk/guides/erase-personal-data`. What a deletion erases and what it leaves is in
+`/docs/sdk/deep-dives/protected-data`.

@@ -137,5 +137,4 @@ constant, so write the number down.
 ## More
 
 The Javadoc of `Consumer` lists every setting, that of `ErrorHandler` the contract of an error handler. Moving a
-handler is in `/docs/sdk/guides/move-handler-between-consumers`, handling the past again next to new messages in
-`/docs/sdk/guides/replay-while-live`.
+handler and handling the past again are in `/docs/sdk/deep-dives/replaying-and-moving-handlers`.

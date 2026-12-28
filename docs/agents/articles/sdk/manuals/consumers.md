@@ -70,7 +70,7 @@ can be repaired later; see `/docs/sdk/manuals/errors`.
   and misses what was not handled under the old name.
 - **Handling the past again repeats the effects.** A handler that sends mail or calls another party does that
   again for old messages. A mutable view also needs a safe writer: an old write can overwrite newer state.
-  See `/docs/sdk/guides/replay-while-live` for when two consumers are suitable; external effects must be safe to repeat.
+  See `/docs/sdk/deep-dives/replaying-and-moving-handlers` for which handlers can be replayed.
 - **Order with more threads.** Messages with the same routing key, such as the commands and events of one Model,
   are handled in order. Messages about different things are not.
 - **In a test.** Use `TestFixture.createAsync` to test what a consumer does. `TestFixture.create` gives each message to
@@ -101,4 +101,5 @@ import io.fluxzero.sdk.tracking.handling.HandleEvent;
 `/docs/sdk/deep-dives/consumers` has how the work is divided over threads, another order, a returned future, an error
 handler of your own and a part of the log. Moving a handler to another consumer without missing a message is in
 `/docs/sdk/guides/move-handler-between-consumers`, and handling the past again while new messages go on in
-`/docs/sdk/guides/replay-while-live`. All settings of a consumer are in the Javadoc of `Consumer`.
+`/docs/sdk/guides/replay-while-live`; what to consider for both is in
+`/docs/sdk/deep-dives/replaying-and-moving-handlers`. All settings of a consumer are in the Javadoc of `Consumer`.

@@ -11,6 +11,7 @@ This article has the less common ways to store, read and delete documents in a c
 | Need | Use |
 | --- | --- |
 | Store and delete many documents together | `Fluxzero.bulkUpdate("release-notes")` |
+| Move documents to another collection | `move(...)` at the end of a search |
 | Delete the documents that a search finds | `delete()` at the end of the search |
 | Let old documents disappear by themselves | `retention` in `@Searchable` |
 | Find documents by a period | `timestampPath` and `endPath`, with `since`, `before` or `inPeriod` |
@@ -47,6 +48,27 @@ public class ReleaseNoteCleanup {
 
 Several documents by their IDs: `Fluxzero.getDocuments(ids, ReleaseNote.class)`. A document that does not exist is
 left out, and the order is not the order of the IDs.
+
+## Move documents to another collection
+
+```java
+public class ReleaseNoteArchiving {
+    @HandleCommand
+    void handle(ArchiveReleaseNotes command) {
+        Fluxzero.search("release-notes").match("ARCHIVED", "status").move("release-archive");
+    }
+}
+```
+
+Only the documents that match are moved; without a condition the whole collection. No `join()` is needed: the consumer
+waits for the move before it counts the command as done.
+
+- One document by its ID:
+  `Fluxzero.get().documentStore().moveDocument(buildId, "release-notes", "release-archive")`.
+- A search by class looks in the collection that `@Searchable` names. When the whole collection gets another name,
+  change `@Searchable` in the same release.
+- A `@HandleDocument` handler of the target collection gets the moved documents, as if they were stored there.
+- Test a move through the queries: the one that reads the target collection finds the document, the other does not.
 
 ## Retention
 
@@ -115,9 +137,15 @@ Prefer a field in the class; metadata is for what the class cannot have.
   them. For work that must see every change, handle the event that led to it.
 - **A deletion is not seen.** The method is not called for a document that is deleted.
 - **A returned document is stored only when its `@Revision` is higher** than that of the stored one. This is meant for
-  a new shape of the class; see `/docs/sdk/guides/migrate-document-collection`. With the same revision nothing changes.
+  a new shape of the class; see `/docs/sdk/guides/migrate-document-collection`. With the same revision nothing changes,
+  so a handler that stores documents again does nothing for new documents.
+- **A search looks at the stored shape.** An upcaster lets a document be read in the new shape, but a search on a new
+  field finds it only after it is stored again.
 - **Returning `null` deletes the document**, when the return type of the method is the type of the document. A `void`
   method changes nothing.
+
+- **In a test** only `TestFixture.createAsync(...)` gives a handler the documents that were stored before it was
+  registered.
 
 ## Do not
 
@@ -130,7 +158,7 @@ Prefer a field in the class; metadata is for what the class cannot have.
 
 ## More
 
-The Javadoc of `IndexOperation`, `BulkUpdateBuilder` and `Searchable` lists every option. Moving documents is in
-`/docs/sdk/guides/migrate-document-collection`, maintenance on a running application in
+The Javadoc of `IndexOperation`, `BulkUpdateBuilder` and `Searchable` lists every option. A new shape for stored
+documents is in `/docs/sdk/guides/migrate-document-collection`, maintenance on a running application in
 `/docs/sdk/operations/search-maintenance`, and searching in `/docs/sdk/deep-dives/search`. For the rare case that needs
 a plain value by key there is a key-value store, `Fluxzero.keyValueStore()`.

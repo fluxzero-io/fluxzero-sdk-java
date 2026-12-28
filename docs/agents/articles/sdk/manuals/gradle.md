@@ -90,7 +90,7 @@ pluginManagement {
 | Use a Gradle of the machine | `./gradlew` |
 | Keep a `pom.xml` next to the Gradle build | One build tool |
 | Add `mavenLocal()` | Only while developing the SDK or a plugin itself |
-| Add a task that starts a test server to run locally | The local environment; see `/docs/sdk/guides/run-and-test-locally` |
+| Add a task that starts a test server to run locally | The local environment; see `/docs/sdk/manuals/local-environment` |
 
 ## More
 

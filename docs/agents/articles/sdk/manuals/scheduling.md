@@ -52,14 +52,15 @@ the Model and does the rest:
 | --- | --- |
 | A payload, where there was none | The deadline is set: the payload is sent as a command after the delay |
 | The same payload as before | Nothing; the deadline keeps its original time |
+| Another payload or time, before the time has come | The deadline is replaced |
 | `null` | The deadline is cancelled |
 
 So nothing is scheduled or cancelled by hand. Placing the order sets the deadline; paying it makes the method
 return `null`, which cancels it. When the time comes, `ExpireOrder` arrives as an ordinary command, with its own
 `@Apply` and rules. It is sent as the system user.
 
-Cancelling a deadline cannot recall a command that is already delivered. The command keeps its `@AssertLegal`
-rule, so a paid order cannot be cancelled by a delayed expiry.
+The command keeps its `@AssertLegal` rule. A cancellation can come just too late, when the command was already sent, and
+someone else, such as an administrator, can send the command without a schedule.
 
 The method only reads the Model. It does not send, load or look at the clock.
 
@@ -68,7 +69,7 @@ The method only reads the Model. It does not send, load or look at the clock.
 | Need | Use |
 | --- | --- |
 | A moment that depends on the Model, such as a date in it | Return a `Schedule` with that time instead of a payload |
-| More than one deadline on a Model | A method and a name for each: `@Deadline("expire")`, `@Deadline("remind")`. The name tells them apart when the Model changes; two without a name stop the application at start |
+| More than one deadline on a Model | A method and a name for each: `@Deadline("expire")`, `@Deadline("remind")`. The name only has to be unique within the Model; Fluxzero adds the ID of the Model itself. Two without a name stop the application at start |
 | A cron expression, a parent or the children in the decision | See `/docs/sdk/deep-dives/scheduling` |
 
 ## Periodic work
@@ -140,7 +141,7 @@ not come after the change that cancels it.
 | Schedule in `@Apply` | `@Deadline`; `@Apply` only returns the new state |
 | Cancel a deadline by hand when the state changes | Let the deadline method return `null` for that state |
 | Handle the payload of a deadline with `@HandleSchedule` | `@Apply` in the payload; it arrives as a command |
-| Leave the deadline's command without a rule for the state it needs | `@AssertLegal` in the command, such as "not paid yet". A deadline is cancelled when the Model changes, but one that was already sent still arrives |
+| Leave the deadline's command without a rule for the state it needs | `@AssertLegal` in the command, such as "not paid yet". A deadline is cancelled when the Model changes, but one that was just sent still arrives, and others can send the command too |
 | Use a thread, a timer or `sleep` | One of the ways above |
 | Read the clock in a deadline method | `delay`, `cron` or a `Schedule` with a time from the Model |
 

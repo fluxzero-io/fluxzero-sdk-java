@@ -103,7 +103,7 @@ With `deleteOnParentDeletion = false` the field of the child keeps the ID of the
 `parentModel(Product.class)` is empty. To clear the field, send a command that changes the child.
 
 This option counts when `@Apply` returns `null`. Erasing data for good with `ModelDeletionCascade.DESCENDANTS` takes
-every child, also the ones with `deleteOnParentDeletion = false`; see `/docs/sdk/guides/erase-personal-data`.
+every child, also the ones with `deleteOnParentDeletion = false`; see `/docs/sdk/deep-dives/protected-data`.
 
 ## Other options
 
