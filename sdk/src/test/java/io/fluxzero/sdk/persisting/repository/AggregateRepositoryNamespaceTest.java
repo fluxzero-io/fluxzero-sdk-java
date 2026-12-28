@@ -21,8 +21,10 @@ import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.modeling.Aggregate;
+import io.fluxzero.sdk.modeling.AnnotatedEntityHolder;
 import io.fluxzero.sdk.modeling.Entity;
 import io.fluxzero.sdk.modeling.EntityId;
+import io.fluxzero.sdk.modeling.Member;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.Invocation;
@@ -32,6 +34,7 @@ import org.junit.jupiter.api.function.Executable;
 import java.lang.reflect.Field;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -71,6 +74,25 @@ class AggregateRepositoryNamespaceTest {
 
         assertEventually(() -> assertEquals(
                 "external value", repository.load("shared", NamespacedAggregate.class).get().value()));
+    }
+
+    /** The tracker of the repository uses the same thread for all events, so what one of them leaves is never released. */
+    @Test
+    void anEventOfAnotherApplicationLeavesNothingBehindInTheThreadOfTheTracker() throws Exception {
+        var fluxzero = TestFixture.create().getFluxzero();
+        fluxzero.apply(fc -> {
+            var repository = (CachingAggregateRepository) fc.aggregateRepository();
+            repository.load("box", Box.class).assertAndApply(new CreateBox("box", List.of(new Lid("a", 1), new Lid("b", 1))));
+            fc.cache().clear();
+            repository.load("box", Box.class);
+            SerializedMessage event = foreignEvent(fc, new PaintLid("box", "b", 2), "box", Box.class, 1L);
+            event.setIndex(Long.MAX_VALUE);
+            repository.handleEvents(List.of(event));
+            assertEquals(new Lid("b", 2), repository.load("box", Box.class).get().lids().getLast());
+            assertEquals(Map.of(), AnnotatedEntityHolder.snapshotLoadingEntityCache());
+            assertEquals(Map.of(), AnnotatedEntityHolder.snapshotLoadingRouteValuesCache());
+            return null;
+        });
     }
 
     @Test
@@ -135,15 +157,22 @@ class AggregateRepositoryNamespaceTest {
     private static void storeForeignEvent(Fluxzero fluxzero, String namespace, ChangeValue event,
                                           long sequenceNumber) throws Exception {
         String aggregateId = event.aggregateId();
-        SerializedMessage serializedMessage = new Message(event, Metadata.of(
-                Entity.AGGREGATE_ID_METADATA_KEY, aggregateId,
-                Entity.AGGREGATE_TYPE_METADATA_KEY, NamespacedAggregate.class.getName(),
-                Entity.AGGREGATE_SN_METADATA_KEY, Long.toString(sequenceNumber)))
-                .serialize(fluxzero.serializer());
-        serializedMessage.setSource("foreign-client");
-        serializedMessage.setSegment(ConsistentHashing.computeSegment(aggregateId));
+        SerializedMessage serializedMessage =
+                foreignEvent(fluxzero, event, aggregateId, NamespacedAggregate.class, sequenceNumber);
         fluxzero.client().forNamespace(namespace).getEventStoreClient()
                 .storeEvents(aggregateId, List.of(serializedMessage), false).get();
+    }
+
+    private static SerializedMessage foreignEvent(Fluxzero fluxzero, Object event, String aggregateId, Class<?> type,
+                                                  long sequenceNumber) {
+        SerializedMessage result = new Message(event, Metadata.of(
+                Entity.AGGREGATE_ID_METADATA_KEY, aggregateId,
+                Entity.AGGREGATE_TYPE_METADATA_KEY, type.getName(),
+                Entity.AGGREGATE_SN_METADATA_KEY, Long.toString(sequenceNumber)))
+                .serialize(fluxzero.serializer());
+        result.setSource("foreign-client");
+        result.setSegment(ConsistentHashing.computeSegment(aggregateId));
+        return result;
     }
 
     private static void assertEventually(Executable assertion) throws Throwable {
@@ -171,6 +200,27 @@ class AggregateRepositoryNamespaceTest {
     }
 
     record ChangeValue(String aggregateId, String value) {
+    }
+
+    @Aggregate
+    record Box(@EntityId String boxId, @Member List<Lid> lids) {
+    }
+
+    record Lid(@EntityId String lidId, int color) {
+    }
+
+    record CreateBox(String boxId, List<Lid> lids) {
+        @Apply
+        Box apply() {
+            return new Box(boxId, lids);
+        }
+    }
+
+    record PaintLid(String boxId, String lidId, int color) {
+        @Apply
+        Lid apply(Lid lid) {
+            return new Lid(lidId, color);
+        }
     }
 
     @Aggregate(cached = false)
