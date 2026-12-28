@@ -858,7 +858,7 @@ class DefaultModelRepositoryTest {
                     failure.getCause().getMessage()
                             .matches(
                                     "Model 'document-inventory-gap' cannot be reconstructed at state index \\d+ "
-                                    + "because its stored history is incomplete"));
+                                    + "because its stored history is incomplete: a change was stored without an event.*"));
             assertFalse(
                     fluxzero.modelRepository()
                             .load(orderId).isPresent());

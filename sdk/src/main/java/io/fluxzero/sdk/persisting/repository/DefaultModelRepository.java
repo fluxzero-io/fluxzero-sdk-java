@@ -2316,10 +2316,11 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             // Bypass both historical handler boundaries and uncommitted batch overlays.
             // This fails if the document is missing and the stored history is incomplete.
             Entity<?> current = loadDurable(modelId, modelType, ModelReadBoundary.at(expected.getStateIndex()), null).entity();
-            if (current.isEmpty() || !expected.equals(
+            if (!expected.equals(
                     replayCursor.loadHeads(List.of(modelId), ModelReadBoundary.current()).heads().get(modelId))) { continue; }
+            if (current.isEmpty()) { return; }
             var old = source.getDocument();
-            boolean sameHead = old != null && expected.equals(source.getModelHead());
+            boolean sameHead = old != null && ModelReplayCursor.sameRevision(expected, source.getModelHead(), true);
             Instant begin = parseTimeProperty(settings.timestampPath().isBlank() ? null : settings.timestampPath(),
                     current.get(), false, () -> sameHead
                             ? old.getTimestamp() == null ? null : Instant.ofEpochMilli(old.getTimestamp()) : current.timestamp());
@@ -2372,7 +2373,15 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             ModelHeadState expected = observed.heads().get(modelId);
             ModelReplayCursor.DocumentVersion document;
             try {
-                document = loadDocumentUnchecked(modelId, modelType, metadata, false, true);
+                document = replayCursor.documentAt(expected, () -> {
+                    var read = loadDocumentUnchecked(modelId, modelType, metadata, false, true);
+                    if ((read.head() == null || read.head().isDeleted()) != read.entity().isEmpty()) {
+                        throw new EventSourcingException(
+                                "Current-state read for Model '%s' (%s) found a document inconsistent with its Model head"
+                                        .formatted(modelId, modelType.getName()));
+                    }
+                    return read;
+                });
             } catch (RuntimeException failure) {
                 if (failure instanceof ModelReadException contextual) { throw contextual; }
                 throw new EventSourcingException(
@@ -2381,11 +2390,6 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                                 .formatted(modelId, modelType.getName()), failure);
             }
             if (Objects.equals(expected, document.head())) {
-                if ((expected == null || expected.isDeleted()) != document.entity().isEmpty()) {
-                    throw new EventSourcingException(
-                            "Current-state read for Model '%s' (%s) found a document inconsistent with its Model head"
-                                    .formatted(modelId, modelType.getName()));
-                }
                 return new ModelState<>(modelId, modelType, modelType.cast(document.entity().get()),
                                         expected, observed.stateIndex());
             }
@@ -3163,6 +3167,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 Instant stateTime = event == null ? message.getTimestamp() : Instant.ofEpochMilli(event.getTimestamp());
                 List<ModelCommitTarget> targets = new ArrayList<>(committedTransitions.size());
                 for (Change transition : committedTransitions) {
+                    // An event that is not published has nothing to tell about a Model that it does not change.
+                    if (!publishEvent && !transition.storeEvent() && !transition.updateState()) { continue; }
                     ModelCommitTarget target = target(
                             transition, message, nextSequences,
                             cascadeRoots.contains(transition.modelId()),
@@ -3171,6 +3177,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     hasDocumentProjections |= target.getDocumentProjection() != null;
                     preparedChanges.put(target, transition);
                 }
+                if (targets.isEmpty()) { continue; }
                 if (event != null && event.getIndex() == null) {
                     Metadata reserved = DeadlineMetadata.strip(event.getMetadata())
                             .without(ModelEventMetadata.ALIAS_BINDINGS);
@@ -3903,10 +3910,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                             "A repository commit outcome requires an accepted result");
                 }
                 if (repeatsOtherCommit(accepted)) {
-                    if (!commit.isMigration()) {
-                        log.warn("Message {} was committed before with other changes. Nothing is stored for it now.",
-                                 commit.getCommitId());
-                    }
+                    log.warn("Message {} was committed before with other changes. Nothing is stored for it now.",
+                             commit.getCommitId());
                     return new Outcome(commit, changes, accepted, List.of(), existingEvent, eventCreationTime, eventCause);
                 }
                 if (commit.getSubsteps().size() != accepted.getUpdates().size()) {
@@ -3941,9 +3946,9 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
 
             /**
              * Whether this repeats a commit that changed other Models, so that nothing of this one was stored. A command
-             * that is delivered again can make other changes, because its first delivery changed the Models. When a
-             * migration reads the deletion of a parent again, that parent can have other children than it had then. Any
-             * other Model that is missing was never migrated, for example because its type was added later.
+             * that is delivered again can make other changes, because its first delivery changed the Models. A migration
+             * that reads an event again can also find that it changes other Models than it did then. It stops if one of
+             * those does not exist yet, because the type of that Model may have been added after the first time.
              */
             private boolean repeatsOtherCommit(CommitModelsResult accepted) {
                 if (!accepted.isDuplicate()) { return false; }
@@ -3955,19 +3960,18 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 if (!commit.isMigration()) { return true; }
                 Set<String> storedIds = stored.stream().flatMap(List::stream).collect(toSet());
                 List<String> missing = commit.getSubsteps().stream().flatMap(step -> step.getTargets().stream())
-                        .filter(target -> !changes.get(target).cascadedDeletion()).map(ModelCommitTarget::getModelId)
+                        .filter(target -> !changes.get(target).cascadedDeletion()
+                                          && changes.get(target).beforeSequenceNumber() < 0).map(ModelCommitTarget::getModelId)
                         .filter(id -> !storedIds.contains(id)).distinct().toList();
                 // The stored result no longer has the ID of an erased Model.
-                if (missing.size() <= storedIds.stream().filter(id -> id.startsWith("erased:")).count()) { return true; }
-                String message = ("Event %s was migrated before, for the Models %s. Nothing is stored now for the Models %s. "
-                                  + "To migrate more types, start a new migration of all of them.")
-                        .formatted(commit.getCommitId(), storedIds, missing);
-                // An ID that an apply generates is another one each time.
-                if (!requested.stream().map(List::size).toList().equals(stored.stream().map(List::size).toList())) {
-                    throw new IllegalStateException(message);
+                if (missing.size() <= storedIds.stream().filter(id -> id.startsWith("erased:")).count()
+                    // An ID that an apply generates is another one each time.
+                    || requested.stream().map(List::size).toList().equals(stored.stream().map(List::size).toList())) {
+                    return true;
                 }
-                log.warn(message);
-                return true;
+                throw new IllegalStateException(("Event %s was migrated before, for the Models %s. It did not create the "
+                                                 + "Models %s then. Run a new migration of all types into an empty target.")
+                        .formatted(commit.getCommitId(), storedIds, missing));
             }
 
             /**

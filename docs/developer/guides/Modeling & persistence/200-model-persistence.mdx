@@ -86,6 +86,7 @@ from the other Model. It is removed when you [erase](../../data-control-and-seri
 
 SDK and Runtime can be upgraded in either order. With a Runtime that does not store these values yet, and for events
 that were stored without one, reconstruction runs the `@Apply` again with the other Models as they were at that event.
+An update through a Graph is refused with such a Runtime if it uses Models that only the Graph identifies.
 
 ### Historical views
 
@@ -417,6 +418,12 @@ alias, navigates to a related Model, or loads several values together. Each miss
 at the same boundary. A complete reconstruction can also populate the same cache;
 older reads never replace a newer cached revision. The Graph keeps its selected snapshot for relationship
 navigation. This does not provide missing historical DOCUMENT values.
+
+The history of a `DOCUMENT` Model is incomplete once a change of it was stored without an event, such as a deletion
+together with its parent. Its current value stays available. An update of an event-sourced Model that also reads or
+changes such a Model fails with `stored history is incomplete`. Change the two Models with separate updates, or make
+both event-sourced.
+
 Historical-only reads do not start current-state tracking; retained values follow the configured cache's
 limits, eviction and clearing policy. Every new explicitly pinned root load still validates its selected head in storage.
 

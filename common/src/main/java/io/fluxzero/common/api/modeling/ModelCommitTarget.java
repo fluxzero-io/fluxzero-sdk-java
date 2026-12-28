@@ -141,4 +141,12 @@ public class ModelCommitTarget {
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     ModelOutcome outcome;
+
+    /**
+     * Whether this target adds a revision to its Model. Otherwise it only relates a published event to the Model, which
+     * keeps its current state and position, or remains absent.
+     */
+    public boolean changesModel() {
+        return storeEvent || updateState;
+    }
 }

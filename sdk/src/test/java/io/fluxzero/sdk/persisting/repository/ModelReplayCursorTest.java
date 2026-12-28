@@ -520,6 +520,55 @@ class ModelReplayCursorTest {
         }
     }
 
+    /** Older Runtimes reset the deletion of a head when an event without a change moves it. */
+    @ParameterizedTest
+    @ValueSource(longs = {-1L, 1L})
+    void aHeadThatLostItsDeletionStillGivesADeletedModel(long sequenceNumber) {
+        LocalEventStoreClient client = mock(LocalEventStoreClient.class);
+        when(client.getModelEvents(any())).thenAnswer(invocation -> new GetModelEventsResult(
+                invocation.<GetModelEvents>getArgument(0).getRequestId(), 42L, List.of(),
+                List.of(new ModelEventStream("cached", new ModelHeadState(
+                        "cached", CachedReplayModel.class.getSimpleName(), sequenceNumber, 5L, true, false), List.of()))));
+        try (DefaultCache cache = new DefaultCache()) {
+            if (sequenceNumber >= 0L) {
+                cache.put("cached", ImmutableModelRoot.<CachedReplayModel>builder().id("cached")
+                        .type(CachedReplayModel.class).stateIndex(0L).sequenceNumber(sequenceNumber).build());
+            }
+            ModelReplayCursor cursor = new ModelReplayCursor(client, mock(JacksonSerializer.class),
+                    mock(EntityHelper.class), new MutationPlan.Compiler(List.of()), cache, null, null, null);
+            var target = new MutationPlan.ResolvedModel(
+                    "cached", CachedReplayModel.class, MutationPlan.Access.READ_ONLY, List.of("id"));
+
+            // The second read continues from the first one, which is at the position of the head.
+            for (int read = 0; read < 2; read++) {
+                assertTrue(cursor.session().reconstruct(List.of(target), ModelReadBoundary.state(42L, false))
+                                   .entities().get("cached").isEmpty());
+            }
+        }
+    }
+
+    /** Older Runtimes move a head for an event without a change, so the Model was the same before that event. */
+    @Test
+    void theStateBeforeAnEventThatOnlyMovedTheHeadIsKept() {
+        LocalEventStoreClient client = mock(LocalEventStoreClient.class);
+        JacksonSerializer serializer = new JacksonSerializer();
+        when(client.getModelEvents(any())).thenAnswer(invocation -> {
+            GetModelEvents request = invocation.getArgument(0);
+            boolean moved = request.getBoundary().stateIndex() >= 5L;
+            boolean read = request.getRequests().getFirst().getLastSequenceNumber() >= 0L;
+            return new GetModelEventsResult(request.getRequestId(), moved ? 5L : 4L,
+                    read ? List.of() : List.of(new ModelEventPayload(1, new Message(new CachedCreated("cached")).serialize(serializer))),
+                    List.of(new ModelEventStream("cached", new ModelHeadState(
+                            "cached", CachedReplayModel.class.getSimpleName(), 0L, moved ? 5L : 1L, true, false),
+                            read ? List.of() : List.of(new ModelEventMembership(0L, 1L, 0L, "create", 0, null)))));
+        });
+        ModelReplayCursor cursor = new ModelReplayCursor(client, serializer, mock(EntityHelper.class),
+                new MutationPlan.Compiler(List.of()), NoOpCache.INSTANCE, null, null, null);
+
+        assertEquals(new CachedReplayModel("cached"), cursor.graphValue(
+                "cached", CachedReplayModel.class, ModelReadBoundary.at(5L).asBefore(), null, true).entity().get());
+    }
+
     @Test
     void suffixPagingDoesNotMutateCallerCursorsOrPublishedHeads() {
         LocalEventStoreClient client = mock(LocalEventStoreClient.class);
@@ -981,7 +1030,7 @@ class ModelReplayCursorTest {
 
         assertEquals(boundary, context.readStateIndex());
         assertEquals(value, context.entity(modelId).get());
-        verify(client, times(2)).getModelEvents(any());
+        verify(client).getModelEvents(any());
         verify(documentReader, times(2)).load(
                 modelId, CurrentDocument.class, false);
         verify(client).trackModelUpdates(any());

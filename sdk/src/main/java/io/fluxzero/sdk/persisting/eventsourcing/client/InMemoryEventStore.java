@@ -191,9 +191,7 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
     private final Map<String, List<SerializedMessage>> appliedEvents = new ConcurrentHashMap<>();
     private final Map<String, Map<String, String>> relationships = new ConcurrentHashMap<>();
     private final Map<String, CommitModelsResult> modelCommits = new ConcurrentHashMap<>();
-    @Override
-    public boolean supportsModelEventEffects() { return true; }
-
+    /** The first and last state of a migrated event that also deleted other Models. */
     private final Map<Long, List<Long>> migrationEventBoundaries = new HashMap<>();
     private final Map<Long, Long> modelStateIndicesByEventIndex =
             new ConcurrentHashMap<>();
@@ -206,6 +204,8 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
             new AtomicLong();
     private final Map<String, ModelStreamHead> modelHeads = new ConcurrentHashMap<>();
     private final Map<String, List<ModelStreamHead>> modelHeadHistory = new ConcurrentHashMap<>();
+    /** The types of Models that were absent when an event referred to them. */
+    private final Map<String, String> absentModelTypes = new ConcurrentHashMap<>();
     private final Map<String, List<ModelStreamMembership>> modelStreams = new ConcurrentHashMap<>();
     private final Map<String, String> modelAliases = new ConcurrentHashMap<>();
     private final Map<String, ModelGraphProjectionConfiguration> modelGraphProjections =
@@ -580,6 +580,12 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                                 eventIndex, substep.getEvent());
                 for (ModelCommitTarget target : substep.getTargets()) {
                     ModelStreamHead head = assignedHeads.get(headIndex++);
+                    if (!target.changesModel()) {
+                        if (head == null && target.getModelType() != null) {
+                            absentModelTypes.put(target.getModelId(), target.getModelType());
+                        }
+                        continue;
+                    }
                     modelHeads.put(target.getModelId(), head);
                     if (target.isDelete()) {
                         invalidateScheduleParent(target.getModelId(), stateIndex);
@@ -1264,6 +1270,7 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
             }
             selected.forEach(modelHeads::remove);
             selected.forEach(modelHeadHistory::remove);
+            selected.forEach(absentModelTypes::remove);
             selected.forEach(modelStreams::remove);
             selected.forEach(modelRelationStateIndices::remove);
             selected.forEach(appliedEvents::remove);
@@ -2089,6 +2096,9 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
     }
 
     @Override
+    public boolean supportsModelEventEffects() { return true; }
+
+    @Override
     public synchronized GetModelChangeResult getModelChange(
             GetModelChange request) {
         ModelCommitValidator.validate(request);
@@ -2106,7 +2116,8 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                             .filter(candidate -> candidate.stateIndex() <= step.getStateIndex())
                             .reduce((first, second) -> second).orElse(null);
                     return new ModelChangeTarget(
-                            target.getModelId(), head == null ? null : head.modelType());
+                            target.getModelId(),
+                            head == null ? absentModelTypes.get(target.getModelId()) : head.modelType());
                 }).toList();
         return new GetModelChangeResult(
                 request.getRequestId(), request.getCommitId(), request.getSubstep(),

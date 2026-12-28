@@ -831,12 +831,10 @@ final class ModelReplayCursor {
                             .formatted(requestedId));
         }
         if (requireCompleteHistory && !head.isHistoryComplete()) {
-            throw invalid(
-                    "Model '%s' cannot be reconstructed at state index %d because its stored history is incomplete"
-                            .formatted(requestedId, responseStateIndex));
+            throw incompleteHistory(requestedId, responseStateIndex);
         }
-        long minimumSequence = requireCompleteHistory ? 0L : -1L;
-        if (head.getSequenceNumber() < minimumSequence
+        // Older Runtimes give an ID a head for an event without a change, even before a Model exists.
+        if (head.getSequenceNumber() < -1L
             || head.getStateIndex() < 0L
             || head.getStateIndex() > responseStateIndex) {
             throw invalid("Model head for '" + requestedId + "' contains invalid positions");
@@ -846,9 +844,11 @@ final class ModelReplayCursor {
         }
     }
 
-    private static EventSourcingException incompleteHistory(ModelHeadState head) {
-        return invalid("Model '%s' cannot be reconstructed at state index %d because its stored history is incomplete"
-                               .formatted(head.getModelId(), head.getStateIndex()));
+    private static EventSourcingException incompleteHistory(String modelId, long stateIndex) {
+        return invalid(("Model '%s' cannot be reconstructed at state index %d because its stored history is incomplete: "
+                        + "a change was stored without an event. An update of an event-sourced Model cannot also read or "
+                        + "change it. Use separate updates, or make this Model event-sourced as well.")
+                               .formatted(modelId, stateIndex));
     }
 
     private static long addSaturated(long left, long right) {
@@ -905,7 +905,6 @@ final class ModelReplayCursor {
                     cacheTracker, requireBoundary, migration);
         }
         ModelReadBoundary candidate = boundary;
-        long provenMaterializedBoundary = -1L;
         for (int attempt = 0;
              attempt < MAX_DOCUMENT_REBASE_ATTEMPTS;
              attempt++) {
@@ -916,24 +915,11 @@ final class ModelReplayCursor {
             } catch (IncompleteDocumentBoundaryException failure) {
                 Long previous = candidate.stateIndex();
                 if (previous == null
-                    || failure.stateIndex < previous
+                    || failure.stateIndex <= previous
                     || attempt + 1 >= MAX_DOCUMENT_REBASE_ATTEMPTS) {
                     throw failure;
                 }
-                if (failure.stateIndex == previous) {
-                    if (provenMaterializedBoundary >= previous) {
-                        throw failure;
-                    }
-                    provenMaterializedBoundary = awaitMaterializedBoundary(
-                            previous);
-                    if (provenMaterializedBoundary < previous) {
-                        throw failure;
-                    }
-                } else {
-                    candidate = ModelReadBoundary.state(
-                            failure.stateIndex, false);
-                    provenMaterializedBoundary = -1L;
-                }
+                candidate = ModelReadBoundary.state(failure.stateIndex, false);
             }
         }
         throw new IllegalStateException("Unreachable document boundary retry state");
@@ -976,7 +962,7 @@ final class ModelReplayCursor {
                     // It does not occupy this ID: the absent document stands, as in the eager preparation.
                     boolean aliasOfAnotherModel = head != null && document.head() == null
                             && !target.modelId().equals(head.getModelId());
-                    if (!aliasOfAnotherModel && !Objects.equals(head, document.head())) {
+                    if (!aliasOfAnotherModel && !Objects.equals(head, document.at(head, false).head())) {
                         throw new CommitAttempt.ReadBoundaryConflict(target.modelId(), current.stateIndex());
                     }
                     return current.stateIndex();
@@ -1171,7 +1157,8 @@ final class ModelReplayCursor {
                     ModelHeadState head = heads.heads().get(target.modelId());
                     if (head != null
                         && !head.isHistoryComplete()
-                        && target.modelId().equals(head.getModelId())) {
+                        && (target.modelId().equals(head.getModelId())
+                            || !primaryOnly && !aliasOfOtherModel(target, target.modelId(), head))) {
                         incompleteHistoricalDocumentHeads.put(target.modelId(), head);
                     }
                 }
@@ -1287,11 +1274,13 @@ final class ModelReplayCursor {
             try {
             // A declared supertype has no document of its own: read the one of the stored concrete type.
             Class<?> storedType = namespaceHead == null || ownedByAlias ? null : storedSubtype(target, namespaceHead);
-            DocumentVersion document = documentReader.load(
-                    target.modelId(), storedType == null ? target.modelType() : storedType, migration);
-            Entity<?> entity = document.entity();
             ModelHeadState historicalHead = incompleteHistoricalDocumentHeads.get(
                     target.modelId());
+            DocumentVersion document = documentAt(
+                    historicalHead != null ? historicalHead : ownedByAlias ? null : namespaceHead,
+                    () -> documentReader.load(
+                            historicalHead == null ? target.modelId() : historicalHead.getModelId(), storedType == null ? target.modelType() : storedType, migration));
+            Entity<?> entity = document.entity();
             if (historicalHead != null
                 && !historicalHead.equals(document.head())) {
                 if (document.head() != null
@@ -1322,8 +1311,7 @@ final class ModelReplayCursor {
                         readToken = resolvedTypeReads == null ? ((ModelCache) modelCache).beginRead(resolvedId)
                                 : resolvedTypeReads.get(resolvedId);
                     }
-                    document = documentReader.load(
-                            resolvedId, target.modelType(), migration);
+                    document = documentAt(head, () -> documentReader.load(resolvedId, target.modelType(), migration));
                     entity = document.entity();
                 }
             }
@@ -1377,7 +1365,7 @@ final class ModelReplayCursor {
                 .map(target -> documentHeads.get(target.modelId()))
                 .filter(Objects::nonNull)
                 .filter(head -> !head.isHistoryComplete())
-                    .findFirst().orElse(null);
+                .findFirst().orElse(null);
         if (!requireBoundary && replayTargets.isEmpty()
             && ancestorStateIndex == null && documentCacheBoundary != null) {
             stateIndex = documentCacheBoundary;
@@ -1441,7 +1429,7 @@ final class ModelReplayCursor {
         }
         CommitAttempt context = CommitAttempt.create(stateIndex, resolution, loaded).withAncestorReads(ancestorReads)
                 .withAliasResolutions(aliasReads == null ? Map.of() : aliasReads);
-        if (incomplete != null) { context.incompleteHistory(() -> incompleteHistory(incomplete)); }
+        if (incomplete != null) { context.incompleteHistory(() -> incompleteHistory(incomplete.getModelId(), incomplete.getStateIndex())); }
         return cachedBoundary ? context.atCachedBoundary() : context;
         } finally {
             if (resolvedTypeReads != null) {
@@ -1903,7 +1891,7 @@ final class ModelReplayCursor {
                             // Only this exact pinned reconstruction's publication proves that the cache can be reused.
                             cacheTracker.loaded(id, storedType, loaded.stateIndex(), publications.get(id));
                         }
-                        return boundary.before() ? beforeBoundary(entity, loaded.stateIndex()) : entity;
+                        return boundary.before() ? beforeBoundary(entity, head, loaded.stateIndex()) : entity;
                     }
                 });
     }
@@ -1988,7 +1976,7 @@ final class ModelReplayCursor {
             Entity<?> entity = reconstructProjection(List.of(target), head == null ? Map.of() : Map.of(id, head),
                                                      heads.stateIndex(), historical).get(id);
             if (boundary.before()) {
-                entity = beforeBoundary(entity, heads.stateIndex());
+                entity = beforeBoundary(entity, head, heads.stateIndex());
             }
             return new ModelGraphResolver.Value(entity, boundary.resolved(heads.stateIndex()), historical);
         }
@@ -2015,7 +2003,7 @@ final class ModelReplayCursor {
                 cacheTracker, true, false, !boundary.historical(), probe);
         Entity<?> entity = loaded.entity(loaded.targets().getFirst().modelId());
         if (boundary.before()) {
-            entity = beforeBoundary(entity, loaded.readStateIndex());
+            entity = beforeBoundary(entity, null, loaded.readStateIndex());
         }
         return new ModelGraphResolver.Value(entity, boundary.resolved(loaded.readStateIndex()), historical);
     }
@@ -2357,7 +2345,7 @@ final class ModelReplayCursor {
                                         && EntityMetadata.validate(valueType).rootConfiguration().orElseThrow()
                                                 .eventSourced();
                                 Entity<?> entity = values.get(target, head, tracked, position, parentId, path);
-                                return boundary.before() ? beforeBoundary(entity, stateIndex) : entity;
+                                return boundary.before() ? beforeBoundary(entity, head, stateIndex) : entity;
                             }
                         }));
             } else if (!roots.contains(id) && direction == ModelRelationshipRead.Direction.CHILDREN) {
@@ -2747,7 +2735,7 @@ final class ModelReplayCursor {
         }
         Function<List<MutationPlan.ResolvedModel>, ReconstructionBatch> fallback = missing -> {
             var values = reconstructProjection(missing, heads, stateIndex, historical);
-            values.replaceAll((id, entity) -> beforeBoundary(entity, stateIndex));
+            values.replaceAll((id, entity) -> beforeBoundary(entity, heads.get(id), stateIndex));
             return new ReconstructionBatch(stateIndex, values, Map.of());
         };
         if (changed.isEmpty()) { return fallback.apply(targets).entities(); }
@@ -2857,21 +2845,28 @@ final class ModelReplayCursor {
     private Entity<?> loadGraphDocument(
             MutationPlan.ResolvedModel target,
             ModelHeadState expected, long stateIndex) {
-        DocumentVersion document = graphDocument(target, expected, stateIndex);
-        ModelHeadState actual = document.head();
-        if (!Objects.equals(expected, actual)
-            && expected != null && !expected.isHistoryComplete()
-            && (actual == null || actual.getStateIndex() < expected.getStateIndex())
-            && awaitMaterializedBoundary(expected.getStateIndex())
-               >= expected.getStateIndex()) {
-            document = graphDocument(target, expected, stateIndex);
-        }
+        DocumentVersion document = documentAt(expected, () -> graphDocument(target, expected, stateIndex));
         if (!matchesDocumentHead(expected, document.head())) {
             throw new GraphBoundaryMovedException(
                     "Document model '%s' moved while reconstructing graph boundary"
                             .formatted(target.modelId()), target.modelId(), stateIndex);
         }
         return document.entity();
+    }
+
+    /**
+     * Reads a document that belongs to a head. Older Runtimes let an event without a change move the head, although it
+     * stores no document. With an incomplete history the numbers do not tell whether that happened: once all documents
+     * up to the head are stored, an older one is still current.
+     */
+    DocumentVersion documentAt(ModelHeadState head, Supplier<DocumentVersion> reader) {
+        DocumentVersion document = reader.get().at(head, false);
+        if (head == null || head.isHistoryComplete()
+            || document.head() != null && document.head().getStateIndex() >= head.getStateIndex()
+            || awaitMaterializedBoundary(head.getStateIndex()) < head.getStateIndex()) {
+            return document;
+        }
+        return reader.get().at(head, true);
     }
 
     private static boolean matchesDocumentHead(ModelHeadState expected, ModelHeadState actual) {
@@ -3007,13 +3002,16 @@ final class ModelReplayCursor {
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private Entity<?> beforeBoundary(Entity<?> entity, long stateIndex) {
+    private Entity<?> beforeBoundary(Entity<?> entity, ModelHeadState head, long stateIndex) {
         if (!(entity instanceof ModelRoot<?> root) || root.stateIndex() != stateIndex) {
             return entity;
         }
         Entity<?> previous = root.previous();
-        if (root.sequenceNumber() > 0 && stateIndex >= 0 && root.rootConfiguration().eventSourced()
-            && (!(previous instanceof ModelRoot<?> prior) || prior.sequenceNumber() != root.sequenceNumber() - 1
+        // Without an event ID, an older Runtime can have moved the head here for an event that did not change the Model.
+        boolean moved = root.sequenceNumber() >= 0 && root.lastEventId() == null;
+        if ((root.sequenceNumber() > 0 || moved) && stateIndex >= 0
+            && (root.rootConfiguration().eventSourced() || head != null && head.isHistoryComplete())
+            && (moved || !(previous instanceof ModelRoot<?> prior) || prior.sequenceNumber() != root.sequenceNumber() - 1
                 || !prior.type().equals(root.type()) || !prior.id().toString().equals(root.id().toString())
                 || prior.stateIndex() < 0 || prior.stateIndex() >= stateIndex)) {
             // A local commit may have linked an older cached base across a remote update.
@@ -3707,7 +3705,7 @@ final class ModelReplayCursor {
                         : head == null ? empty(target) : withHead(state.current, head);
                 MutationPlan.ResolvedModel resolvedTarget = state.target;
                 if (!window.prefix()) {
-                    validateReconstruction(resolvedTarget, head, entity);
+                    validateReconstruction(resolvedTarget, head, entity, state.previous);
                 }
                 if (expectedHeads != null && (!resolvedTarget.modelId().equals(entity.id().toString())
                         || !resolvedTarget.modelType().equals(entity.type()))) {
@@ -4919,7 +4917,8 @@ final class ModelReplayCursor {
         private void validateReconstruction(
                 MutationPlan.ResolvedModel target,
                 ModelHeadState head,
-                Entity<?> entity) {
+                Entity<?> entity,
+                ModelEventMembership last) {
             if (head == null) {
                 if (entity.isPresent()) {
                     throw new EventSourcingException(
@@ -4927,7 +4926,10 @@ final class ModelReplayCursor {
                 }
                 return;
             }
-            if (head.isDeleted() != entity.isEmpty()) {
+            // Older Runtimes let an event without a change reset the deletion of the head that it moved.
+            boolean deletionReset = entity.isEmpty() && head.isHistoryComplete()
+                                    && (last == null || last.getStateIndex() < head.getStateIndex());
+            if (head.isDeleted() != entity.isEmpty() && !deletionReset) {
                 throw new EventSourcingException(
                         "Model '%s' reconstructed deletion=%s but its head reports deletion=%s"
                                 .formatted(target.modelId(), entity.isEmpty(), head.isDeleted()));
@@ -5199,6 +5201,32 @@ final class ModelReplayCursor {
         DocumentVersion {
             Objects.requireNonNull(entity, "entity");
         }
+
+        /**
+         * Moves this document to the current head if the Model did not change in between.
+         *
+         * @param stored whether all documents up to the current head were stored before this one was read
+         */
+        DocumentVersion at(ModelHeadState current, boolean stored) {
+            return current != null && !current.equals(head) && sameRevision(current, head, stored)
+                   && entity instanceof ImmutableModelRoot<?> root
+                    ? new DocumentVersion(root.toBuilder().stateIndex(current.getStateIndex()).build(),
+                                          current.withDocumentVersion(null)) : this;
+        }
+    }
+
+    /**
+     * Whether a document that was stored with a head, or the absence of a document, still has the value of the current
+     * head, which older Runtimes also move for an event that does not change the Model.
+     */
+    static boolean sameRevision(ModelHeadState current, ModelHeadState stored, boolean allStored) {
+        if (current == null || stored == null) {
+            return current == stored || current != null && current.isHistoryComplete() && current.getSequenceNumber() < 0;
+        }
+        return current.equals(stored)
+               || sameStoredModel(current, stored) && (current.isHistoryComplete() || allStored)
+                  && current.getSequenceNumber() == stored.getSequenceNumber()
+                  && current.getStateIndex() > stored.getStateIndex();
     }
 
     record Settings(

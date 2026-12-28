@@ -23,13 +23,23 @@ import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.handling.Association;
+import io.fluxzero.sdk.tracking.handling.HandleEvent;
+import jakarta.annotation.Nullable;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Instant;
 import java.time.Clock;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -89,6 +99,102 @@ class ModelPublicationContractTest {
                     assertEquals(new Sourced("source", 1), Fluxzero.loadModel("source", Sourced.class).get());
                     assertEquals(1, fc.eventStore().getEvents("source").count());
                 });
+    }
+
+    @ParameterizedTest
+    @ValueSource(classes = {Announced.class, AnnouncedWithoutPredecessors.class, AnnouncedDocument.class})
+    void anEventWithoutAChangeIsNotARevision(Class<?> type) {
+        TestFixture.create(type).givenCommands(new PutBox("box", 1), new Announce("m"))
+                .whenExecuting(fc -> assertHistory(fc, type))
+                .expectNoErrors()
+                .andThen().givenCommands(new Create("m"), new Update("m"), new Announce("m"), new Announce("m"))
+                .whenExecuting(fc -> assertHistory(fc, type, 2, 1))
+                .expectNoErrors()
+                .andThen().givenCommands(new Delete("m"), new Announce("m"))
+                .whenExecuting(fc -> assertHistory(fc, type, null, 2, 1))
+                .expectNoErrors()
+                .andThen().givenCommands(new Create("m"))
+                .whenExecuting(fc -> assertHistory(fc, type, 1, null, 2, 1))
+                .expectNoErrors();
+    }
+
+    /** An event reaches the Graph handlers of the Model that it refers to, also if that Model does not exist. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anEventWithoutAChangeReachesTheHandlersOfItsModel(boolean async) {
+        List<Integer> handled = new CopyOnWriteArrayList<>();
+        Object handler = new Object() {
+            @HandleEvent void on(Graph<Announced> graph) { handled.add(graph.isPresent() ? graph.get().value() : null); }
+        };
+        (async ? TestFixture.createAsync(Announced.class, handler) : TestFixture.create(Announced.class, handler))
+                .givenCommands(new PutBox("box", 1), new Announce("m"), new Create("m"), new Announce("m"))
+                .whenCommand(new Delete("m")).expectSuccessfulResult().expectNoErrors()
+                .expectThat(fc -> assertEquals(Arrays.asList(null, 1, 1, null), handled));
+    }
+
+    @ParameterizedTest
+    @MethodSource("updatesThatOnlyTellAChild")
+    void anEarlierParentShowsItsChildrenAsTheyWere(Class<?> type, Object tell) {
+        TestFixture.create(type)
+                .givenCommands(new PutBox("box", 1), new Create("m"), tell)
+                .whenExecuting(fc -> assertEquals(List.of(1), childValuesBefore(type))).expectNoErrors()
+                .andThen().givenCommands(new Update("m"), tell)
+                .whenExecuting(fc -> assertEquals(List.of(2), childValuesBefore(type))).expectNoErrors()
+                .andThen().givenCommands(new UpdateBox("box", "m"))
+                .whenExecuting(fc -> assertEquals(List.of(2), childValuesBefore(type))).expectNoErrors();
+    }
+
+    private static Stream<Arguments> updatesThatOnlyTellAChild() {
+        return Stream.of(Arguments.of(Announced.class, new TellAnnounced("box", "m")),
+                         Arguments.of(AnnouncedWithoutPredecessors.class, new TellWithoutPredecessors("box", "m")),
+                         Arguments.of(AnnouncedDocument.class, new TellDocument("box", "m")));
+    }
+
+    private static List<Integer> childValuesBefore(Class<?> type) {
+        return Fluxzero.loadGraph("box", Box.class).previous().children(type).stream()
+                .map(child -> ((Valued) child.get()).value()).toList();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aDocumentWithoutStoredEventsCanBeUsedAfterAnEventWithoutAChange(boolean async) {
+        fixture(async, Setting.class).givenCommands(new PutSetting("s", 1), new PutSetting("s", 1))
+                .given(fc -> ((DefaultModelRepository) fc.modelRepository()).invalidateModels(List.of("s")))
+                .whenExecuting(fc -> assertEquals(1, Fluxzero.loadGraph("s", Setting.class).get().value()))
+                .expectNoErrors()
+                .andThen().whenCommand(new PutSetting("s", 2)).expectSuccessfulResult()
+                .expectThat(fc -> assertEquals(2, Fluxzero.loadGraph("s", Setting.class).get().value()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aDocumentThatWasDeletedWithItsParentCanReturnAfterAnEventWithoutAChange(boolean async) {
+        fixture(async, AnnouncedDocument.class)
+                .givenCommands(new PutBox("box", 1), new Create("m"), new DeleteBox("box"), new Announce("m"), new PutBox("box", 1))
+                .whenCommand(new Create("m")).expectSuccessfulResult()
+                .expectThat(fc -> assertEquals(1, Fluxzero.loadGraph("m", AnnouncedDocument.class).get().value()))
+                // Its history is incomplete, which does not matter to another document that finds it by its alias.
+                .andThen().whenCommand(new Copies("copy", "alias-m")).expectSuccessfulResult().expectNoErrors()
+                .expectThat(fc -> assertEquals(11, Fluxzero.loadGraph("copy", AnnouncedDocument.class).get().value()));
+    }
+
+    record Copies(String id, String source) { @InterceptApply List<Copy> split() { return List.of(new Copy(id, source)); } }
+    record Copy(String id, String source) {
+        @Apply AnnouncedDocument apply(@Nullable @Association("id") AnnouncedDocument current,
+                                       @Association("source") AnnouncedDocument other) {
+            return new AnnouncedDocument(id, other.boxId(), other.value() + 10);
+        }
+    }
+
+    private static void assertHistory(Fluxzero fluxzero, Class<?> type, Integer... expected) {
+        for (boolean cached : new boolean[]{true, false}) {
+            if (!cached) { ((DefaultModelRepository) fluxzero.modelRepository()).invalidateModels(List.of("m")); }
+            List<Integer> values = new ArrayList<>();
+            for (Graph<?> graph = Fluxzero.loadGraph("m", type); graph != null; graph = graph.previous()) {
+                values.add(graph.isPresent() ? ((Valued) graph.get()).value() : null);
+            }
+            assertEquals(expected.length == 0 ? Collections.singletonList(null) : Arrays.asList(expected), values);
+        }
     }
 
     @ParameterizedTest
@@ -157,6 +263,40 @@ class ModelPublicationContractTest {
     record SilentUpdate(String id) {}
     record SilentDelete(String id) {}
     record Notify(String id) {}
+    record Announce(String id) {}
+    record PutBox(String boxId, int value) {
+        @Apply Box apply(@Nullable Box box) { return new Box(boxId, value); }
+    }
+    record DeleteBox(String boxId) {
+        @Apply Box apply(Box box) { return null; }
+    }
+    record TellAnnounced(String boxId, String id) {
+        @Apply Box apply(Box box) { return new Box(boxId, box.value() + 1); }
+        @Apply(eventPublication = EventPublication.ALWAYS, publicationStrategy = EventPublicationStrategy.PUBLISH_ONLY)
+        Announced tell(Announced child) { return child; }
+    }
+    record TellWithoutPredecessors(String boxId, String id) {
+        @Apply Box apply(Box box) { return new Box(boxId, box.value() + 1); }
+        @Apply(eventPublication = EventPublication.ALWAYS, publicationStrategy = EventPublicationStrategy.PUBLISH_ONLY)
+        AnnouncedWithoutPredecessors tell(AnnouncedWithoutPredecessors child) { return child; }
+    }
+    record TellDocument(String boxId, String id) {
+        @Apply Box apply(Box box) { return new Box(boxId, box.value() + 1); }
+        @Apply(eventPublication = EventPublication.ALWAYS, publicationStrategy = EventPublicationStrategy.PUBLISH_ONLY)
+        AnnouncedDocument tell(AnnouncedDocument child) { return child; }
+    }
+    record UpdateBox(String boxId, String id) {
+        @Apply Box apply(Box box) { return new Box(boxId, box.value() + 1); }
+    }
+    record PutSetting(String id, int value) {
+        @Apply(eventPublication = EventPublication.ALWAYS) Setting apply(@Nullable Setting setting) { return new Setting(id, value); }
+    }
+
+    @Model(searchable = false)
+    record Box(@EntityId String boxId, int value) {}
+
+    @Model(persistence = ModelPersistence.DOCUMENT, publicationStrategy = EventPublicationStrategy.PUBLISH_ONLY)
+    record Setting(@EntityId String id, int value) {}
 
     @Model(searchable = true, persistence = ModelPersistence.DOCUMENT, publicationStrategy = EventPublicationStrategy.PUBLISH_ONLY)
     record PublishedDocument(@EntityId String id, int value) {
@@ -176,5 +316,40 @@ class ModelPublicationContractTest {
         Sourced delete(SilentDelete event) { return null; }
         @Apply(eventPublication = EventPublication.ALWAYS, publicationStrategy = EventPublicationStrategy.PUBLISH_ONLY)
         Sourced notify(Notify event) { return this; }
+    }
+
+    interface Valued {
+        int value();
+    }
+
+    @Model(searchable = false)
+    record Announced(@EntityId String id, @Parent(Box.class) String boxId, int value) implements Valued {
+        @Apply static Announced create(Create event) { return new Announced(event.id(), "box", 1); }
+        @Apply Announced update(Update event) { return new Announced(id, boxId, value + 1); }
+        @Apply Announced update(UpdateBox event) { return new Announced(id, boxId, value + 1); }
+        @Apply Announced delete(Delete event) { return null; }
+        @Apply(eventPublication = EventPublication.ALWAYS, publicationStrategy = EventPublicationStrategy.PUBLISH_ONLY)
+        static Announced announce(Announce event, @Nullable Announced current) { return current; }
+    }
+
+    @Model(searchable = false, cachingDepth = 0)
+    record AnnouncedWithoutPredecessors(@EntityId String id, @Parent(Box.class) String boxId, int value) implements Valued {
+        @Apply static AnnouncedWithoutPredecessors create(Create event) { return new AnnouncedWithoutPredecessors(event.id(), "box", 1); }
+        @Apply AnnouncedWithoutPredecessors update(Update event) { return new AnnouncedWithoutPredecessors(id, boxId, value + 1); }
+        @Apply AnnouncedWithoutPredecessors update(UpdateBox event) { return new AnnouncedWithoutPredecessors(id, boxId, value + 1); }
+        @Apply AnnouncedWithoutPredecessors delete(Delete event) { return null; }
+        @Apply(eventPublication = EventPublication.ALWAYS, publicationStrategy = EventPublicationStrategy.PUBLISH_ONLY)
+        static AnnouncedWithoutPredecessors announce(Announce event, @Nullable AnnouncedWithoutPredecessors current) { return current; }
+    }
+
+    @Model(persistence = ModelPersistence.DOCUMENT)
+    record AnnouncedDocument(@EntityId String id, @Parent(Box.class) String boxId, int value) implements Valued {
+        @Alias String alias() { return "alias-" + id; }
+        @Apply static AnnouncedDocument create(Create event) { return new AnnouncedDocument(event.id(), "box", 1); }
+        @Apply AnnouncedDocument update(Update event) { return new AnnouncedDocument(id, boxId, value + 1); }
+        @Apply AnnouncedDocument update(UpdateBox event) { return new AnnouncedDocument(id, boxId, value + 1); }
+        @Apply AnnouncedDocument delete(Delete event) { return null; }
+        @Apply(eventPublication = EventPublication.ALWAYS, publicationStrategy = EventPublicationStrategy.PUBLISH_ONLY)
+        static AnnouncedDocument announce(Announce event, @Nullable AnnouncedDocument current) { return current; }
     }
 }

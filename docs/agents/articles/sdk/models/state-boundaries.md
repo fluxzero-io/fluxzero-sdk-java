@@ -73,8 +73,11 @@ reads select the preceding value of a Model changed at the boundary. Internal re
 still follows its read state and earlier substeps.
 Complete reconstructed revisions may seed the existing Model cache with its normal publication fencing and
 newer-revision precedence; they do not establish current tracker coverage. Keep the original Graph boundary for
-relationships and history. Incomplete historical heads retain their replay errors, and `cached = false` and
-`disableAutomaticModelCaching()` also exclude this reuse. No cache entry is added per requested snapshot.
+relationships and history. Incomplete historical heads retain their replay errors. An event-sourced change that
+reads or changes a `DOCUMENT` Model of which a change was stored without an event, such as a deletion with its
+parent, fails with `stored history is incomplete`: use separate updates, or make both Models event-sourced.
+`cached = false` and `disableAutomaticModelCaching()` also exclude this reuse. No cache entry is added per requested
+snapshot.
 Historical-only reads do not start the update tracker: a remote erasure cannot be served by a fresh head-validated
 read, but a dormant cached body can remain until cache eviction or clearing.
 
