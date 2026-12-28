@@ -68,40 +68,27 @@ public class ModelHandlerPostProcessor extends ComponentScanPrototypePostProcess
      * Whether that type is a member of an addressed Model is known once the class is loaded.
      */
     private final Set<String> memberApplyCandidates = ConcurrentHashMap.newKeySet();
+    private final Set<String> models = ConcurrentHashMap.newKeySet();
     private final Set<String> aggregates = ConcurrentHashMap.newKeySet();
 
     @Override
     protected TypeFilter getTargetTypeFilter() {
         return (metadataReader, metadataReaderFactory) -> {
             AnnotationMetadata metadata = metadataReader.getAnnotationMetadata();
-            if (metadata.hasAnnotation(Model.class.getName())
-                || metadata.hasMetaAnnotation(Model.class.getName())) {
+            if (isAnnotated(metadata, Model.class)) {
+                models.add(metadata.getClassName());
                 return true;
             }
-            if (isAggregate(metadata)) { aggregates.add(metadata.getClassName()); }
-            var applies = metadata.getAnnotatedMethods(Apply.class.getName());
-            if (applies.stream()
-                        .anyMatch(method -> {
-                            if (mayContainModels(method.getReturnTypeName())) {
-                                return true;
-                            }
-                            try {
-                                AnnotationMetadata resultMetadata =
-                                        metadataReaderFactory.getMetadataReader(method.getReturnTypeName())
-                                                .getAnnotationMetadata();
-                                return resultMetadata.hasAnnotation(Model.class.getName())
-                                       || resultMetadata.hasMetaAnnotation(Model.class.getName());
-                            } catch (IOException ignored) {
-                                return false;
-                            }
-                        })
+            if (isAnnotated(metadata, Aggregate.class)) { aggregates.add(metadata.getClassName()); }
+            List<String> results = metadata.getAnnotatedMethods(Apply.class.getName()).stream()
+                    .map(MethodMetadata::getReturnTypeName).toList();
+            if (results.stream().anyMatch(result -> mayContainModels(result)
+                                                    || isAnnotated(result, Model.class, metadataReaderFactory))
                 || metadata.hasAnnotatedMethods(InterceptApply.class.getName())) {
                 return true;
             }
-            if (applies.stream()
-                    .map(MethodMetadata::getReturnTypeName)
-                    .anyMatch(result -> result.contains(".") && !result.startsWith("java.")
-                                        && !isAggregate(result, metadataReaderFactory))) {
+            if (results.stream().anyMatch(result -> result.contains(".") && !result.startsWith("java.")
+                                                    && !isAnnotated(result, Aggregate.class, metadataReaderFactory))) {
                 memberApplyCandidates.add(metadata.getClassName());
                 return true;
             }
@@ -124,15 +111,15 @@ public class ModelHandlerPostProcessor extends ComponentScanPrototypePostProcess
     protected Stream<Class<?>> expandCandidateTypes(List<Class<?>> candidates, List<String> basePackages,
                                                      ComponentScan componentScan, BeanDefinitionRegistry registry,
                                                      ResourceLoader resourceLoader) {
-        // A command with an untyped owner ID names no owner. The Models of the same scan are its possible owners.
-        List<Class<?>> models = candidates.stream()
-                .filter(type -> !memberApplyCandidates.contains(type.getName()) && EntityMetadata.of(type).isModel())
-                .toList();
-        List<Class<?>> legacyOwners = memberApplyCandidates.isEmpty() ? List.of() : aggregates.stream()
-                .<Class<?>>map(name -> loadIfPossible(name, resourceLoader)).filter(Objects::nonNull).toList();
+        // A command with an untyped owner ID names no owner. All scanned Models are its possible owners.
+        List<Class<?>> owners = memberApplyCandidates.isEmpty() ? List.of() : Stream.concat(
+                candidates.stream().filter(type -> !memberApplyCandidates.contains(type.getName())
+                                                   && EntityMetadata.of(type).isModel()),
+                load(models, resourceLoader)).distinct().toList();
+        List<Class<?>> legacyOwners = memberApplyCandidates.isEmpty() ? List.of() : load(aggregates, resourceLoader).toList();
         // Only the filter above is imprecise about applies. Other candidates were selected by the application.
         return candidates.stream().filter(type -> memberApplyCandidates.contains(type.getName())
-                ? declaresMemberApply(type, models, legacyOwners)
+                ? declaresMemberApply(type, owners, legacyOwners)
                 : isTargetType(type) || EntityMetadata.of(type).handlerMethods().stream()
                         .noneMatch(handler -> handler.kind() == EntityMetadata.HandlerKind.APPLY));
     }
@@ -151,16 +138,20 @@ public class ModelHandlerPostProcessor extends ComponentScanPrototypePostProcess
         }
     }
 
-    private static boolean isAggregate(AnnotationMetadata metadata) {
-        return metadata.hasAnnotation(Aggregate.class.getName()) || metadata.hasMetaAnnotation(Aggregate.class.getName());
+    private static boolean isAnnotated(AnnotationMetadata metadata, Class<?> annotation) {
+        return metadata.hasAnnotation(annotation.getName()) || metadata.hasMetaAnnotation(annotation.getName());
     }
 
-    private static boolean isAggregate(String className, MetadataReaderFactory metadata) {
+    private static boolean isAnnotated(String className, Class<?> annotation, MetadataReaderFactory metadata) {
         try {
-            return isAggregate(metadata.getMetadataReader(className).getAnnotationMetadata());
+            return isAnnotated(metadata.getMetadataReader(className).getAnnotationMetadata(), annotation);
         } catch (IOException e) {
             return false;
         }
+    }
+
+    private static Stream<Class<?>> load(Set<String> names, ResourceLoader resourceLoader) {
+        return names.stream().<Class<?>>map(name -> loadIfPossible(name, resourceLoader)).filter(Objects::nonNull);
     }
 
     private static Class<?> loadIfPossible(String className, ResourceLoader resourceLoader) {

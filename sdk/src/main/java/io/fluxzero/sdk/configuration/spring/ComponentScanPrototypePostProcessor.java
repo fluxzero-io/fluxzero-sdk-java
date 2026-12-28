@@ -46,6 +46,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import static org.springframework.beans.factory.support.BeanDefinitionBuilder.genericBeanDefinition;
@@ -158,14 +159,16 @@ abstract class ComponentScanPrototypePostProcessor implements BeanDefinitionRegi
                 .filter(Objects::nonNull)
                 .flatMap(type -> AnnotatedElementUtils.getMergedRepeatableAnnotations(type, ComponentScan.class)
                         .stream()
-                        .flatMap(componentScan -> scan(type, componentScan, registry, resourceLoader)))
+                        .map(componentScan -> scan(type, componentScan, registry, resourceLoader)))
+                // What a candidate is can depend on the types that another scan finds.
+                .toList().stream().flatMap(Supplier::get)
                 .distinct();
     }
 
-    private Stream<Class<?>> scan(Class<?> owner,
-                                  ComponentScan componentScan,
-                                  BeanDefinitionRegistry registry,
-                                  ResourceLoader resourceLoader) {
+    private Supplier<Stream<Class<?>>> scan(Class<?> owner,
+                                            ComponentScan componentScan,
+                                            BeanDefinitionRegistry registry,
+                                            ResourceLoader resourceLoader) {
         ClassPathScanningCandidateComponentProvider provider = createProvider(componentScan, resourceLoader);
         applyFilters(provider, componentScan, registry, resourceLoader);
         if (componentScan.useDefaultFilters()) {
@@ -174,7 +177,7 @@ abstract class ComponentScanPrototypePostProcessor implements BeanDefinitionRegi
 
         List<String> basePackages = basePackages(owner, componentScan).toList();
         List<Class<?>> candidates = findCandidateTypes(provider, basePackages).toList();
-        return expandCandidateTypes(candidates, basePackages, componentScan, registry, resourceLoader);
+        return () -> expandCandidateTypes(candidates, basePackages, componentScan, registry, resourceLoader);
     }
 
     private ClassPathScanningCandidateComponentProvider createProvider(

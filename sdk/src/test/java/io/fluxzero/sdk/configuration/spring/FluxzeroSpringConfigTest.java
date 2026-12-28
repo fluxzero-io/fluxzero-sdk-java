@@ -261,6 +261,21 @@ public class FluxzeroSpringConfigTest {
                      fluxzero.modelRepository().load("scanned-basket", ScannedBasket.class).get().items());
     }
 
+    /** The scan of the commands comes first, so it finds none of the types that hold the member. */
+    @Test
+    void theOwnerOfAMemberCanBeFoundByAnotherScan() {
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.getEnvironment().getPropertySources().addFirst(
+                    new MapPropertySource("separateScans", Map.of("separateScans", "true")));
+            context.register(SeparateScansConfig.class);
+            context.refresh();
+            var types = context.getBeansOfType(FluxzeroPrototype.class).values().stream()
+                    .map(FluxzeroPrototype::getType).toList();
+            assertTrue(types.contains(AddScannedItem.class));
+            assertFalse(types.contains(AddSharedMember.class), "The aggregate can be the owner too");
+        }
+    }
+
     /** During a migration to a Model, such a command can still be meant for the aggregate in another application. */
     @Test
     void commandsThatApplyToAMemberOfAnAggregateAreNotDiscoveredByUntypedId() {
@@ -590,6 +605,24 @@ public class FluxzeroSpringConfigTest {
                    useDefaultFilters = false,
                    includeFilters = @ComponentScan.Filter(type = FilterType.ANNOTATION, classes = Stateful.class))
     static class ExplicitStatefulScanConfig {
+        @Autowired
+        void configure(FluxzeroBuilder builder) {
+            builder.makeApplicationInstance(false);
+        }
+
+        @Bean
+        @ConditionalOnMissingBean(UserProvider.class)
+        public UserProvider userProvider() {
+            return mockUserProvider;
+        }
+    }
+
+    @Configuration
+    @ConditionalOnProperty("separateScans")
+    @Import(FluxzeroSpringConfig.class)
+    @ComponentScan(resourcePattern = "FluxzeroSpringConfigTest$Add*.class")
+    @ComponentScan(resourcePattern = "FluxzeroSpringConfigTest$Scanned*.class")
+    static class SeparateScansConfig {
         @Autowired
         void configure(FluxzeroBuilder builder) {
             builder.makeApplicationInstance(false);
