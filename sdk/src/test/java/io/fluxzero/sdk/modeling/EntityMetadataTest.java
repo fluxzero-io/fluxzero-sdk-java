@@ -399,7 +399,7 @@ class EntityMetadataTest {
         assertEquals(List.of(ParentModel.class), apply.targetModelTypes());
         assertEquals(1, apply.modelParameters().size());
         assertSame(ParentModel.class, apply.modelParameters().getFirst().modelType());
-        assertTrue(apply.modelParameters().getFirst().entityWrapped());
+        assertTrue(apply.modelParameters().getFirst().graphWrapped());
         assertEquals("parentId", apply.modelParameters().getFirst().associationProperty());
         assertNull(apply.receiverModelType());
     }
@@ -465,7 +465,6 @@ class EntityMetadataTest {
                 EntityMetadata.inspectModelParameter(parameter).orElseThrow();
 
         assertSame(ParentModel.class, dependency.modelType());
-        assertFalse(dependency.entityWrapped());
         assertTrue(dependency.graphWrapped());
         assertFalse(dependency.collectionWrapped());
     }
@@ -843,7 +842,7 @@ class EntityMetadataTest {
 
     private static class ModelHandlers {
         @Apply
-        ParentModel apply(@Association("parentId") Entity<ParentModel> parent) {
+        ParentModel apply(@Association("parentId") Graph<ParentModel> parent) {
             return parent.get();
         }
 
@@ -914,7 +913,7 @@ class EntityMetadataTest {
         @Apply
         ParentModel transfer(
                 @Association("sourceId") ParentModel source,
-                @Association("destinationId") Entity<ParentModel> destination) {
+                @Association("destinationId") Graph<ParentModel> destination) {
             return source;
         }
     }

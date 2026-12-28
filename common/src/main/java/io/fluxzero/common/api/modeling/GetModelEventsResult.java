@@ -143,9 +143,7 @@ public class GetModelEventsResult extends AbstractRequestResult {
     public GetModelEventsResult withoutOutcomes() {
         return hasOutcomes() ? copy(exactBoundary, streams.stream().map(stream -> new ModelEventStream(
                 stream.getModelId(), stream.getHead(), stream.getMemberships().stream()
-                .map(membership -> membership.getOutcome() == null ? membership : new ModelEventMembership(
-                        membership.getSequenceNumber(), membership.getStateIndex(), membership.getReadStateIndex(),
-                        membership.getCommitId(), membership.getSubstep(), null)).toList())).toList()) : this;
+                .map(membership -> membership.withOutcome(null)).toList())).toList()) : this;
     }
 
     /** Returns this result with explicit evidence whether the original selector resolved exactly. */

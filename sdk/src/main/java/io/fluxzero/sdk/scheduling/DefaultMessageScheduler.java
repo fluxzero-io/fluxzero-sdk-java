@@ -30,6 +30,7 @@ import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.modeling.ApplyReads;
+import io.fluxzero.sdk.modeling.CommitAttempt;
 import io.fluxzero.sdk.modeling.Entity;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.scheduling.client.SchedulingClient;
@@ -127,6 +128,7 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
         if (Entity.isLoading()) {
             return CompletableFuture.completedFuture(null);
         }
+        CommitAttempt.noteSideEffect();
         Object originalPayload = message.getPayload();
         message = (Schedule) dispatchInterceptor.interceptDispatch(message, SCHEDULE, null, client.namespace());
         if (message == null) {
@@ -323,6 +325,7 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
         if (Entity.isLoading()) {
             return CompletableFuture.completedFuture(null);
         }
+        CommitAttempt.noteSideEffect();
         var commandMessage = schedule.withMessageId(Fluxzero.currentIdentityProvider().nextTechnicalId());
         var intercepted = deferredCommandDispatchInterceptor.interceptDispatch(
                 commandMessage, COMMAND, null, client.namespace());

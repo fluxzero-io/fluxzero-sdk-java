@@ -61,7 +61,7 @@ record GraphMutation(
     GraphMutation withResult(Object before, Object after) {
         return new GraphMutation(modelId, modelType, expectedStateIndex, readStateIndex, initiallyAbsent, preview,
                                  current -> Objects.equals(current.get(), before)
-                                         ? ((Entity<?>) current).update(ignored -> result(after)) : replay.apply(current));
+                                         ? current.update(ignored -> result(after)) : replay.apply(current));
     }
 
     @SuppressWarnings("unchecked")

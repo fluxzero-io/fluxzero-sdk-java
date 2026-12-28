@@ -25,6 +25,7 @@ import java.time.Duration;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 
 /**
@@ -40,6 +41,7 @@ public class WithoutOutcomesClient extends LocalClient {
         EventStoreClient result = mock(EventStoreClient.class, delegatesTo(storage));
         doAnswer(call -> storage.commitModels(call.<CommitModels>getArgument(0).withoutOutcomes()))
                 .when(result).commitModels(any());
+        doReturn(false).when(result).supportsModelEventEffects();
         return result;
     }
 }

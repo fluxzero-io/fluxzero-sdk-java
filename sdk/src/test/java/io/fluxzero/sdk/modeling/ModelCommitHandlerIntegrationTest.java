@@ -1283,7 +1283,7 @@ class ModelCommitHandlerIntegrationTest {
     }
 
     @Test
-    void trackedEventHandlerInjectsAffectedModelValueAndEntity() {
+    void trackedEventHandlerInjectsAffectedModelValueAndGraph() {
         AtomicReference<List<Object>> handled =
                 new AtomicReference<>();
         AccountId accountId =
@@ -2796,7 +2796,7 @@ class ModelCommitHandlerIntegrationTest {
                                                     List.of(Change.applied(
                                                                     firstChildId.toString(),
                                                                     FamilyChild.class,
-                                                                    0L, null, before, after, null,
+                                                                    0L, before, after, null,
                                                                     null, false))));
                                     return;
                                 }
@@ -2898,12 +2898,12 @@ class ModelCommitHandlerIntegrationTest {
                                                                     Change.applied(
                                                                             rootId.toString(),
                                                                             FamilyRoot.class,
-                                                                            -1L, null, null, root, null,
+                                                                            -1L, null, root, null,
                                                                             null, false),
                                                                     Change.applied(
                                                                             childId.toString(),
                                                                             FamilyChild.class,
-                                                                            -1L, null, null, child, null,
+                                                                            -1L, null, child, null,
                                                                             null, false))));
                                     return;
                                 }
@@ -2965,7 +2965,7 @@ class ModelCommitHandlerIntegrationTest {
                                                     List.of(Change.applied(
                                                                     rootId.toString(),
                                                                     FamilyRoot.class,
-                                                                    0L, null, root,
+                                                                    0L, root,
                                                                     null, null, null, false))));
                                     return;
                                 }
@@ -3571,8 +3571,8 @@ class ModelCommitHandlerIntegrationTest {
         void on(
                 CreateAccount event,
                 Account account,
-                Entity<Account> entity) {
-            handled.set(List.of(account, entity.get()));
+                Graph<Account> graph) {
+            handled.set(List.of(account, graph.get()));
         }
     }
 
@@ -4399,7 +4399,7 @@ class ModelCommitHandlerIntegrationTest {
                 @io.fluxzero.sdk.tracking.handling.Association(
                         "primaryGrandchildren")
                 FamilyChild parent,
-                Entity<FamilyRoot> grandparent) {
+                Graph<FamilyRoot> grandparent) {
             return new ObservedFamily(
                     familyGrandchildId,
                     "assert:" + parent.name()

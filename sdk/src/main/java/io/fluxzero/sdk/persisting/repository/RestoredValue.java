@@ -18,10 +18,12 @@ package io.fluxzero.sdk.persisting.repository;
 
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.reflection.ReflectionUtils;
+import lombok.SneakyThrows;
 
-import java.lang.reflect.Array;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -32,6 +34,11 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.SortedSet;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 
 /**
  * Compares a value with its copy after serialization. Types of the application are compared by their fields: their own
@@ -48,34 +55,75 @@ final class RestoredValue {
         if (value == null || restored == null) { return false; }
         if (value instanceof Collection<?> a && restored instanceof Collection<?> b) {
             return a.size() == b.size() && (a instanceof Set<?> && !(a instanceof SortedSet<?>)
-                    ? sameContent(a, b, compared) : sameElements(a, b, compared));
+                    ? sameContent(a, b, compared) : sameElements(a, b, compared)) && sameOwnFields(a, b, compared);
         }
         if (value instanceof Map<?, ?> a && restored instanceof Map<?, ?> b) {
             return a.size() == b.size() && (a instanceof SortedMap<?, ?>
                     ? sameElements(a.keySet(), b.keySet(), compared) : sameContent(a.keySet(), b.keySet(), compared))
-                   && sameValues(a, b, compared);
+                   && sameValues(a, b, compared) && sameOwnFields(a, b, compared);
         }
         if (value instanceof Optional<?> a && restored instanceof Optional<?> b) {
             return same(a.orElse(null), b.orElse(null), compared);
         }
+        if (value instanceof Map.Entry<?, ?> a && restored instanceof Map.Entry<?, ?> b) {
+            return same(a.getKey(), b.getKey(), compared) && same(a.getValue(), b.getValue(), compared);
+        }
+        if (value instanceof AtomicReference<?> a && restored instanceof AtomicReference<?> b) {
+            return same(a.get(), b.get(), compared);
+        }
         Class<?> type = value.getClass();
         if (type.isArray()) {
-            int length = Array.getLength(value);
-            if (type != restored.getClass() || length != Array.getLength(restored)) { return false; }
-            if (type.getComponentType().isPrimitive()) { return Objects.deepEquals(value, restored); }
-            for (int i = 0; i < length; i++) {
-                if (!same(Array.get(value, i), Array.get(restored, i), compared)) { return false; }
-            }
-            return true;
+            return type == restored.getClass() && (type.getComponentType().isPrimitive()
+                    ? Objects.deepEquals(value, restored)
+                    : same(Arrays.asList((Object[]) value), Arrays.asList((Object[]) restored), compared));
         }
-        if (hasReliableEquals(value, type)) { return value.equals(restored); }
-        if (type != restored.getClass()) { return false; }
+        if (value instanceof AtomicInteger || value instanceof AtomicLong || value instanceof AtomicBoolean) {
+            return type == restored.getClass() && value.toString().equals(restored.toString());
+        }
+        if (value instanceof Enum<?> || value instanceof Metadata || !ofApplication(type)) { return value.equals(restored); }
+        return type == restored.getClass() && sameFields(value, restored, field -> !field.getName().startsWith("$"), compared);
+    }
+
+    /**
+     * Compares a field. Its value can be computed when it is used, by Kotlin or by a getter of Lombok: then it follows
+     * from the other fields, unless it was changed later.
+     */
+    @SneakyThrows
+    private static boolean sameField(Field field, Object value, Object restored, Set<Pair> compared) {
+        Object a = ReflectionUtils.getValue(field, value), b = ReflectionUtils.getValue(field, restored);
+        if (field.getType().getName().equals("kotlin.Lazy")) {
+            Method content = field.getType().getMethod("getValue");
+            return !(boolean) field.getType().getMethod("isInitialized").invoke(a)
+                   || sameContent(content.invoke(a), content.invoke(b), compared);
+        }
+        return same(a, b, compared) || b instanceof AtomicReference<?> unused && unused.get() == null
+                && same(ReflectionUtils.readProperty(field.getName(), value),
+                        ReflectionUtils.readProperty(field.getName(), restored), compared);
+    }
+
+    /** A type of a library, such as a regular expression, can have no {@code equals}. Then its text tells the difference. */
+    @SneakyThrows
+    private static boolean sameContent(Object a, Object b, Set<Pair> compared) {
+        return same(a, b, compared) || a != null && b != null && a.getClass() == b.getClass()
+                && (!ofApplication(a.getClass()) || ofKotlin(a.getClass()))
+                && a.getClass().getMethod("equals", Object.class).getDeclaringClass() == Object.class
+                && a.toString().equals(b.toString());
+    }
+
+    /** The application can add fields to a collection. Libraries keep its content in transient fields, except Kotlin. */
+    private static boolean sameOwnFields(Object value, Object restored, Set<Pair> compared) {
+        return !ofApplication(value.getClass()) || sameFields(
+                value, restored, field -> ofApplication(field.getDeclaringClass())
+                                          && !Modifier.isTransient(field.getModifiers())
+                                          && !ofKotlin(field.getDeclaringClass()), compared);
+    }
+
+    private static boolean sameFields(Object value, Object restored, Predicate<Field> filter, Set<Pair> compared) {
         if (!compared.add(new Pair(value, restored))) { return true; }
-        for (Field field : ReflectionUtils.getTypeMetadata(type).fields()) {
-            if (!Modifier.isStatic(field.getModifiers())
-                && !same(ReflectionUtils.getValue(field, value), ReflectionUtils.getValue(field, restored), compared)) {
-                return false;
-            }
+        for (Field field : ReflectionUtils.getTypeMetadata(value.getClass()).fields()) {
+            if (Modifier.isStatic(field.getModifiers()) || !filter.test(field)) { continue; }
+            if (!field.getDeclaringClass().isInstance(restored)) { return false; }
+            if (!sameField(field, value, restored, compared)) { return false; }
         }
         return true;
     }
@@ -107,12 +155,13 @@ final class RestoredValue {
         return true;
     }
 
-    /** The fields of these types can differ, or be inaccessible, while nothing is lost. */
-    private static boolean hasReliableEquals(Object value, Class<?> type) {
+    /** The fields of other types can differ, or be inaccessible, while nothing is lost. */
+    private static boolean ofApplication(Class<?> type) {
         ClassLoader loader = type.getClassLoader();
-        return loader == null || loader == ClassLoader.getPlatformClassLoader()
-               || value instanceof Enum<?> || value instanceof Metadata;
+        return loader != null && loader != ClassLoader.getPlatformClassLoader();
     }
+
+    private static boolean ofKotlin(Class<?> type) { return type.getName().matches("kotlinx?\\..*"); }
 
     /** Two instances that were compared. One instance can occur twice and be written differently each time. */
     private record Pair(Object value, Object restored) {

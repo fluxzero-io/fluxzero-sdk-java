@@ -16,9 +16,6 @@
 
 package io.fluxzero.sdk.modeling;
 
-import io.fluxzero.common.api.Metadata;
-import io.fluxzero.sdk.common.Message;
-import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.modeling.ChangeSet.Action;
 import io.fluxzero.sdk.scheduling.DeadlineInfo;
 import lombok.experimental.Delegate;
@@ -110,53 +107,18 @@ final class StagedGraph<T> implements Graph<T> {
         return this;
     }
 
-    private Action action(Object update, Metadata metadata, boolean rules, boolean check) {
-        Message message = ModelCommitHandlerRegistry.modelMessage(update);
-        return Action.update(metadata == null ? message : message.withMetadata(message.getMetadata().with(metadata)),
-                             id().toString(), type(), rules, check);
+    private Graph<T> add(Collection<?> updates, boolean rules, boolean check) {
+        return add(updates.stream().map(update -> Action.update(
+                ModelCommitHandlerRegistry.modelMessage(update), id().toString(), Graphs.modelType(this), rules, check)).toList());
     }
 
-    private List<Action> actions(Collection<?> updates, boolean rules) {
-        return updates.stream().map(update -> action(update, null, rules, false)).toList();
-    }
-
-    @Override
-    public Graph<T> stageChanges() { return this; }
-
-    @Override
-    public Graph<T> apply(Object update) { return add(List.of(action(update, null, false, false))); }
-
-    @Override
-    public Graph<T> apply(Object update, Metadata metadata) {
-        return add(List.of(action(update, metadata, false, false)));
-    }
-
-    @Override
-    public Graph<T> apply(DeserializingMessage update) { return apply((Object) update); }
-
-    @Override
-    public Graph<T> apply(Message update) { return apply((Object) update); }
-
-    @Override
-    public Graph<T> apply(Object... updates) { return add(actions(List.of(updates), false)); }
-
-    @Override
-    public Graph<T> apply(Collection<?> updates) { return add(actions(updates, false)); }
-
-    @Override
-    public Graph<T> assertAndApply(Object update) { return add(List.of(action(update, null, true, false))); }
-
-    @Override
-    public Graph<T> assertAndApply(Object update, Metadata metadata) {
-        return add(List.of(action(update, metadata, true, false)));
-    }
-
-    @Override
-    public Graph<T> assertAndApply(Collection<?> updates) { return add(actions(updates, true)); }
-
-    @Override
-    public <E extends Exception> Graph<T> assertLegal(Object update) {
-        return add(List.of(action(update, null, true, true)));
+    @Override public Graph<T> stageChanges() { return this; }
+    @Override public Graph<T> apply(Object update) { return add(List.of(update), false, false); }
+    @Override public Graph<T> apply(Collection<?> updates) { return add(updates, false, false); }
+    @Override public Graph<T> assertAndApply(Object update) { return add(List.of(update), true, false); }
+    @Override public Graph<T> assertAndApply(Collection<?> updates) { return add(updates, true, false); }
+    @Override public <E extends Exception> Graph<T> assertLegal(Object update) {
+        return add(List.of(update), true, true);
     }
 
     @Override
@@ -176,14 +138,9 @@ final class StagedGraph<T> implements Graph<T> {
         return view.stored(view.id().toString(), view.type());
     }
 
-    @Override
-    public boolean compareAndSet(T replacement) { throw independentWrite(); }
-
-    @Override
-    public Graph<T> updateAndGet(UnaryOperator<Graph<T>> update, int maxRetries) { throw independentWrite(); }
-
-    @Override
-    public Graph<T> getAndUpdate(UnaryOperator<Graph<T>> update, int maxRetries) { throw independentWrite(); }
+    @Override public boolean compareAndSet(T replacement) { throw independentWrite(); }
+    @Override public Graph<T> updateAndGet(UnaryOperator<Graph<T>> update, int maxRetries) { throw independentWrite(); }
+    @Override public Graph<T> getAndUpdate(UnaryOperator<Graph<T>> update, int maxRetries) { throw independentWrite(); }
 
     private static UnsupportedOperationException independentWrite() {
         return new UnsupportedOperationException(
@@ -191,25 +148,14 @@ final class StagedGraph<T> implements Graph<T> {
                 + "without staged changes, or use update().");
     }
 
-    @Override
-    public void reindex() { view().reindex(); }
-
-    @Override
-    public Graph<T> current() { return view().current().stageChanges(); }
-
-    @Override
-    public Graph<T> previous() { return view().previous(); }
-
-    @Override
-    public Graph<T> atStateIndex(long stateIndex) { return view().atStateIndex(stateIndex); }
-
-    @Override
-    public Optional<Graph<T>> playBackToEvent(Long eventIndex, String eventId) {
+    @Override public void reindex() { view().reindex(); }
+    @Override public Graph<T> current() { return view().current().stageChanges(); }
+    @Override public Graph<T> previous() { return view().previous(); }
+    @Override public Graph<T> atStateIndex(long stateIndex) { return view().atStateIndex(stateIndex); }
+    @Override public Optional<Graph<T>> playBackToEvent(Long eventIndex, String eventId) {
         return view().playBackToEvent(eventIndex, eventId);
     }
-
-    @Override
-    public Optional<Graph<T>> playBackToCondition(Predicate<Graph<T>> condition) {
+    @Override public Optional<Graph<T>> playBackToCondition(Predicate<Graph<T>> condition) {
         return view().playBackToCondition(condition);
     }
 
@@ -219,128 +165,49 @@ final class StagedGraph<T> implements Graph<T> {
         return current == null ? path : current;
     }
 
-    @Override
-    public T get() {
-        return view().get();
-    }
-
-    @Override
-    public <C> Optional<C> context(Class<C> contextType) {
-        return view().context(contextType);
-    }
-
-    @Override
-    public Class<T> type() {
-        return view().type();
-    }
-
-    @Override
-    public Optional<Class<T>> knownType() {
-        return view().knownType();
-    }
-
-    @Override
-    public Graph<T> withContext(Object... values) {
-        return staged(v -> v.withContext(values));
-    }
-
-    @Override
-    public Graph<T> strict(boolean strict) {
-        return staged(v -> v.strict(strict));
-    }
-
-    @Override
-    public Graph<T> selectPaths(String... paths) {
-        return staged(v -> v.selectPaths(paths));
-    }
-
-    @Override
-    public Graph<T> selectPaths(Collection<String> paths) {
-        return staged(v -> v.selectPaths(paths));
-    }
-
-    @Override
-    public Graph<T> filterNodes(Predicate<? super Graph<?>> predicate) {
+    @Override public T get() { return view().get(); }
+    @Override public <C> Optional<C> context(Class<C> contextType) { return view().context(contextType); }
+    @Override public Class<T> type() { return view().type(); }
+    @Override public Optional<Class<T>> knownType() { return view().knownType(); }
+    @Override public Graph<T> withContext(Object... values) { return staged(v -> v.withContext(values)); }
+    @Override public Graph<T> strict(boolean strict) { return staged(v -> v.strict(strict)); }
+    @Override public Graph<T> selectPaths(String... paths) { return staged(v -> v.selectPaths(paths)); }
+    @Override public Graph<T> selectPaths(Collection<String> paths) { return staged(v -> v.selectPaths(paths)); }
+    @Override public Graph<T> filterNodes(Predicate<? super Graph<?>> predicate) {
         return staged(v -> v.filterNodes(predicate));
     }
-
-    @Override
-    public Graph<T> filterBranches(Predicate<? super Graph<?>> predicate) {
+    @Override public Graph<T> filterBranches(Predicate<? super Graph<?>> predicate) {
         return staged(v -> v.filterBranches(predicate));
     }
-
-    @Override
-    public Graph<?> root() {
-        return staged(v -> v.root());
-    }
-
-    @Override
-    public Optional<Graph<?>> parent() {
-        return optional(v -> v.parent());
-    }
-
-    @Override
-    public List<Graph<?>> parents() {
-        return all(v -> v.parents());
-    }
-
-    @Override
-    public <P> Optional<Graph<P>> parent(Class<P> parentType) {
-        return optional(v -> v.parent(parentType));
-    }
-
-    @Override
-    public <A> Optional<Graph<A>> ancestor(Class<A> ancestorType) {
+    @Override public Graph<?> root() { return staged(v -> v.root()); }
+    @Override public Optional<Graph<?>> parent() { return optional(v -> v.parent()); }
+    @Override public List<Graph<?>> parents() { return all(v -> v.parents()); }
+    @Override public <P> Optional<Graph<P>> parent(Class<P> parentType) { return optional(v -> v.parent(parentType)); }
+    @Override public <A> Optional<Graph<A>> ancestor(Class<A> ancestorType) {
         return optional(v -> v.ancestor(ancestorType));
     }
-
-    @Override
-    public List<Graph<?>> children() {
-        return all(v -> v.children());
-    }
-
-    @Override
-    public List<Graph<?>> children(String path, String modelName, boolean knownOnly) {
+    @Override public List<Graph<?>> children() { return all(v -> v.children()); }
+    @Override public List<Graph<?>> children(String path, String modelName, boolean knownOnly) {
         return all(v -> v.children(path, modelName, knownOnly));
     }
-
-    @Override
-    public List<Graph<?>> namedChildren(String modelName, boolean knownOnly) {
+    @Override public List<Graph<?>> namedChildren(String modelName, boolean knownOnly) {
         return all(v -> v.namedChildren(modelName, knownOnly));
     }
-
-    @Override
-    public <C> List<Graph<C>> children(Class<C> childType) {
-        return all(v -> v.children(childType));
-    }
-
-    @Override
-    public <C> List<Graph<C>> children(String path, Class<C> childType) {
+    @Override public <C> List<Graph<C>> children(Class<C> childType) { return all(v -> v.children(childType)); }
+    @Override public <C> List<Graph<C>> children(String path, Class<C> childType) {
         return all(v -> v.children(path, childType));
     }
-
-    @Override
-    public List<Graph<?>> descendants(String path, String modelName, boolean knownOnly) {
+    @Override public List<Graph<?>> descendants(String path, String modelName, boolean knownOnly) {
         return all(v -> v.descendants(path, modelName, knownOnly));
     }
-
-    @Override
-    public <D> List<Graph<D>> descendants(Class<D> descendantType) {
+    @Override public <D> List<Graph<D>> descendants(Class<D> descendantType) {
         return all(v -> v.descendants(descendantType));
     }
-
-    @Override
-    public <D> List<Graph<D>> descendants(String path, Class<D> descendantType) {
+    @Override public <D> List<Graph<D>> descendants(String path, Class<D> descendantType) {
         return all(v -> v.descendants(path, descendantType));
     }
-
-    @Override
-    public Optional<Graph<?>> find(Object idOrAlias) {
-        return optional(v -> v.find(idOrAlias));
-    }
-
-    @Override
-    public <M> Optional<Graph<M>> find(Object idOrAlias, Class<M> modelType, GraphLookupPolicy lookupPolicy) {
+    @Override public Optional<Graph<?>> find(Object idOrAlias) { return optional(v -> v.find(idOrAlias)); }
+    @Override public <M> Optional<Graph<M>> find(Object idOrAlias, Class<M> modelType, GraphLookupPolicy lookupPolicy) {
         return optional(v -> v.find(idOrAlias, modelType, lookupPolicy));
     }
 }

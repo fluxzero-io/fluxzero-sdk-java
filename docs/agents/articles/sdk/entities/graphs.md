@@ -46,6 +46,9 @@ with one atomic `commit()`. If a Model changed in the meantime, the commit repea
 current state. A staged creation of a Model that exists by then is refused. A staged Graph that is not committed stores
 nothing, so it also serves as a preview.
 
+An update through a Graph only changes Models of the type of that Graph. If its `@Apply` methods also change other types,
+those changes are left out; use `Fluxzero.assertAndApply(update)` to store everything that an update changes.
+
 Inside `@Apply`, `@AssertLegal` and `@InterceptApply`, and on a historical Graph, `apply`, `update` and `delete` only
 change the Graph in memory, also in a handler that such a method calls on its own thread. An apply or interceptor
 returns the changed Graph to make it part of the running commit. `assertAndApply` always stores: inside `@Apply` as part

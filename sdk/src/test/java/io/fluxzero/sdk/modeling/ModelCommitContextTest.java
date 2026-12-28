@@ -24,11 +24,13 @@ import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import org.junit.jupiter.api.Test;
 
+import jakarta.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -65,7 +67,7 @@ class ModelCommitContextTest {
     }
 
     @Test
-    void injectsQualifiedSameTypeModelsAndEntityWrappers() {
+    void injectsQualifiedSameTypeModels() {
         Transfer command = new Transfer(new AccountId("source"), new AccountId("destination"));
         Entity<Account> source = entity(command.sourceId(), new Account(command.sourceId(), 10));
         Entity<Account> destination = entity(
@@ -76,12 +78,12 @@ class ModelCommitContextTest {
                 (Account) entityHelper.applyInvoker(message, source).orElseThrow().invoke());
 
         assertEquals(new Account(command.destinationId(), 30), result);
-        assertSame(source, command.sourceEntity);
-        assertSame(destination, command.destinationEntity);
+        assertSame(source.get(), command.source);
+        assertSame(destination.get(), command.destination);
     }
 
     @Test
-    void injectsEmptyEntityWrapperButNotAbsentNonNullableValue() {
+    void injectsAbsentModelOnlyAsNullableValue() {
         CreateDependent command = new CreateDependent(
                 new OrderId("new"), new InventoryId("missing"));
         Entity<Order> order = entity(command.orderId(), null);
@@ -92,7 +94,6 @@ class ModelCommitContextTest {
                 (Order) entityHelper.applyInvoker(message, order).orElseThrow().invoke());
 
         assertEquals(new Order(command.orderId(), "created"), result);
-        assertSame(inventory, command.injected);
 
         RequiresInventoryValue invalid = new RequiresInventoryValue(
                 command.orderId(), command.inventoryId());
@@ -181,8 +182,8 @@ class ModelCommitContextTest {
             OrderId orderId, InventoryId inventoryId, List<String> invocations) {
 
         @AssertLegal
-        void assertStock(Order order, Entity<Inventory> inventory) {
-            invocations.add("assert:" + inventory.get().available());
+        void assertStock(Order order, Inventory inventory) {
+            invocations.add("assert:" + inventory.available());
         }
 
         @InterceptApply
@@ -211,8 +212,8 @@ class ModelCommitContextTest {
     private static class Transfer {
         private final AccountId sourceId;
         private final AccountId destinationId;
-        private Entity<Account> sourceEntity;
-        private Entity<Account> destinationEntity;
+        private Account source;
+        private Account destination;
 
         private Transfer(AccountId sourceId, AccountId destinationId) {
             this.sourceId = sourceId;
@@ -229,19 +230,18 @@ class ModelCommitContextTest {
 
         @Apply
         Account apply(
-                @io.fluxzero.sdk.tracking.handling.Association("sourceId") Entity<Account> source,
-                @io.fluxzero.sdk.tracking.handling.Association("destinationId") Entity<Account> destination) {
-            sourceEntity = source;
-            destinationEntity = destination;
-            return new Account(destination.get().accountId(),
-                               source.get().balance() + destination.get().balance());
+                @io.fluxzero.sdk.tracking.handling.Association("sourceId") Account source,
+                @io.fluxzero.sdk.tracking.handling.Association("destinationId") Account destination) {
+            this.source = source;
+            this.destination = destination;
+            return new Account(destination.accountId(),
+                               source.balance() + destination.balance());
         }
     }
 
     private static class CreateDependent {
         private final OrderId orderId;
         private final InventoryId inventoryId;
-        private Entity<Inventory> injected;
 
         private CreateDependent(OrderId orderId, InventoryId inventoryId) {
             this.orderId = orderId;
@@ -257,8 +257,8 @@ class ModelCommitContextTest {
         }
 
         @Apply
-        Order apply(Entity<Inventory> inventory) {
-            injected = inventory;
+        Order apply(@Nullable Inventory inventory) {
+            assertNull(inventory);
             return new Order(orderId, "created");
         }
     }

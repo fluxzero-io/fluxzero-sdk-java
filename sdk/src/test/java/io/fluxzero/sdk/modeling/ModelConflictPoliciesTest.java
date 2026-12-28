@@ -84,7 +84,7 @@ class ModelConflictPoliciesTest {
     @Test
     void implicitCreationInheritsTheSameRetryPolicyAsUpdates() throws Exception {
         Change creation = Change.applied(
-                "new", DefaultModel.class, -1L, null, null,
+                "new", DefaultModel.class, -1L, null,
                 new DefaultModel("new"), method("inherit"), null, false);
 
         assertEquals(ModelConflictPolicy.RETRY, evaluation(creation)
@@ -97,7 +97,7 @@ class ModelConflictPoliciesTest {
     @Test
     void explicitCreationRetryOverridesAnApplicationFailPolicy() throws Exception {
         Change creation = Change.applied(
-                "new", DefaultModel.class, -1L, null, null,
+                "new", DefaultModel.class, -1L, null,
                 new DefaultModel("new"), method("retry"), null, false);
 
         assertEquals(ModelConflictPolicy.RETRY, evaluation(creation)
@@ -110,7 +110,7 @@ class ModelConflictPoliciesTest {
         Change creation =
                 Change.applied(
                         "new", DefaultModel.class,
-                        -1L, null, null,
+                        -1L, null,
                         new DefaultModel("new"),
                         method("accept"), null, false);
 
@@ -125,7 +125,7 @@ class ModelConflictPoliciesTest {
         Change creation =
                 Change.applied(
                         "new", DefaultModel.class,
-                        -1L, null, null,
+                        -1L, null,
                         new DefaultModel("new"),
                         method("retry"), null, false);
 
@@ -159,7 +159,7 @@ class ModelConflictPoliciesTest {
             Class<?> type,
             Executable handler) {
         return Change.applied(
-                id, type, 0L, null,
+                id, type, 0L,
                 null, new Object(), handler,
                 null, false);
     }

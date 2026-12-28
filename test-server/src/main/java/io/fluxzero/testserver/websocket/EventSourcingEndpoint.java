@@ -148,17 +148,13 @@ public class EventSourcingEndpoint extends WebsocketEndpoint {
 
     @Override
     protected RequestResult prepareResult(ServerWebsocketSession session, RequestResult result) {
+        if (WebSocketCapabilities.supportsModelOutcomes(getRequestHeaders(session))) { return result; }
         return switch (result) {
-            case GetModelEventsResult events when !supportsOutcomes(session) -> events.withoutOutcomes();
-            case GetModelReconstructionResult value when !supportsOutcomes(session) -> value.withoutOutcomes();
-            case GetModelGraphResult graph when !supportsOutcomes(session) ->
-                    graph.withEvents(graph.getEvents().withoutOutcomes());
+            case GetModelEventsResult events -> events.withoutOutcomes();
+            case GetModelReconstructionResult value -> value.withoutOutcomes();
+            case GetModelGraphResult graph -> graph.withEvents(graph.getEvents().withoutOutcomes());
             case null, default -> result;
         };
-    }
-
-    private boolean supportsOutcomes(ServerWebsocketSession session) {
-        return WebSocketCapabilities.supportsModelOutcomes(getRequestHeaders(session));
     }
 
     @Handle

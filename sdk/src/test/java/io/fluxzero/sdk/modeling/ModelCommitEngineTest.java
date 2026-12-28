@@ -29,6 +29,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import jakarta.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -1772,21 +1773,21 @@ class ModelCommitEngineTest {
         }
 
         @AssertLegal(priority = -100)
-        void before(Entity<PhasedOrder> order) {
+        void before(@Nullable PhasedOrder order) {
             observations.add("payload-before-"
-                             + (order.get() == null ? "empty" : order.get().value())
+                             + (order == null ? "empty" : order.value())
                              + "-" + phase);
         }
 
         @Apply(publicationStrategy = EventPublicationStrategy.STORE_ONLY)
-        PhasedOrder apply(Entity<PhasedOrder> order) {
+        PhasedOrder apply(@Nullable PhasedOrder order) {
             observations.add("payload-apply-"
-                             + (order.get() == null ? "empty" : order.get().value())
+                             + (order == null ? "empty" : order.value())
                              + "-" + phase);
             return new PhasedOrder(
                     phasedOrderId,
-                    order.get() == null
-                            ? "created-payload" : order.get().value() + "-payload");
+                    order == null
+                            ? "created-payload" : order.value() + "-payload");
         }
 
         @AssertLegal(afterHandler = true, priority = -100)

@@ -78,10 +78,7 @@ record EmbeddedModelPlan(Class<?> rootType, List<EntityMetadata.HandlerMethod> m
             List<EntityMetadata.HandlerMethod> methods = new ArrayList<>(structure.types().stream()
                     .flatMap(type -> EntityMetadata.of(type).handlerMethods().stream())
                     .filter(method -> EntityMetadata.acceptsPayload(method, payloadType)).distinct().toList());
-            EntityMetadata.of(payloadType).applyMethods().stream().filter(method ->
-                    method.executable() instanceof java.lang.reflect.Method executable
-                    && structure.types().stream().anyMatch(type -> type.isAssignableFrom(executable.getReturnType())))
-                    .forEach(methods::add);
+            EntityMetadata.of(payloadType).applyMethods().stream().filter(structure::isReturnedBy).forEach(methods::add);
             boolean dynamicRoot = addressedRoots.contains(root) && open(root);
             boolean writes = dynamicRoot && writableRoots.contains(root)
                     || methods.stream().anyMatch(m -> m.kind() != EntityMetadata.HandlerKind.ASSERT_LEGAL);
@@ -101,20 +98,13 @@ record EmbeddedModelPlan(Class<?> rootType, List<EntityMetadata.HandlerMethod> m
         return List.copyOf(result);
     }
 
-    /**
-     * Returns whether the payload declares an {@code @Apply} method whose result is a member of a Model that the
-     * payload addresses with a typed ID. Such a payload is a command of its own, although its result is not a Model.
-     */
+    /** See {@link ModelCommitHandlerRegistry#declaresMemberApply(Class)}. */
     static boolean declaresMemberApply(Class<?> payloadType) {
         return !EntityMetadata.of(payloadType).applyMethods().isEmpty()
                && declaresMemberApply(payloadType, MutationPlan.referencedModelTypes(payloadType));
     }
 
-    /**
-     * Returns whether the payload declares an {@code @Apply} method whose result is a member of one of the given
-     * Models. Used for a payload that addresses its owner with an untyped ID: the Models an application registers
-     * then stand in for the owner the payload does not name.
-     */
+    /** See {@link ModelCommitHandlerRegistry#declaresMemberApply(Class, Collection)}. */
     static boolean declaresMemberApply(Class<?> payloadType, Collection<Class<?>> modelTypes) {
         List<EntityMetadata.HandlerMethod> applies = EntityMetadata.of(payloadType).applyMethods();
         if (applies.isEmpty() || modelTypes.isEmpty()) {
@@ -122,18 +112,15 @@ record EmbeddedModelPlan(Class<?> rootType, List<EntityMetadata.HandlerMethod> m
         }
         // a member that declares its own @Apply is not a command; its owner tracks the payloads it names
         return modelTypes.stream().map(EmbeddedModelPlan::structure)
-                .filter(structure -> structure.types().stream().noneMatch(type -> type.isAssignableFrom(payloadType)))
-                .anyMatch(structure -> applies.stream().anyMatch(
-                        method -> method.executable() instanceof java.lang.reflect.Method executable
-                                  && structure.types().stream()
-                                          .anyMatch(type -> type.isAssignableFrom(executable.getReturnType()))));
+                .filter(structure -> !structure.accepts(payloadType))
+                .anyMatch(structure -> applies.stream().anyMatch(structure::isReturnedBy));
     }
 
     /** Whether the {@code @Apply} method is declared by, or returns, a member of the given Model. */
     static boolean appliesToMember(EntityMetadata.HandlerMethod apply, Class<?> root) {
-        return apply.executable() instanceof java.lang.reflect.Method method
-               && structure(root).types().stream().anyMatch(type -> type.isAssignableFrom(method.getReturnType())
-                                                                    || type.isAssignableFrom(method.getDeclaringClass()));
+        Structure structure = structure(root);
+        return structure.isReturnedBy(apply) || apply.executable() instanceof java.lang.reflect.Method method
+                                                && structure.accepts(method.getDeclaringClass());
     }
 
     static List<EntityMetadata.HandlerMethod> methods(Class<?> root) {
@@ -150,6 +137,15 @@ record EmbeddedModelPlan(Class<?> rootType, List<EntityMetadata.HandlerMethod> m
         private Structure(List<Class<?>> types) {
             this(types, types.stream().anyMatch(type -> !type.isSealed()
                     && !java.lang.reflect.Modifier.isFinal(type.getModifiers())));
+        }
+
+        /** Whether a value of the given type can be a member. */
+        boolean accepts(Class<?> valueType) {
+            return types.stream().anyMatch(type -> type.isAssignableFrom(valueType));
+        }
+
+        boolean isReturnedBy(EntityMetadata.HandlerMethod method) {
+            return method.executable() instanceof java.lang.reflect.Method executable && accepts(executable.getReturnType());
         }
 
         private static List<Class<?>> find(Class<?> root) {

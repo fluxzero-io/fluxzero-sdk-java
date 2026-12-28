@@ -255,15 +255,11 @@ with one atomic `commit()`. If a Model changed in the meantime, the commit repea
 current state. A staged creation of a Model that exists by then is refused. A staged Graph that is not committed stores
 nothing, so it also serves as a preview.
 
-Inside `@Apply`, `@AssertLegal` and `@InterceptApply`, and on a historical Graph, `apply`, `update` and `delete` only
-change the Graph in memory, also in a handler that such a method calls on its own thread. An apply or interceptor
-returns the changed Graph to make it part of the running commit. `assertAndApply` always stores: inside `@Apply` as part
-of the running commit, elsewhere as a commit of its own.
+An update through a Graph only changes Models of the type of that Graph. If its `@Apply` methods also change other types,
+those changes are left out; use `Fluxzero.assertAndApply(update)` to store everything that an update changes.
 
-A `Message` is stored once: applying the same one again to its Model repeats nothing, and to a second Model is refused.
-Give each Model the payload instead. This protection does not cover changes that are staged and committed again.
-An update that an interceptor adds changes the Model of the Graph, unless it names another Model
-than the intercepted update does.
+Inside `@Apply`, `@AssertLegal` and `@InterceptApply`, and on a historical Graph, only `assertAndApply` stores. See
+`/docs/sdk/entities/graphs` for writes inside those methods and for applying the same `Message` more than once.
 
 Use `optional()`, `map(...)`, `mapIfPresent(...)` or `filterPresent()` for wrapper/value handling that must not load
 relationships. `stream()` walks every placement lazily in deterministic order; `find(idOrAlias)` and

@@ -39,7 +39,7 @@ import java.lang.annotation.Target;
  *     <li>The command or query object itself</li>
  *     <li>Any matching entity from the aggregate tree (including parent or grandparent entities)</li>
  *     <li>Any independently stored {@link Model @Model} loaded for the current model commit, either as its value or
- *         as {@link Graph}{@code <T>} or {@link Entity}{@code <T>}</li>
+ *         as {@link Graph}{@code <T>}</li>
  *     <li>Other framework-specific types like {@link io.fluxzero.sdk.common.Message} or {@link io.fluxzero.sdk.tracking.handling.authentication.User}</li>
  * </ul>
  * Commit-scoped models injected into an assertion are read-only inputs; injection alone does not target or store them.

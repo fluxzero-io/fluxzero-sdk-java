@@ -271,7 +271,6 @@ public class DefaultAggregateRepository extends AbstractNamespaced<AggregateRepo
 
     @Override
     public <T> Entity<T> loadEntityFallback(Object entityId, Class<T> entityType) {
-        ApplyReads.noteOther();
         if (Object.class.equals(entityType)
             || ReflectionUtils.getTypeMetadata(entityType).typeAnnotation(Aggregate.class) != null) {
             return load(entityId, entityType);

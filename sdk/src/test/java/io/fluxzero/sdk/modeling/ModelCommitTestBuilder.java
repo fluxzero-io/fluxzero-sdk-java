@@ -37,7 +37,7 @@ public final class ModelCommitTestBuilder {
             Executable handler,
             DeserializingMessage message) {
         Change change = Change.applied(
-                modelId, modelType, beforeSequenceNumber, null,
+                modelId, modelType, beforeSequenceNumber,
                 before, after, handler, null, false);
         return CommitAttempt.fromChanges(
                 readStateIndex, List.of(modelId), Map.of(modelId, modelType),

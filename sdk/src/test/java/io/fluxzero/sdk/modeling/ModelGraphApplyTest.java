@@ -644,7 +644,7 @@ class ModelGraphApplyTest {
     }
     record ReturnArray(OrderId orderId) { @Apply Shipment[] apply(Graph<Order> order) { return new Shipment[0]; } }
     record ReturnEntity(ShipmentId shipmentId) {
-        @Apply Entity<Shipment> apply(Entity<Shipment> shipment) { return shipment; }
+        @Apply Entity<Shipment> apply(Graph<Shipment> shipment) { return Fluxzero.asEntity(shipment.get()); }
     }
     @SuppressWarnings("rawtypes")
     record ReturnRawList(OrderId orderId) { @Apply List apply(Graph<Order> order) { return List.of(); } }

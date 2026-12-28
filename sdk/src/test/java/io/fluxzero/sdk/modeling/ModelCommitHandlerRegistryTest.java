@@ -806,6 +806,7 @@ class ModelCommitHandlerRegistryTest {
     /** The event was migrated before this Model was added, so its value would be missing without anyone noticing. */
     @Test
     void repeatedPublishedEventMigrationFailsForAModelThatWasNotMigrated() {
+        AtomicReference<String> stored = new AtomicReference<>("other");
         DefaultModelRepository repository = mockRepository();
         stubModelLoads(repository);
         EventStoreClient eventStoreClient = mock(EventStoreClient.class);
@@ -814,7 +815,7 @@ class ModelCommitHandlerRegistryTest {
             return CompletableFuture.completedFuture(CommitModelsResult.accepted(
                     commit.getRequestId(), commit.getCommitId(), List.of(new ModelUpdate(
                             ModelUpdateKind.COMMIT, commit.getCommitId(), 0, 91L, 42L, List.of(
-                                    new ModelCommitTargetResult("other", 0L, true),
+                                    new ModelCommitTargetResult(stored.get(), 0L, true),
                                     new ModelCommitTargetResult("another", 0L, true)))))
                     .asDuplicateForRequest(commit.getRequestId()));
         });
@@ -822,6 +823,9 @@ class ModelCommitHandlerRegistryTest {
         try {
             var migration = subject.migratePublishedEvent(new Message(new TimingCreateCommand("added")), 42L);
             assertThrows(CompletionException.class, migration::join);
+            // The missing Model can be one that was erased since.
+            stored.set("erased:token");
+            subject.migratePublishedEvent(new Message(new TimingCreateCommand("added")), 42L).join();
         } finally {
             subject.close();
         }
@@ -2065,7 +2069,6 @@ class ModelCommitHandlerRegistryTest {
                         "cascade-child",
                         ProjectionChild.class,
                         0L,
-                        null,
                         new Object(),
                         null,
                         null,
@@ -2470,7 +2473,7 @@ class ModelCommitHandlerRegistryTest {
             Class<?> modelType,
             java.lang.reflect.Executable handler) {
         return Change.applied(
-                modelId, modelType, 0L, null,
+                modelId, modelType, 0L,
                 null, new Object(), handler,
                 null, false);
     }

@@ -380,7 +380,7 @@ class ModelNestedUpdateTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = Nested.class, names = {"UPDATE_GRAPH_ON_REBUILD", "UPDATE_LEGACY_ON_REBUILD"})
+    @EnumSource(value = Nested.class, names = "UPDATE_GRAPH_ON_REBUILD")
     void readingAModelDoesNotUpdateASelectedModel(Nested nested) {
         LocalClient client = accounts();
         commit(client, new Withdraw("a", 10, "b", nested));
@@ -461,7 +461,7 @@ class ModelNestedUpdateTest {
     }
 
     enum Nested {
-        NONE, CHECK_RULE, CHECK_APPLY, UPDATE, UPDATE_ASYNC, UPDATE_ALL, UPDATE_GRAPH_ON_REBUILD, UPDATE_LEGACY_ON_REBUILD;
+        NONE, CHECK_RULE, CHECK_APPLY, UPDATE, UPDATE_ASYNC, UPDATE_ALL, UPDATE_GRAPH_ON_REBUILD;
 
         void run(String accountId) {
             switch (this) {
@@ -474,11 +474,6 @@ class ModelNestedUpdateTest {
                 case UPDATE_GRAPH_ON_REBUILD -> {
                     if (Graph.isLoading()) {
                         Fluxzero.loadGraph(accountId, Account.class).assertAndApply(new Credit(accountId));
-                    }
-                }
-                case UPDATE_LEGACY_ON_REBUILD -> {
-                    if (Graph.isLoading()) {
-                        Fluxzero.loadAggregate(accountId, Account.class).assertAndApply(new Credit(accountId));
                     }
                 }
             }

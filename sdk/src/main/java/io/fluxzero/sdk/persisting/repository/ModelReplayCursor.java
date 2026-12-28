@@ -846,6 +846,11 @@ final class ModelReplayCursor {
         }
     }
 
+    private static EventSourcingException incompleteHistory(ModelHeadState head) {
+        return invalid("Model '%s' cannot be reconstructed at state index %d because its stored history is incomplete"
+                               .formatted(head.getModelId(), head.getStateIndex()));
+    }
+
     private static long addSaturated(long left, long right) {
         return right > Long.MAX_VALUE - left ? Long.MAX_VALUE : left + right;
     }
@@ -1035,7 +1040,6 @@ final class ModelReplayCursor {
 
     CommitAttempt contextWithHeadProbe(MutationPlan.Resolution resolution, ModelReadBoundary boundary,
                                        ModelCacheTracker cacheTracker, boolean requireBoundary, HeadProbe probe) {
-        ApplyReads.noteOther();
         boolean storedTypes = false;
         for (int attempt = 0; attempt < MAX_DOCUMENT_REBASE_ATTEMPTS; attempt++) {
             try {
@@ -1059,7 +1063,6 @@ final class ModelReplayCursor {
                                              Function<String, Entity<?>> pendingAncestor, ModelCacheTracker cacheTracker,
                                              boolean requireBoundary, boolean migration, boolean forceStorageBoundary,
                                              HeadProbe probe) {
-        ApplyReads.noteOther();
         boolean storedWriteTypes = false;
         for (int attempt = 0; attempt < MAX_DOCUMENT_REBASE_ATTEMPTS; attempt++) {
             try {
@@ -1089,6 +1092,7 @@ final class ModelReplayCursor {
                                              Map<String, Object> stagedValues, Function<String, Entity<?>> pendingAncestor,
                                              ModelCacheTracker cacheTracker, boolean requireBoundary, boolean migration,
                                              boolean forceStorageBoundary, HeadProbe probe, boolean modelAliasRead) {
+        ApplyReads.noteOther();
         Objects.requireNonNull(resolution, "resolution");
         Objects.requireNonNull(boundary, "boundary");
         Objects.requireNonNull(stagedValues, "stagedValues");
@@ -1107,7 +1111,8 @@ final class ModelReplayCursor {
         String ancestryOwner = null;
         if (resolution.hasAncestorDependencies()) {
             boolean reusable = cacheTracker != null && !historicalBoundary && !migration && !forceStorageBoundary
-                    && probe == null && stagedValues.isEmpty() && resolution.models().size() == 1
+                    && probe == null && resolution.models().size() == 1
+                    && keepsParents(resolution.models().getFirst(), stagedValues, cacheTracker)
                     // An alias lookup owns no cache entry of its own and must establish its owner at storage.
                     && !EntityMetadata.validate(resolution.models().getFirst().modelType()).hasAliases();
             if (reusable) {
@@ -1117,8 +1122,9 @@ final class ModelReplayCursor {
                 }
                 ancestryOwner = resolution.models().getFirst().modelId();
             }
+            // With the same parents, the stored relationships can be read, and retained for a next read.
             AncestorResult ancestors = resolveAncestors(
-                    resolution, boundary, stagedValues, pendingAncestor);
+                    resolution, boundary, reusable ? Map.of() : stagedValues, pendingAncestor);
             observedAncestry = ancestors.ancestry();
             resolution = ancestors.resolution();
             ancestorStateIndex = ancestors.stateIndex();
@@ -1366,19 +1372,12 @@ final class ModelReplayCursor {
                 target -> target.access().writes()
                           && EntityMetadata.validate(target.modelType())
                                   .rootConfiguration().orElseThrow().eventSourced());
-        if (writesEventSourcedModel) {
-            documentTargets.stream()
-                    .filter(target -> target.access().reads())
-                    .map(target -> documentHeads.get(target.modelId()))
-                    .filter(Objects::nonNull)
-                    .filter(head -> !head.isHistoryComplete())
-                    .findFirst()
-                    .ifPresent(head -> {
-                        throw invalid(
-                                "Model '%s' cannot be reconstructed at state index %d because its stored history is incomplete"
-                                        .formatted(head.getModelId(), head.getStateIndex()));
-                    });
-        }
+        ModelHeadState incomplete = !writesEventSourcedModel ? null : documentTargets.stream()
+                .filter(target -> target.access().reads())
+                .map(target -> documentHeads.get(target.modelId()))
+                .filter(Objects::nonNull)
+                .filter(head -> !head.isHistoryComplete())
+                    .findFirst().orElse(null);
         if (!requireBoundary && replayTargets.isEmpty()
             && ancestorStateIndex == null && documentCacheBoundary != null) {
             stateIndex = documentCacheBoundary;
@@ -1390,6 +1389,10 @@ final class ModelReplayCursor {
         Map<String, String> aliasReads = null;
         for (MutationPlan.ResolvedModel target : resolution.models()) {
             Entity<?> entity = loaded.get(target.modelId());
+            if (entity != null && entity.isEmpty() && !target.modelId().equals(entity.id().toString())) {
+                // The Model that has this alias by now was deleted at this boundary, so the ID led to nothing then.
+                loaded.put(target.modelId(), entity = session().empty(target));
+            }
             String resolvedId = entity != null && entity.isPresent() && entity.id() != null
                     ? entity.id().toString() : target.modelId();
             if (!primaryOnly && !target.access().writes() && (!resolvedId.equals(target.modelId())
@@ -1438,6 +1441,7 @@ final class ModelReplayCursor {
         }
         CommitAttempt context = CommitAttempt.create(stateIndex, resolution, loaded).withAncestorReads(ancestorReads)
                 .withAliasResolutions(aliasReads == null ? Map.of() : aliasReads);
+        if (incomplete != null) { context.incompleteHistory(() -> incompleteHistory(incomplete)); }
         return cachedBoundary ? context.atCachedBoundary() : context;
         } finally {
             if (resolvedTypeReads != null) {
@@ -1786,7 +1790,6 @@ final class ModelReplayCursor {
 
     ModelGraphResolver.Identity graphIdentity(String requestedId, Class<?> type, ModelReadBoundary boundary,
                                                boolean historical, ModelCacheTracker cacheTracker, boolean exact) {
-        ApplyReads.noteOther();
         return graphIdentity(requestedId, type, boundary, historical, cacheTracker, exact, false);
     }
 
@@ -1798,7 +1801,6 @@ final class ModelReplayCursor {
 
     ModelGraphResolver.Identity graphFallbackIdentity(String requestedId, Class<?> type, ModelReadBoundary boundary,
                                                        boolean historical, ModelCacheTracker cacheTracker, HeadProbe probe) {
-        ApplyReads.noteOther();
         return graphIdentity(requestedId, type, boundary, historical, cacheTracker, false, true,
                              probe == null || !probe.id.equals(requestedId) ? null : probe.result);
     }
@@ -1812,6 +1814,7 @@ final class ModelReplayCursor {
     private ModelGraphResolver.Identity graphIdentity(String requestedId, Class<?> type, ModelReadBoundary boundary,
                                                        boolean historical, ModelCacheTracker cacheTracker,
                                                        boolean exact, boolean fallback, LoadResult probed) {
+        ApplyReads.noteOther();
         Entity<?> cached = fallback ? null : cachedGraphValue(requestedId, type, boundary, historical, cacheTracker);
         if (cached != null) {
             return new ModelGraphResolver.Identity(requestedId, true, boundary, false, () -> cached);
@@ -2064,7 +2067,6 @@ final class ModelReplayCursor {
     }
 
     Map<String, ModelGraphResolver.Revision> graphRevisions(Map<String, Class<?>> types, ModelReadBoundary boundary) {
-        ApplyReads.noteOther();
         LoadResult loaded = loadHeads(List.copyOf(types.keySet()), boundary);
         if (!Objects.equals(boundary.stateIndex(), loaded.stateIndex())) {
             throw new GraphBoundaryMovedException("Graph revisions changed their pinned state boundary");
@@ -2617,7 +2619,6 @@ final class ModelReplayCursor {
             ModelReadBoundary boundary,
             String namespace,
             Map<String, Entity<?>> staged) {
-        ApplyReads.noteOther();
         Objects.requireNonNull(rootId, "rootId");
         Objects.requireNonNull(rootType, "rootType");
         Objects.requireNonNull(options, "options");
@@ -3300,6 +3301,21 @@ final class ModelReplayCursor {
         return CommitAttempt.create(validThrough, selection.resolution(), loaded).atCachedBoundary().withAncestorReads(
                 new ModelAncestorResolver.AncestorReads(
                         validThrough, selection.reads().parentCollections(), selection.reads().modelTypes()));
+    }
+
+    /** Whether at most the target itself was changed in memory, without a change of its parents. */
+    private static boolean keepsParents(MutationPlan.ResolvedModel target, Map<String, Object> stagedValues,
+                                        ModelCacheTracker cacheTracker) {
+        if (stagedValues.isEmpty()) { return true; }
+        String id = target.modelId();
+        Object staged = stagedValues.size() == 1 ? stagedValues.get(id) : null;
+        ModelCacheTracker.CurrentModel stored =
+                staged == null ? null : cacheTracker.peekCurrentVersion(id, target.modelType());
+        if (stored == null || stored.entity().isEmpty() || stored.entity().get().getClass() != staged.getClass()) {
+            return false;
+        }
+        EntityMetadata metadata = EntityMetadata.of(staged.getClass());
+        return metadata.parentRelationships(id, stored.entity().get()).equals(metadata.parentRelationships(id, staged));
     }
 
     private boolean addPendingAncestorValues(

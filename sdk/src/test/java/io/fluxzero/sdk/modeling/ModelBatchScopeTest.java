@@ -922,7 +922,7 @@ class ModelBatchScopeTest {
                             0L, List.of(id), Map.of(id, AliasModel.class),
                             List.of(new CommitAttempt.Step(
                                     current, List.of(Change.applied(
-                                            id, AliasModel.class, -1L, null,
+                                            id, AliasModel.class, -1L,
                                             null, new AliasModel(id, id, 1),
                                             null, null, false)))));
                     ModelBatchScope.stage(null, entry);
@@ -966,7 +966,7 @@ class ModelBatchScopeTest {
                     0L, List.of("ready"), Map.of("ready", AliasModel.class),
                     List.of(new CommitAttempt.Step(
                             current, List.of(Change.applied(
-                                    "ready", AliasModel.class, -1L, null,
+                                    "ready", AliasModel.class, -1L,
                                     null, new AliasModel("ready", "ready", 1),
                                     null, null, false)))));
             ModelBatchScope.stage(null, entry);
@@ -1327,7 +1327,7 @@ class ModelBatchScopeTest {
                                         List.of(new CommitAttempt.Step(
                                                 current, List.of(Change.applied(
                                                         before.id(), ModelContract.class,
-                                                        0L, null, before, after, null,
+                                                        0L, before, after, null,
                                                         null, false))))));
                     } else {
                         Entity<Object> empty = ImmutableModelRoot.builder()
@@ -1399,10 +1399,10 @@ class ModelBatchScopeTest {
                                        second.id(), AliasModel.class),
                                 current, List.of(
                                         Change.applied(
-                                                first.id(), AliasModel.class, -1L, null,
+                                                first.id(), AliasModel.class, -1L,
                                                 null, first, null, null, false),
                                         Change.applied(
-                                                second.id(), AliasModel.class, -1L, null,
+                                                second.id(), AliasModel.class, -1L,
                                                 null, second, null, null, false))));
                         return;
                     }
@@ -1445,7 +1445,7 @@ class ModelBatchScopeTest {
                 List.of(new CommitAttempt.Step(
                         message, List.of(Change.applied(
                                 modelId, AliasModel.class,
-                                0L, null, before, after, null,
+                                0L, before, after, null,
                                 null, false)))));
     }
 

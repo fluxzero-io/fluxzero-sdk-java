@@ -17,6 +17,9 @@
 package io.fluxzero.sdk.modeling;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import io.fluxzero.common.MessageType;
+import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
 import lombok.ToString;
@@ -27,6 +30,8 @@ import lombok.experimental.SuperBuilder;
 import lombok.extern.jackson.Jacksonized;
 
 import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * Immutable entity wrapper for one independently stored model revision.
@@ -34,6 +39,8 @@ import java.time.Instant;
  * Model sequence numbers are local to the model stream. {@link #stateIndex()} is the namespace-wide state boundary at
  * which this revision became current; it is deliberately distinct from the global event-log index exposed through
  * {@link #lastEventIndex()}.
+ * <p>
+ * Applications change a model through its {@link Graph}. This revision can only be read.
  *
  * @param <T> model value type
  */
@@ -126,6 +133,37 @@ public class ImmutableModelRoot<T> extends ImmutableRoot<T>
                 id, type, idProperty, value, entityHelper, serializer,
                 lastEventId, lastEventIndex, timestamp,
                 sequenceNumber, stateIndex, previous);
+    }
+
+    @Override
+    public Entity<T> apply(DeserializingMessage message) { throw changedThroughGraph(); }
+
+    @Override
+    public Entity<T> commit() { throw changedThroughGraph(); }
+
+    private RuntimeException changedThroughGraph() {
+        return new UnsupportedOperationException(
+                "%s '%s' is a Model, which is changed through its Graph. Load it with Fluxzero.loadModel()."
+                        .formatted(type().getSimpleName(), id()));
+    }
+
+    /**
+     * Computes what storing the update would make of this revision.
+     *
+     * @param others the values that other Models got in memory before, by ID
+     */
+    @SuppressWarnings("unchecked")
+    Entity<T> compute(Message update, Map<String, Entity<?>> others) {
+        // An @Apply can catch a refusal, which a rebuild does not repeat.
+        ApplyReads.noteOther();
+        if (id() != null && type() != null) {
+            Map<String, Entity<?>> values = new LinkedHashMap<>(others);
+            values.put(id().toString(), this);
+            Map<String, Entity<?>> changed = ChangeSet.compute(update, id().toString(), type(), values);
+            if (changed != null) { return (Entity<T>) changed.getOrDefault(id().toString(), this); }
+        }
+        Entity<T> applied = super.apply(new DeserializingMessage(update, MessageType.EVENT, null, serializer()));
+        return applied == this ? this : ((ImmutableModelRoot<T>) applied).withPrevious(this);
     }
 
     @Override

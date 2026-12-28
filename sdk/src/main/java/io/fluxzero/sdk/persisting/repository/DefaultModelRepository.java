@@ -2110,7 +2110,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         CommittedRevision committed = revisions.getLast();
         Change transition = committed.change();
         long stateIndex = committed.result().getStateIndex();
-        if (!committed.target().isHistoryComplete()) {
+        if (!committed.hasStoredValue()) {
             return current != null
                    && ModelReplayCursor.stateIndex(current) > stateIndex
                     ? current : null;
@@ -2130,7 +2130,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         String modelId = committed.getKey();
         CommittedRevision revision = committed.getValue().getLast();
         Change transition = revision.change();
-        if (!revision.target().isHistoryComplete()) {
+        if (!revision.hasStoredValue()) {
             modelCacheTracker.forget(modelId);
         } else if (transition.configuration().cached()) {
             modelCacheTracker.committed(
@@ -2259,7 +2259,13 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             ModelCommitStep request,
             ModelUpdate result,
             ModelCommitTargetResult target,
-            long timestamp) {
+            long timestamp,
+            boolean duplicate) {
+        /**
+         * Whether the change gave the value that is stored. A message that was committed before is evaluated on a state
+         * that can already contain its change, so its value may contain that change twice.
+         */
+        boolean hasStoredValue() { return !duplicate && target.isHistoryComplete(); }
     }
 
     @SuppressWarnings("unchecked")
@@ -2640,7 +2646,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             try {
                 completion = submitPrepared(prepared, batch, batchSlot, observer);
             } catch (RuntimeException failure) {
-                throw prepared.existingEvent || !CommitRefusal.canExplain(failure) ? failure : explained(prepared, failure);
+                if (prepared.existingEvent || !CommitRefusal.canExplain(failure)) { throw failure; }
+                return CompletableFuture.completedFuture(refused(prepared, failure, observer));
             }
             if (prepared.existingEvent || prepared.commit() == null) { return completion; }
             var context = io.fluxzero.sdk.common.ThreadLocalContext.capture();
@@ -2648,26 +2655,38 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 if (!CommitRefusal.canExplain(failure)) { return CompletableFuture.failedFuture(failure); }
                 if (completion.isDone() && !(io.fluxzero.common.ObjectUtils.unwrapException(failure)
                         instanceof io.fluxzero.sdk.common.exception.ServiceException)) {
-                    return CompletableFuture.failedFuture(explained(prepared, failure));
+                    return CompletableFuture.completedFuture(refused(prepared, failure, observer));
                 }
                 // The answer to a remote commit arrives on a worker that may not wait for the answer to a read.
                 CompletableFuture<Optional<CommitModelsResult>> result = new CompletableFuture<>();
                 Thread.ofVirtual().name("Fluxzero-model-commit-refusal").start(context.wrap(
-                        () -> { result.completeExceptionally(explained(prepared, failure)); }));
+                        () -> {
+                            try { result.complete(refused(prepared, failure, observer)); }
+                            catch (Throwable refusal) { result.completeExceptionally(refusal); }
+                        }));
                 return result;
             });
         }
 
-        private RuntimeException explained(Outcome prepared, Throwable failure) {
+        /** Throws why the commit was refused, or returns a conflict if that may no longer hold for the current state. */
+        private Optional<CommitModelsResult> refused(Outcome prepared, Throwable failure, SubmissionObserver observer) {
             RuntimeException result = null;
             try {
                 Map<String, Class<?>> types = new LinkedHashMap<>();
                 prepared.changes.forEach((target, change) -> types.put(target.getModelId(), change.modelType()));
                 result = CommitRefusal.explain(prepared.commit(), types, replayCursor);
+                // Without a retry, the reason is more useful than the conflict.
+                CommitModelsResult conflict = result == null
+                        || prepared.commit().getConflictPolicy() == ModelConflictPolicy.FAIL ? null
+                        : CommitRefusal.conflict(prepared.commit(), replayCursor);
+                if (conflict != null) {
+                    if (observer != null) { observer.confirmed(prepared.commit(), conflict); }
+                    return Optional.of(rejected(conflict));
+                }
             } catch (RuntimeException e) {
                 failure.addSuppressed(e);
             }
-            return result != null ? result : failure instanceof RuntimeException original ? original
+            throw result != null ? result : failure instanceof RuntimeException original ? original
                     : new java.util.concurrent.CompletionException(failure);
         }
 
@@ -2717,7 +2736,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 var context = io.fluxzero.sdk.common.ThreadLocalContext.capture();
                 java.util.function.BiConsumer<Optional<CommitModelsResult>, Throwable> deliver =
                         context.wrap((result, failure) -> {
-                            if (failure == null && result.isPresent() && result.get().isAccepted()) {
+                            if (failure == null && result.isPresent() && result.get().isAccepted()
+                                && !prepared.repeatsOtherCommit(result.get())) {
                                 handlePublishedEventsLocally(localEventHandlers, prepared.commit());
                             }
                         });
@@ -3313,7 +3333,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     candidate.getCommitId(), candidate.getReadStateIndex(),
                     candidate.getReadModelIds(), candidate.getSubsteps(),
                     candidate.getConflictPolicy(), original.commit().getGuarantee(),
-                    original.commit().isPossibleDuplicate(),
+                    original.commit().isPossibleDuplicate() || candidate.isPossibleDuplicate(),
                     original.commit().isMigration());
             if (!candidate.getReadRelationships().isEmpty()) {
                 commit = new CommitModelsWithRelationships(
@@ -3636,15 +3656,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             Long sourceIndex = DeserializingMessage.getOptionally()
                     .map(DeserializingMessage::getIndex)
                     .orElse(null);
-            if (sourceIndex == null
-                || changes.stream().anyMatch(transition ->
-                        !transition.storeEvent() || !transition.publishEvent())) {
-                return true;
-            }
-            return evaluation.transitions().stream()
-                    .map(Change::beforeLastEventIndex)
-                    .filter(Objects::nonNull)
-                    .anyMatch(index -> index >= sourceIndex);
+            return sourceIndex == null || evaluation.changedSince(sourceIndex)
+                   || changes.stream().anyMatch(transition -> !transition.storeEvent() || !transition.publishEvent());
         }
 
         private RelationshipUpdate relationshipUpdate(
@@ -3890,6 +3903,10 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                             "A repository commit outcome requires an accepted result");
                 }
                 if (repeatsOtherCommit(accepted)) {
+                    if (!commit.isMigration()) {
+                        log.warn("Message {} was committed before with other changes. Nothing is stored for it now.",
+                                 commit.getCommitId());
+                    }
                     return new Outcome(commit, changes, accepted, List.of(), existingEvent, eventCreationTime, eventCause);
                 }
                 if (commit.getSubsteps().size() != accepted.getUpdates().size()) {
@@ -3912,7 +3929,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                         if (change != null && change.updateState()) {
                             revisions.add(new CommittedRevision(
                                     change, requestStep, resultStep,
-                                    resultStep.getTargets().get(target), timestamp));
+                                    resultStep.getTargets().get(target), timestamp,
+                                    accepted.isDuplicate()));
                         }
                     }
                 }
@@ -3922,9 +3940,10 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             }
 
             /**
-             * Whether this repeats a commit that changed other Models, so that nothing of this one was stored. When a
+             * Whether this repeats a commit that changed other Models, so that nothing of this one was stored. A command
+             * that is delivered again can make other changes, because its first delivery changed the Models. When a
              * migration reads the deletion of a parent again, that parent can have other children than it had then. Any
-             * other Model that is missing was never migrated: that is not a repetition.
+             * other Model that is missing was never migrated, for example because its type was added later.
              */
             private boolean repeatsOtherCommit(CommitModelsResult accepted) {
                 if (!accepted.isDuplicate()) { return false; }
@@ -3933,14 +3952,22 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 var stored = accepted.getUpdates().stream().map(update -> update.getTargets().stream()
                         .map(ModelCommitTargetResult::getModelId).toList()).toList();
                 if (requested.equals(stored)) { return false; }
-                if (requested.stream().map(List::size).toList().equals(stored.stream().map(List::size).toList())) {
-                    return true;
-                }
+                if (!commit.isMigration()) { return true; }
                 Set<String> storedIds = stored.stream().flatMap(List::stream).collect(toSet());
-                return commit.isMigration() && commit.getSubsteps().stream().flatMap(step -> step.getTargets().stream())
+                List<String> missing = commit.getSubsteps().stream().flatMap(step -> step.getTargets().stream())
                         .filter(target -> !changes.get(target).cascadedDeletion()).map(ModelCommitTarget::getModelId)
-                        // An erased Model has no ID in the stored result.
-                        .allMatch(id -> storedIds.contains(id) || storedIds.contains(""));
+                        .filter(id -> !storedIds.contains(id)).distinct().toList();
+                // The stored result no longer has the ID of an erased Model.
+                if (missing.size() <= storedIds.stream().filter(id -> id.startsWith("erased:")).count()) { return true; }
+                String message = ("Event %s was migrated before, for the Models %s. Nothing is stored now for the Models %s. "
+                                  + "To migrate more types, start a new migration of all of them.")
+                        .formatted(commit.getCommitId(), storedIds, missing);
+                // An ID that an apply generates is another one each time.
+                if (!requested.stream().map(List::size).toList().equals(stored.stream().map(List::size).toList())) {
+                    throw new IllegalStateException(message);
+                }
+                log.warn(message);
+                return true;
             }
 
             /**
@@ -3952,7 +3979,6 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
              * not the other commits or requests whose results arrived together with this one.
              */
             void requireCreatedHistories(CommitModelsResult accepted) {
-                if (repeatsOtherCommit(accepted)) { return; }
                 int substeps = Math.min(commit.getSubsteps().size(), accepted.getUpdates().size());
                 for (int substep = 0; substep < substeps; substep++) {
                     ModelCommitStep requestStep = commit.getSubsteps().get(substep);
@@ -3961,6 +3987,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     for (int target = 0; target < targets; target++) {
                         Change change = changes.get(requestStep.getTargets().get(target));
                         if (change != null && change.storeEvent() && !change.existedBefore()
+                            && change.modelId().equals(resultTargets.get(target).getModelId())
                             && change.configuration().eventSourced()
                             && !resultTargets.get(target).isHistoryComplete()) {
                             throw new EventSourcingException(

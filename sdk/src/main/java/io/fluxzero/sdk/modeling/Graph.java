@@ -128,7 +128,7 @@ public interface Graph<T> {
      * @return {@code true} while a Model is rebuilt from its stored events on this thread
      */
     static boolean isLoading() {
-        return ModelApplyPublicationGuard.loading();
+        return ImmutableRoot.isReplayingModel();
     }
 
     /**
@@ -790,14 +790,12 @@ public interface Graph<T> {
      * <p>
      * Inside {@code @InterceptApply} and {@link AssertLegal} methods, and in a handler that such a method calls on its own
      * thread, this only computes what a commit would store. The {@code @InterceptApply} methods of the update do not run
-     * then, and updates that its {@code @Apply} starts are not part of the result. To compose domain updates in
+     * then. To compose domain updates in
      * {@code @InterceptApply}, return the update payload itself. Outside these methods, {@link #stageChanges()} gives the
      * result of all of it without storing it.
      * <p>
      * On the graph of an earlier state, such as {@link #previous()}, and on a graph that is not that of a stored model,
-     * this only computes the new value of that model or aggregate. An {@code @Apply} that returns a graph or a collection
-     * has no effect there, an {@code @Apply} of a deleted model is skipped, only one runs if both the update and the model
-     * declare one, and {@link #previous()} is that of the stored model.
+     * this only computes the new value of that model or aggregate.
      * <p>
      * Do not use this inside an {@code @Apply} method: the update or earlier changes can have
      * no effect there. Compute the new value there with ordinary methods of your model instead.
@@ -805,19 +803,25 @@ public interface Graph<T> {
     Graph<T> apply(Object update);
 
     /** Applies one update with explicit metadata. */
-    Graph<T> apply(Object update, Metadata metadata);
+    default Graph<T> apply(Object update, Metadata metadata) {
+        return apply((Object) Graphs.message(update, metadata));
+    }
 
     /** Applies a deserializing message. */
-    Graph<T> apply(DeserializingMessage update);
+    default Graph<T> apply(DeserializingMessage update) { return apply((Object) update); }
 
     /** Applies a complete message. */
-    Graph<T> apply(Message update);
+    default Graph<T> apply(Message update) { return apply((Object) update); }
 
     /** Applies the supplied updates in order. Each of them is stored separately. */
-    Graph<T> apply(Object... updates);
+    default Graph<T> apply(Object... updates) { return apply(List.of(updates)); }
 
     /** Applies the supplied updates in order. Each of them is stored separately. */
-    Graph<T> apply(Collection<?> updates);
+    default Graph<T> apply(Collection<?> updates) {
+        Graph<T> result = this;
+        for (Object update : List.copyOf(updates)) { result = result.apply(update); }
+        return result;
+    }
 
     /**
      * Updates the current value directly and stores the result, in the same situations as {@link #apply(Object)}.
@@ -964,7 +968,9 @@ public interface Graph<T> {
     Graph<T> assertAndApply(Object update);
 
     /** Verifies and applies the supplied update with explicit metadata. */
-    Graph<T> assertAndApply(Object update, Metadata metadata);
+    default Graph<T> assertAndApply(Object update, Metadata metadata) {
+        return assertAndApply((Object) Graphs.message(update, metadata));
+    }
 
     /** Verifies and applies the supplied updates in order. */
     default Graph<T> assertAndApply(Object... updates) {

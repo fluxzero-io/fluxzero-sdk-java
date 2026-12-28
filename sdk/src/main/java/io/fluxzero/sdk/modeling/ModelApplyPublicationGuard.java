@@ -54,7 +54,6 @@ public final class ModelApplyPublicationGuard implements DispatchInterceptor, Mo
     public static final ModelApplyPublicationGuard INSTANCE = new ModelApplyPublicationGuard();
 
     private static final ThreadLocal<Executable> currentApply = new ThreadLocal<>();
-    private static final ThreadLocal<Boolean> rebuilding = new ThreadLocal<>();
 
     private static final PreparedLocalDispatch preparedLocalDispatch = new PreparedLocalDispatch() {
         @Override
@@ -114,28 +113,8 @@ public final class ModelApplyPublicationGuard implements DispatchInterceptor, Mo
         }
     }
 
-    /**
-     * Rebuilds a Model from a stored event, for {@link Graph#isLoading()}.
-     */
-    @SneakyThrows
-    static <T> T rebuild(Callable<T> task) {
-        if (rebuilding.get() != null) {
-            return task.call();
-        }
-        rebuilding.set(Boolean.TRUE);
-        try {
-            return task.call();
-        } finally {
-            rebuilding.remove();
-        }
-    }
-
     static boolean applying() {
         return currentApply.get() != null;
-    }
-
-    static boolean loading() {
-        return rebuilding.get() != null;
     }
 
     private static String describe(Executable method) {

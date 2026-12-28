@@ -71,7 +71,8 @@ import java.lang.annotation.Target;
  * {@code Collection<Object>} to mix models and Graphs. Inject the Graph if the declared result does not name
  * {@code Graph}, because a Graph that such an apply loads itself may start from a cached model and miss recent
  * relationship changes. To change another model than its own, declare such an apply on the update rather than on a
- * model. Every application that rebuilds these models needs an SDK version that supports Graph results.
+ * model. With a Runtime that does not keep the results of an apply, every application that rebuilds these models needs
+ * an SDK version that supports Graph results.
  * <p>
  * When an update has applicable applies on both its payload type and an independently stored model, payload applies
  * run first. Model applies then receive the complete intermediate state produced by all payload applies, including a
@@ -85,7 +86,10 @@ import java.lang.annotation.Target;
  * When the entity is part of a larger aggregate, Fluxzero automatically routes the update to the correct entity
  * instance using matching identifier fields, typically annotated with {@link EntityId}.
  * <p>
- * {@code @Apply} methods are also used during event sourcing to reconstruct an entity's state from past updates.
+ * {@code @Apply} methods are also used during event sourcing to reconstruct an entity's state from past updates. The
+ * exception is an apply that used more than the update and the previous value of its own
+ * {@link io.fluxzero.sdk.modeling.Model Model}, such as another Model or the current time. Its result is stored with the
+ * event, and reconstruction uses that result.
  * Keep them free of side effects. For a {@link io.fluxzero.sdk.modeling.Model Model} this is enforced for
  * application publications. Publishing a message from a model's {@code @Apply} method, live or during
  * reconstruction, throws an {@link IllegalStateException} with error code {@code FZ-SDK-0011}. Handle the applied
@@ -97,7 +101,7 @@ import java.lang.annotation.Target;
  *     <li>The current entity instance (for non-static apply methods)</li>
  *     <li>Any parent, grandparent, or other ancestor entity in the aggregate hierarchy</li>
  *     <li>Any independently stored model loaded for the current model commit, either as its value or as
- *         {@link io.fluxzero.sdk.modeling.Entity}{@code <T>}</li>
+ *         {@link io.fluxzero.sdk.modeling.Graph}{@code <T>}</li>
  *     <li>The update object itself</li>
  *     <li>The full {@link io.fluxzero.sdk.common.Message} or its {@link io.fluxzero.common.api.Metadata}</li>
  *     <li>Other context such as the {@link io.fluxzero.sdk.tracking.handling.authentication.User} performing the update</li>

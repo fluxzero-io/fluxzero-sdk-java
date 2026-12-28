@@ -16,6 +16,7 @@
 
 package io.fluxzero.common.api.modeling;
 
+import io.fluxzero.common.api.AbstractRequestResult;
 import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.RequestBatch;
@@ -90,6 +91,15 @@ class ModelEventWireCodecTest {
         assertEquals(9, ModelEventWireCodec.tryEncode(result.withoutOutcomes())[Integer.BYTES] & 0xff);
         assertFalse(result.withoutOutcomes().hasOutcomes());
         assertEquals(3, result.withoutOutcomes().getStreams().getFirst().getMemberships().size());
+        var graph = new GetModelGraphResult(1L, List.of(), result);
+        for (AbstractRequestResult timed : List.of(result, graph)) {
+            timed.setRequestReceivedTimestamp(1L);
+            timed.setResponseQueuedTimestamp(2L);
+        }
+        for (AbstractRequestResult stripped : List.of(result.withoutOutcomes(), graph.withEvents(plain))) {
+            assertEquals(1L, stripped.getRequestReceivedTimestamp());
+            assertEquals(2L, stripped.getResponseQueuedTimestamp());
+        }
     }
 
     @Test

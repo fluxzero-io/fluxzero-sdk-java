@@ -169,8 +169,7 @@ final class ModelPipeline {
 
     private MutationPlan definitionFor(DeserializingMessage message) {
         return definitions.apply(message.getPayloadClass(), message.getContext(ExplicitModelTarget.class)
-                .map(ExplicitModelTarget::modelType).or(() -> message.getContext(KnownModelType.class)
-                        .map(KnownModelType::type)).orElse(null));
+                .map(ExplicitModelTarget::modelType).orElse(null));
     }
 
     public CompletableFuture<Void> assertAndApply(Message update) {
@@ -196,20 +195,21 @@ final class ModelPipeline {
         return update.getPayload() instanceof GraphView<?> graph && graph.stored();
     }
 
+    /** Prepares an update for its evaluation; without a target it selects its own Models. */
+    private DeserializingMessage message(Message update, ExplicitModelTarget target, boolean rules) {
+        DeserializingMessage result = Commit.EventCause.mark(
+                new DeserializingMessage(update, MessageType.COMMAND, serializer));
+        if (target != null) { result.putContext(ExplicitModelTarget.class, target); }
+        return rules ? result
+                : result.putContext(ModelReducer.WithoutRules.class, ModelReducer.WithoutRules.INSTANCE);
+    }
+
     /** Prepares the changes that were staged in a Graph, which are checked or committed together. */
     private DeserializingMessage stagedChanges(Message source, ChangeSet.Evaluation changes) {
         List<DeserializingMessage> messages = new ArrayList<>(changes.actions().size());
         for (ChangeSet.Action action : changes.actions()) {
-            DeserializingMessage message = Commit.EventCause.mark(
-                    new DeserializingMessage(action.message(), MessageType.COMMAND, serializer));
-            if (action.mutation() == null) {
-                message.putContext(ExplicitModelTarget.class,
-                                   new ExplicitModelTarget(action.modelId(), action.modelType()));
-            }
-            if (!action.rules()) {
-                message.putContext(ModelReducer.WithoutRules.class, ModelReducer.WithoutRules.INSTANCE);
-            }
-            messages.add(message);
+            messages.add(message(action.message(), action.mutation() != null ? null
+                    : new ExplicitModelTarget(action.modelId(), action.modelType()), action.rules()));
         }
         DeserializingMessage result = new DeserializingMessage(source, MessageType.COMMAND, serializer)
                 .putContext(ChangeSet.Steps.class, new ChangeSet.Steps(changes, messages, false));
@@ -230,10 +230,7 @@ final class ModelPipeline {
         if (updates.purpose() == CommitAttempt.NestedUpdates.Purpose.REPLAY) { return COMPLETED_VOID; }
         try {
             if (rules) { assertValid(update); }
-            DeserializingMessage message = Commit.EventCause.mark(
-                    new DeserializingMessage(update, MessageType.COMMAND, serializer));
-            if (target != null) { message.putContext(ExplicitModelTarget.class, target); }
-            if (!rules) { message.putContext(ModelReducer.WithoutRules.class, ModelReducer.WithoutRules.INSTANCE); }
+            DeserializingMessage message = message(update, target, rules);
             // An apply that a rule runs after the substeps of a check cannot add one: it is checked right away.
             if (!updates.add(message)) {
                 ModelReducer.assertWithin(message, CommitAttempt.currentReadContext(repository));
@@ -255,8 +252,7 @@ final class ModelPipeline {
     }
 
     private <T> CompletableFuture<Void> atomicGraphUpdate(AtomicGraphUpdate<T> operation, Message update) {
-        DeserializingMessage message = Commit.EventCause.mark(
-                new DeserializingMessage(update, MessageType.COMMAND, serializer));
+        DeserializingMessage message = message(update, null, true);
         try {
             if (!repository.sharesReadContext(operation.repository)) {
                 throw new UnsupportedOperationException(
@@ -342,8 +338,8 @@ final class ModelPipeline {
         requireReplayableGraph(update);
         Objects.requireNonNull(modelId, "modelId");
         Objects.requireNonNull(modelType, "modelType");
-        CompletableFuture<Void> joined = joinActiveEvaluation(
-                update, new ExplicitModelTarget(modelId, modelType), rules);
+        ExplicitModelTarget target = new ExplicitModelTarget(modelId, modelType);
+        CompletableFuture<Void> joined = joinActiveEvaluation(update, target, rules);
         if (joined != null) { return joined; }
         if (rules) {
             try {
@@ -352,12 +348,7 @@ final class ModelPipeline {
                 return CompletableFuture.failedFuture(failure);
             }
         }
-        DeserializingMessage message = Commit.EventCause.mark(new DeserializingMessage(
-                Objects.requireNonNull(update, "update"), MessageType.COMMAND, serializer))
-                .putContext(ExplicitModelTarget.class,
-                            new ExplicitModelTarget(modelId, modelType));
-        if (!rules) { message.putContext(ModelReducer.WithoutRules.class, ModelReducer.WithoutRules.INSTANCE); }
-        return assertAndApply(message, null, -1);
+        return assertAndApply(message(update, target, rules), null, -1);
     }
 
     /**
@@ -412,9 +403,7 @@ final class ModelPipeline {
         } catch (Throwable failure) {
             return CompletableFuture.failedFuture(failure);
         }
-        return assertAndApply(Commit.EventCause.mark(new DeserializingMessage(
-                Objects.requireNonNull(update, "update"),
-                MessageType.COMMAND, serializer)), transportBatch, transportSlot);
+        return assertAndApply(message(update, null, true), transportBatch, transportSlot);
     }
 
     private CompletableFuture<Void> assertAndApply(
@@ -504,12 +493,16 @@ final class ModelPipeline {
                 return execute(new ExecutionRequest(stagedChanges(update, changes), null, -1, Mode.ASSERT), null)
                         .thenApply(ignored -> null);
             }
+            if (update.getPayload() instanceof ChangeSet.Computation computation) {
+                computation.result().evaluated(compute(computation), false);
+                return COMPLETED_VOID;
+            }
             assertValid(Objects.requireNonNull(update, "update"));
             DeserializingMessage message =
                     new DeserializingMessage(update, MessageType.COMMAND, serializer);
             if (target != null) {
                 message = message.putContext(ExplicitModelTarget.class, new ExplicitModelTarget(
-                        target.id().toString(), target.knownType().orElseThrow()));
+                        target.id().toString(), Graphs.modelType(target)));
                 Map<String, Entity<?>> values = Graphs.localValues(target);
                 if (!values.isEmpty()) { message = message.putContext(LocalValues.class, new LocalValues(values)); }
             }
@@ -523,6 +516,15 @@ final class ModelPipeline {
         } catch (Throwable failure) {
             return CompletableFuture.failedFuture(failure);
         }
+    }
+
+    private CommitAttempt compute(ChangeSet.Computation computation) {
+        DeserializingMessage message = message(
+                computation.update(), new ExplicitModelTarget(computation.modelId(), computation.modelType()), false)
+                .putContext(LocalValues.class, new LocalValues(computation.values()));
+        CommitAttempt parent = CommitAttempt.currentReadContext(repository);
+        return parent != null ? ModelReducer.computeWithin(message, parent)
+                : evaluateInitial(new ExecutionRequest(message, null, -1, Mode.COMPUTE), new CommitAttempt(), false);
     }
 
     /**
@@ -578,7 +580,7 @@ final class ModelPipeline {
             ModelCommitPolicy policy,
             ModelBatchScope.CommitCoordination preparedEntry,
             ProtectedCommand protection) {
-        CommitAttempt.noteOtherCommit(repository);
+        CommitAttempt.noteCommit();
         ModelBatchScope.CommitCoordination entry = preparedEntry == null
                 ? ModelBatchScope.register(this, request.message(), policy, batchLifecycle)
                 : preparedEntry;
@@ -691,25 +693,43 @@ final class ModelPipeline {
         }
     }
 
+    @lombok.SneakyThrows
     private CommitAttempt evaluate(ExecutionRequest request, CommitAttempt attempt, boolean retry, boolean batched) {
         DeserializingMessage message = request.message();
         CommitAttempt original = message.getContext(CommitAttempt.class).orElse(null);
         EagerReadBoundary requested = message.getContext(EagerReadBoundary.class).orElse(null);
+        Throwable refusal = null;
         try {
-            return evaluateOnce(request, attempt, retry, batched);
+            CommitAttempt result = evaluateOnce(request, attempt, retry, batched);
+            boolean conflicts = switch (request.mode()) {
+                // A changed Graph holds the value to store, so that a later state cannot make it change more.
+                case LIVE, AUTOMATIC -> message.getPayload() instanceof Graph<?> || !changesNothing(result);
+                case COMPUTE -> false;
+                default -> true;
+            };
+            if (requested == EagerReadBoundary.STORAGE || conflicts || missedCommit(result, null) == null) { return result; }
         } catch (Throwable failure) {
             if (requested == EagerReadBoundary.STORAGE || !(failure instanceof CommitAttempt.StaleNestedUpdate)
                 && missedCommit(attempt, failure) == null) { throw failure; }
-            // Nothing was staged or submitted: decide on the current state whether the update is really refused.
-            restoreContext(message, original);
-            message.putContext(EagerReadBoundary.class, EagerReadBoundary.STORAGE);
-            try {
-                return evaluateOnce(request, attempt, true, batched);
-            } finally {
-                if (requested == null) { message.withoutContext(EagerReadBoundary.class); }
-                else { message.putContext(EagerReadBoundary.class, requested); }
-            }
+            refusal = preparationFailure(request, attempt, failure);
         }
+        // Nothing was staged or submitted: let the current state decide whether the update is refused or changes nothing.
+        restoreContext(message, original);
+        message.putContext(EagerReadBoundary.class, EagerReadBoundary.STORAGE);
+        try {
+            return evaluateOnce(request, attempt, true, batched);
+        } catch (CommitAttempt.StaleGraph changed) {
+            // The change was made on an earlier value of its Model, so what was decided for that value stands.
+            throw refusal == null ? changed : refusal;
+        } finally {
+            if (requested == null) { message.withoutContext(EagerReadBoundary.class); }
+            else { message.putContext(EagerReadBoundary.class, requested); }
+        }
+    }
+
+    private static boolean changesNothing(CommitAttempt result) {
+        return result.transitions().stream().noneMatch(change -> change.storeEvent() || change.publishEvent()
+                                                                 || change.updateState() || change.deadlines() != null);
     }
 
     private static void restoreContext(DeserializingMessage message, CommitAttempt original) {
@@ -718,22 +738,24 @@ final class ModelPipeline {
     }
 
     /**
-     * Returns the current state index when an evaluation may have failed only because it could not see a commit that
-     * had already completed, or {@code null} when its failure stands.
+     * Returns the current state index when an evaluation may have failed, or without a failure may have changed nothing,
+     * only because it could not see a commit that had already completed. Returns {@code null} when its outcome stands.
      * <p>
      * Rules and applies read further Models at the boundary of the initial state. When that came from the cache or
      * from an earlier conflict, a Model that was just committed can be missing there. An accepted update conflicts in
-     * that case and is evaluated again, but a failure never reaches that check. A failure that depends on the initial
+     * that case and is evaluated again, but other outcomes never reach that check. One that depends on the initial
      * state only makes no request, unless a nested check failed on it. Any other makes this one, also if the cache
      * served all its further reads.
      */
     private Long missedCommit(CommitAttempt attempt, Throwable failure) {
+        // An update that changes nothing is not worth repeating what a rule stored or sent. A refusal is: it can be wrong.
+        if (attempt.startedCommits() || failure == null && attempt.hasSideEffects()) { return null; }
         boolean nested = attempt.nestedCheckFailed();
         // A document has no earlier versions, so its loss is terminal if the storage gave the boundary to read at. A
         // boundary of the cache or of an earlier conflict can be older than the update itself; this checks that below.
-        boolean lostDocument = io.fluxzero.common.ObjectUtils.unwrapException(failure) instanceof ModelCommitConflictException conflict
+        boolean lostDocument = failure != null && io.fluxzero.common.ObjectUtils.unwrapException(failure) instanceof ModelCommitConflictException conflict
                                && conflict.getReadConflict() != null;
-        if (!lostDocument && !ModelBatchScope.canReevaluate(failure)) { return null; }
+        if (failure != null && !lostDocument && !ModelBatchScope.canReevaluate(failure)) { return null; }
         // Only the initial state can be stale here: its boundary is verified before any other Model is read.
         if (attempt.defersBoundary()) { return nested ? attempt.changedInitialState() : null; }
         if (!(attempt.readResolver() instanceof CommitLoader loader) || loader.provisionalBoundary == null) {
@@ -744,8 +766,9 @@ final class ModelPipeline {
         reads.addAll(attempt.graphReadIds());
         // A Model that already moved past the boundary fails before its read is recorded.
         boolean selected = lostDocument || failure instanceof CommitAttempt.ReadBoundaryConflict || attempt.readMoved()
-                           || repository.readMoved(failure) || attempt.selectedModelsBeyond(initial);
-        if (initial != null && !selected && !nested && reads.stream().allMatch(id -> initial.target(id) != null
+                           || failure != null && repository.readMoved(failure) || attempt.selectedModelsBeyond(initial);
+        if (initial != null && !loader.boundaryOfView && !selected && !nested
+            && reads.stream().allMatch(id -> initial.target(id) != null
                 || initial.ancestorReads() != null && initial.ancestorReads().modelTypes().containsKey(id))) {
             return null;
         }
@@ -778,22 +801,18 @@ final class ModelPipeline {
             ChangeSet.Evaluation changes = steps.evaluation();
             CommitLoader loader = new CommitLoader(steps.boundary());
             loader.provisionalBoundary = loader.pinnedStateIndex;
-            loader.requiresStorageBoundary = true;
+            loader.boundaryOfView = true;
+            // Without a preview or boundary, nothing repeats this on a later state.
+            loader.requiresStorageBoundary = changes.preview() == null || changes.boundary() != null;
             if (request.mode() != Mode.ASSERT) {
                 return validateCascadingAssertions(expandCascadeDeletes(
                         ModelReducer.apply(attempt, List.of(request.message()), loader), request.message()));
             }
             loader.assertionsOnly = true;
-            if (steps.newCheck()) {
-                return ModelReducer.assertLegal(attempt, request.message(), loader,
-                                                evaluation -> {
-                    changes.preview().evaluated(evaluation, true);
-                    return expandCascadeDeletes(evaluation, request.message(), false);
-                });
-            }
+            boolean check = steps.newCheck();
             return ModelReducer.assertLegal(attempt, request.message(), loader, evaluation -> {
-                changes.preview().evaluated(evaluation, false);
-                return evaluation;
+                changes.preview().evaluated(evaluation, check);
+                return check ? expandCascadeDeletes(evaluation, request.message(), false) : evaluation;
             });
         }
         return switch (request.mode()) {
@@ -802,6 +821,11 @@ final class ModelPipeline {
                 loader.assertionsOnly = true;
                 yield ModelReducer.assertLegal(attempt, request.message(), loader,
                                                evaluation -> expandCascadeDeletes(evaluation, request.message(), false));
+            }
+            case COMPUTE -> {
+                CommitLoader loader = new CommitLoader(null);
+                loader.assertionsOnly = true;
+                yield ModelReducer.compute(attempt, request.message(), loader, null);
             }
             case REPLAY -> ModelReducer.reapply(
                     attempt, List.of(request.message()), new CommitLoader(null, true, false));
@@ -841,7 +865,7 @@ final class ModelPipeline {
             Mode mode) {
         private ExecutionRequest {
             // A check uses the clock of a commit, so that both reach the same answer for an older message.
-            if ((mode == Mode.LIVE || mode == Mode.AUTOMATIC || mode == Mode.ASSERT)
+            if (mode != Mode.REPLAY && mode != Mode.MIGRATE
                 && message.getMessageType() != io.fluxzero.common.MessageType.EVENT) {
                 message = Commit.EventCreationTime.now().forEvaluation(message);
             }
@@ -849,7 +873,7 @@ final class ModelPipeline {
     }
 
     private enum Mode {
-        LIVE(true, true), ASSERT(true, false), REPLAY(false, false),
+        LIVE(true, true), ASSERT(true, false), COMPUTE(true, false), REPLAY(false, false),
         MIGRATE(false, false), AUTOMATIC(false, false);
 
         private final boolean skipEmpty;
@@ -955,7 +979,7 @@ final class ModelPipeline {
     private static Optional<CommitModelsResult> requireCommitOfTarget(
             DeserializingMessage message, CommitAttempt evaluation, Optional<CommitModelsResult> result) {
         if (result.isEmpty() || !result.get().isAccepted() || !result.get().isDuplicate()) { return result; }
-        ExplicitModelTarget target = message.getContext(ExplicitModelTarget.class).orElse(null);
+        ExplicitModelTarget target = ExplicitModelTarget.of(message);
         if (target != null
             && evaluation.transitions().stream().anyMatch(change -> change.modelId().equals(target.modelId()))
             && result.get().getUpdates().stream().flatMap(update -> update.getTargets().stream())
@@ -1281,15 +1305,18 @@ final class ModelPipeline {
         return reevaluate(entry, message, () -> {
             CommitAttempt original = message.getContext(CommitAttempt.class).orElse(null);
             CommitAttempt attempt = new CommitAttempt();
+            // The conflict only tells when the conflicting Models changed; others can have changed since.
+            Long current;
             try {
-                return retry(attempt, message, retryStateIndex, readsDocument, conflict);
+                CommitAttempt result = retry(attempt, message, retryStateIndex, readsDocument, conflict);
+                current = changesNothing(result) ? missedCommit(result, null) : null;
+                if (current == null) { return result; }
             } catch (Throwable failure) {
-                // The conflict only tells when the conflicting Models changed; others can have changed since.
-                Long current = missedCommit(attempt, failure);
+                current = missedCommit(attempt, failure);
                 if (current == null) { throw failure; }
-                restoreContext(message, original);
-                return retry(attempt, message, current, readsDocument, conflict);
             }
+            restoreContext(message, original);
+            return retry(attempt, message, current, readsDocument, conflict);
         });
     }
 
@@ -1319,7 +1346,7 @@ final class ModelPipeline {
             CommitAttempt attempt,
             DeserializingMessage initialMessage,
             boolean mayAssumeAbsent) {
-        PrefetchSlot cached = initialMessage.getContext(ExplicitModelTarget.class).isPresent()
+        PrefetchSlot cached = ExplicitModelTarget.of(initialMessage) != null
                 ? null : prefetch(initialMessage);
         if (cached != null) {
             if (repository.supplyCurrentModel(
@@ -1346,7 +1373,7 @@ final class ModelPipeline {
     private PrefetchSlot assumeAbsent(DeserializingMessage message) {
         if (conflictPolicy != ModelConflictPolicy.RETRY || maxConflictRetries == 0
             || conflictResolver != DefaultModelConflictResolver.INSTANCE
-            || message.getContext(ExplicitModelTarget.class).isPresent()
+            || ExplicitModelTarget.of(message) != null
             || message.getContext(EagerReadBoundary.class).isPresent()) {
             return null;
         }
@@ -1558,7 +1585,7 @@ final class ModelPipeline {
                     Object overlay = change != null ? change.after() : staged == null ? null : staged.get();
                     long sequence = stored.head() == null ? -1L : stored.head().getSequenceNumber();
                     if (overlaid) {
-                        return Change.applied(id, types.get(id), sequence, null, overlay, null, null, null, true);
+                        return Change.applied(id, types.get(id), sequence, overlay, null, null, null, true);
                     }
                     return Change.cascaded(id, types.get(id), sequence,
                             stored.head() != null && !stored.head().isDeleted(), () -> stored.entity().get().get());
@@ -1624,13 +1651,30 @@ final class ModelPipeline {
         return evaluation;
     }
 
-    /** The Model that a Graph selects, instead of the Models of that type that the update itself names. */
+    /**
+     * The Model that a Graph selects, instead of the Models of that type that the update itself names. Without an ID the
+     * update selects its own Models, while the type of the Graph counts as registered.
+     */
     record ExplicitModelTarget(String modelId, Class<?> modelType, Set<String> replaced) {
         ExplicitModelTarget(String modelId, Class<?> modelType) { this(modelId, modelType, Set.of()); }
-    }
 
-    /** A type of Model that an update can change, also if the application did not register it. */
-    record KnownModelType(Class<?> type) {
+        /** Returns the target of an update that was made through a Graph, or null. */
+        static ExplicitModelTarget of(DeserializingMessage message) {
+            return message.getContext(ExplicitModelTarget.class).filter(target -> target.modelId != null).orElse(null);
+        }
+
+        /** Whether the update was made through a Graph of which the Model cannot have the given type. */
+        static boolean excludes(DeserializingMessage message, Class<?> type) {
+            ExplicitModelTarget target = of(message);
+            return target != null && !target.selects(type);
+        }
+
+        boolean selects(Class<?> type) { return EntityMetadata.compatibleTypes(type, modelType); }
+
+        IllegalArgumentException unchanged(Class<?> update, Object changed) {
+            return new IllegalArgumentException("%s cannot be applied to %s '%s': it changes %s instead".formatted(
+                    update.getName(), modelType.getSimpleName(), modelId, changed));
+        }
     }
 
     /** The Models by ID that a checked Graph changed in memory. */
@@ -1646,24 +1690,22 @@ final class ModelPipeline {
 
         @Override
         public void releaseTarget(DeserializingMessage added, DeserializingMessage source) {
-            ExplicitModelTarget target = added.getContext(ExplicitModelTarget.class).orElse(null);
+            ExplicitModelTarget target = ExplicitModelTarget.of(added);
             if (target == null) { return; }
             // The message that it was made of keeps its target.
             added.withoutContext(ExplicitModelTarget.class);
-            MutationPlan definition = definitions.apply(added.getPayloadClass(), target.modelType());
-            if (definition.reducer().onlyChangesOthersThan(target.modelType())) { return; }
+            Class<?> type = target.modelType();
+            MutationPlan definition = definitions.apply(added.getPayloadClass(), type);
+            if (definition.reducer().onlyChangesOthersThan(type)) { return; }
             // The Graph selects its Model instead of the one that the update names, also in what is made of that update.
             Set<String> replaced = new LinkedHashSet<>(target.replaced());
-            replaced.add(target.modelId());
-            replaced.addAll(definitions.apply(source.getPayloadClass(), target.modelType()).targets()
-                                    .named(source.getPayload(), target.modelType()));
-            if (replaced.containsAll(definition.targets().named(added.getPayload(), target.modelType()))) {
-                added.putContext(ExplicitModelTarget.class,
-                                 new ExplicitModelTarget(target.modelId(), target.modelType(), replaced));
-            } else {
-                // It selects its own Model, for which the type of the Graph counts as registered.
-                added.putContext(KnownModelType.class, new KnownModelType(target.modelType()));
+            if (replaced.isEmpty()) {
+                replaced.addAll(definitions.apply(source.getPayloadClass(), type).targets().named(source.getPayload(), type));
+                replaced.add(target.modelId());
             }
+            boolean sameModel = replaced.containsAll(definition.targets().named(added.getPayload(), type));
+            added.putContext(ExplicitModelTarget.class,
+                             new ExplicitModelTarget(sameModel ? target.modelId() : null, type, replaced));
         }
 
         @Override
@@ -1685,6 +1727,9 @@ final class ModelPipeline {
         private CommitAttempt first;
         /** Whether the cache supplied the provisional boundary, instead of an earlier conflict. */
         private boolean cachedBoundary;
+        private Supplier<? extends RuntimeException> incompleteHistory;
+        /** Whether the provisional boundary is that of a Graph, at which even the initial state can be stale. */
+        private boolean boundaryOfView;
         /** The first context at the provisional boundary. */
         private CommitAttempt initial;
         private boolean assertionsOnly;
@@ -1701,12 +1746,12 @@ final class ModelPipeline {
         }
 
         @Override
-        public long nestedBoundary(long readStateIndex, boolean startedOtherCommits) {
+        public long nestedBoundary(long readStateIndex, boolean startedCommits) {
             if (deferredContext != null) {
                 deferredContext.ensureReadBoundary();
                 return deferredContext.readStateIndex();
             }
-            if (cachedBoundary && !startedOtherCommits && mayHaveMissedCommits()) {
+            if (cachedBoundary && !startedCommits && mayHaveMissedCommits()) {
                 throw new CommitAttempt.StaleNestedUpdate();
             }
             return readStateIndex;
@@ -1724,10 +1769,6 @@ final class ModelPipeline {
 
         private CommitLoader(Long pinnedStateIndex) {
             this(pinnedStateIndex, false, false, false, null, null);
-        }
-
-        private CommitLoader(Long pinnedStateIndex, boolean applyOnly) {
-            this(pinnedStateIndex, applyOnly, false, false, null, null);
         }
 
         private CommitLoader(
@@ -1808,14 +1849,8 @@ final class ModelPipeline {
                 commitEntities.put(target.modelId(), context.entity(target.modelId()));
                 return new ModelReducer.ResolvedSubstep(context, definition.reducer());
             }
-            ExplicitModelTarget explicitTarget = substep.getContext(
-                    ExplicitModelTarget.class).orElse(null);
-            MutationPlan.Resolution resolution =
-                    definition.targets().resolve(
-                            substep,
-                            explicitTarget == null ? null : explicitTarget.modelId(),
-                            explicitTarget == null ? null : explicitTarget.modelType(),
-                            applyOnly);
+            ExplicitModelTarget explicitTarget = ExplicitModelTarget.of(substep);
+            MutationPlan.Resolution resolution = definition.targets().resolve(substep, explicitTarget, applyOnly);
             if (assertionsOnly) { resolution = withCheckedModel(resolution, substep, explicitTarget); }
             if (boundary == null && !applyOnly && !requiresStorageBoundary) {
                 for (MutationPlan.ResolvedModel target : resolution.models()) {
@@ -1843,11 +1878,12 @@ final class ModelPipeline {
                     resolveIdentities(resolution, boundary, stagedValues), definition.reducer());
         }
 
-        /** A check on a Graph runs the cascading rules for its Model, also if nothing else in the update involves it. */
+        /** A check on a Graph concerns its Model for cascading rules and parents, also if its own rules do not use it. */
         private MutationPlan.Resolution withCheckedModel(
                 MutationPlan.Resolution resolution, DeserializingMessage message, ExplicitModelTarget checked) {
             return checked == null || resolution.models().stream().anyMatch(m -> m.modelId().equals(checked.modelId()))
-                   || !compiler.cascadePlan(checked.modelType()).matches(message, true) ? resolution
+                   || resolution.ancestorDependencies().isEmpty()
+                      && !compiler.cascadePlan(checked.modelType()).matches(message, true) ? resolution
                     : resolution.with(new MutationPlan.ResolvedModel(
                             checked.modelId(), checked.modelType(), MutationPlan.Access.READ_ONLY, List.of()));
         }
@@ -1857,10 +1893,9 @@ final class ModelPipeline {
                 DeserializingMessage message, CommitAttempt context, Map<String, Object> values) {
             MutationPlan definition = definitionFor(message);
             if (definition.reducer().requiresStorageBoundary()) { context.ensureReadBoundary(); }
-            ExplicitModelTarget explicit = message.getContext(ExplicitModelTarget.class).orElse(null);
-            MutationPlan.Resolution resolution = explicit == null ? definition.targets().resolve(message, null, false)
-                    : withCheckedModel(definition.targets().resolve(
-                            message, explicit.modelId(), explicit.modelType(), false), message, explicit);
+            ExplicitModelTarget explicit = ExplicitModelTarget.of(message);
+            MutationPlan.Resolution resolution = withCheckedModel(
+                    definition.targets().resolve(message, explicit, false), message, explicit);
             return new ModelReducer.ResolvedSubstep(
                     resolveIdentities(resolution, context.readStateIndex(), values), definition.reducer());
         }
@@ -2017,7 +2052,7 @@ final class ModelPipeline {
                             commitEntities.get(target.modelId()),
                             "Missing commit-scoped model " + target.modelId())));
             return CommitAttempt.create(stateIndex, effectiveResolution, selected)
-                    .shareBoundary(deferredContext)
+                    .shareBoundary(deferredContext).incompleteHistory(incompleteHistory)
                     .withAncestorReads(ancestorPlan == null ? null : ancestorPlan.reads())
                     .withAliasResolutions(aliasResolutionsFor(resolution.models()));
         }
@@ -2052,14 +2087,8 @@ final class ModelPipeline {
 
         @Override
         public CommitAttempt resolveValidation(String id, Class<?> type, long boundary, Map<String, Object> values) {
-            return resolveModels(new MutationPlan.Resolution(List.of(new MutationPlan.ResolvedModel(
-                    id, type, MutationPlan.Access.READ_ONLY, List.of())), List.of()), boundary, values);
-        }
-
-        @Override
-        public CommitAttempt resolveModels(MutationPlan.Resolution resolution, long boundary,
-                                           Map<String, Object> values) {
-            return resolve(resolution, boundary, values).withValues(values);
+            return resolve(new MutationPlan.Resolution(List.of(new MutationPlan.ResolvedModel(
+                    id, type, MutationPlan.Access.READ_ONLY, List.of())), List.of()), boundary, values).withValues(values);
         }
 
         @Override
@@ -2070,7 +2099,7 @@ final class ModelPipeline {
             LinkedHashMap<String, MutationPlan.ResolvedModel> targets =
                     new LinkedHashMap<>();
             for (DeserializingMessage message : messages) {
-                if (message.getContext(ExplicitModelTarget.class).isPresent()) {
+                if (ExplicitModelTarget.of(message) != null) {
                     continue;
                 }
                 MutationPlan.Resolution resolution = definitionFor(message)
@@ -2104,11 +2133,18 @@ final class ModelPipeline {
                                     MutationPlan.Access.READ_WRITE,
                                     List.of())),
                             List.of());
-            CommitAttempt loaded = load(
-                    resolution,
-                    requestedStateIndex == null
-                            ? pinnedStateIndex : requestedStateIndex,
-                    stagedValues);
+            Long boundary = requestedStateIndex == null ? pinnedStateIndex : requestedStateIndex;
+            if (first == null && pinnedStateIndex == null && boundary != null
+                && directMessage != null && directMessage.getPayload() instanceof Graph<?>) {
+                if (EagerReadBoundary.storage(directMessage)) {
+                    // The change itself still requires the revision from which it was computed.
+                    boundary = null;
+                    requiresStorageBoundary = true;
+                } else {
+                    provisionalBoundary = boundary;
+                }
+            }
+            CommitAttempt loaded = load(resolution, boundary, stagedValues);
             return new ModelReducer.ResolvedSubstep(
                     loaded, ModelReducer.EMPTY);
         }
@@ -2153,6 +2189,7 @@ final class ModelPipeline {
                             : repository.loadContext(
                                     resolution, boundary, stagedValues, !durableOnly);
             if (first == null) { first = loaded; }
+            if (incompleteHistory == null) { incompleteHistory = loaded.incompleteHistory(); }
             if (durableOnly) { loaded.durableReadsOnly(); }
             if (deferred) { deferredContext = loaded; }
             if (boundary == null && loaded.cachedBoundary()) { provisional(loaded); }

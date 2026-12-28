@@ -254,7 +254,7 @@ class ModelTest {
     }
 
     @Test
-    void rejectsVoidApplyWithEntityWrappedModelParameterDuringHandlerDiscovery() {
+    void rejectsVoidApplyWithGraphOfModelParameterDuringHandlerDiscovery() {
         assertThrows(IllegalStateException.class,
                      () -> DefaultEntityHelper.validateModelApplyMethods(WrappedMutableModelUpdate.class));
     }
@@ -374,7 +374,7 @@ class ModelTest {
 
     private static class WrappedMutableModelUpdate {
         @Apply
-        void apply(Entity<MutableModel> model) {
+        void apply(Graph<MutableModel> model) {
         }
     }
 

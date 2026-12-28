@@ -27,6 +27,7 @@ import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import jakarta.annotation.Nullable;
 import jakarta.validation.constraints.Size;
 import lombok.With;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -121,6 +122,26 @@ class StageChangesTest {
                     Graph<Line> line = order.children(Line.class).getFirst();
                     assertEquals(2, line.apply(new ChangeQuantity("line", 2)).get().quantity());
                     assertEquals("newa", order.apply(new AppendEs("order", "a")).get().name());
+                    order.commit();
+                })
+                .expectSuccessfulResult()
+                .expectThat(fc -> {
+                    assertEquals("newa", rebuilt(EsOrder.class, "order").name());
+                    assertEquals(2, rebuilt(Line.class, "line").quantity());
+                });
+    }
+
+    /** The first change can be evaluated on a cached value, which says nothing about the children there are by then. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aModelThatWasCreatedAfterTheFirstChangeCanBeChanged(boolean loadGraph) {
+        fixture(false).givenCommands(new CreateEs("order"))
+                .whenExecuting(fc -> {
+                    Graph<EsOrder> order = (loadGraph ? Fluxzero.loadGraph("order", EsOrder.class)
+                            : Fluxzero.loadModel("order", EsOrder.class)).stageChanges();
+                    order.apply(new AppendEs("order", "a"));
+                    Fluxzero.assertAndApply(new CreateLine("line", "order", 1));
+                    order.children(Line.class).getFirst().apply(new ChangeQuantity("line", 2));
                     order.commit();
                 })
                 .expectSuccessfulResult()
@@ -238,6 +259,41 @@ class StageChangesTest {
                 .expectThat(fc -> {
                     assertEquals("new|+applied+updated+checked", rebuiltName(document));
                     assertEquals(3, rebuilt(Line.class, "line").quantity());
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aConflictIsNoticedOnAModelThatAFunctionReads(boolean async) {
+        fixture(async).givenCommands(new CreateEs("order"), new CreateEs("other"))
+                .whenExecuting(fc -> {
+                    Graph<EsOrder> order = stagedChanges(EsOrder.class).update(o -> new EsOrder(
+                            o.orderId(), o.name() + "+" + Fluxzero.loadModel("other", EsOrder.class).get().name()));
+                    assertEquals("new+new", order.get().name());
+                    Fluxzero.assertAndApply(new AppendEs("other", "er"));
+                    assertEquals("new+newer", order.commit().get().name());
+                })
+                .expectSuccessfulResult()
+                .expectThat(fc -> assertEquals("new+newer", rebuilt(EsOrder.class, "order").name()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anAliasThatIsFreeByNowCanBeUsed(boolean async) {
+        fixture(async).givenCommands(new CreateEs("order"), new CreateLabel("first", "order", "a"),
+                                     new CreateLabel("second", "order", "b"))
+                .whenExecuting(fc -> {
+                    Graph<EsOrder> order = stagedChanges(EsOrder.class);
+                    order.find("first", Label.class).orElseThrow().apply(new RenameLabel("first", "changed"));
+                    order.find("second", Label.class).orElseThrow().apply(new CodeLabel("second", "free"));
+                    Fluxzero.assertAndApply(new CodeLabel("first", "c"));
+                    order.find("second", Label.class).orElseThrow().apply(new CodeLabel("second", "a"));
+                    order.commit();
+                })
+                .expectSuccessfulResult()
+                .expectThat(fc -> {
+                    assertEquals(new Label("first", "order", "c", "changed"), rebuilt(Label.class, "first"));
+                    assertEquals(new Label("second", "order", "a", "new"), rebuilt(Label.class, "second"));
                 });
     }
 
@@ -361,6 +417,42 @@ class StageChangesTest {
                 });
     }
 
+    @Test
+    void anotherParentOfAnUntypedChildShowsTheChangesToo() {
+        fixture(false).givenCommands(new CreateEs("order"), new CreateDoc("doc"), new CreateSharedLine("line", "order", "doc"),
+                                     new CreateSharedLine("line2", "order", "doc"))
+                .whenExecuting(fc -> {
+                    Graph<EsOrder> order = stagedChanges(EsOrder.class);
+                    order.find("line", Line.class).orElseThrow().update(line -> line.withQuantity(5));
+                    Graph<?> untyped = order.children().stream().filter(graph -> graph.id().equals("line2"))
+                            .findFirst().orElseThrow();
+                    assertEquals(List.of(1, 5), untyped.parent(DocOrder.class).orElseThrow().childModels(Line.class)
+                            .stream().map(Line::quantity).sorted().toList());
+                })
+                .expectSuccessfulResult();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void aChangedOrDeletedParentOfAnUntypedChildShowsTheChanges(boolean delete, boolean loadGraph) {
+        fixture(false).givenCommands(new CreateEs("order"), new CreateDoc("doc"), new CreateSharedLine("line", "order", "doc"))
+                .whenExecuting(fc -> {
+                    Graph<EsOrder> order = loadGraph ? Fluxzero.loadGraph("order", EsOrder.class).stageChanges()
+                            : stagedChanges(EsOrder.class);
+                    Graph<DocOrder> doc = order.children().getFirst().parent(DocOrder.class).orElseThrow();
+                    if (delete) {
+                        doc.delete();
+                        assertEquals(List.of("order"), order.children().getFirst().parents().stream().map(Graph::id).toList());
+                    } else {
+                        doc.update(value -> new DocOrder("doc", "changed"));
+                        Graph<DocOrder> changed = order.children().getFirst().parent(DocOrder.class).orElseThrow();
+                        assertEquals("changed", changed.get().name());
+                        assertEquals(1, changed.childModels(Line.class).size());
+                    }
+                })
+                .expectSuccessfulResult();
+    }
+
     @SuppressWarnings("unchecked")
     private static void raise(Graph<?> graph) {
         ((Graph<Line>) graph).update(line -> line.withQuantity(line.quantity() + 1));
@@ -392,8 +484,8 @@ class StageChangesTest {
             @HandleCommand
             void handle(Run run) { changeAndCommit(run.document()); }
         };
-        return async ? TestFixture.createAsync(handler, EsOrder.class, DocOrder.class, Line.class)
-                : TestFixture.create(handler, EsOrder.class, DocOrder.class, Line.class);
+        return async ? TestFixture.createAsync(handler, EsOrder.class, DocOrder.class, Line.class, Label.class)
+                : TestFixture.create(handler, EsOrder.class, DocOrder.class, Line.class, Label.class);
     }
 
     record Run(boolean document) {}
@@ -414,12 +506,32 @@ class StageChangesTest {
                 @Parent(value = DocOrder.class, pathInParent = "lines") String docOrderId,
                 @With int quantity) {}
 
+    @Model
+    record Label(@EntityId String labelId, @Parent(EsOrder.class) String orderId, @Alias @With String code,
+                 @With String text) {}
+
+    record CreateLabel(String labelId, String orderId, String code) {
+        @Apply Label apply() { return new Label(labelId, orderId, code, "new"); }
+    }
+
+    record CodeLabel(String labelId, String code) {
+        @Apply Label apply(Label label) { return label.withCode(code); }
+    }
+
+    record RenameLabel(String labelId, String text) {
+        @Apply Label apply(Label label) { return label.withText(text); }
+    }
+
     record CreateEs(String orderId) {
         @Apply EsOrder apply() { return new EsOrder(orderId, "new"); }
     }
 
     record CreateDoc(String orderId) {
         @Apply DocOrder apply() { return new DocOrder(orderId, "new"); }
+    }
+
+    record CreateSharedLine(String lineId, String orderId, String docOrderId) {
+        @Apply Line apply() { return new Line(lineId, orderId, docOrderId, 1); }
     }
 
     record CreateLine(String lineId, String orderId, int quantity, boolean document) {

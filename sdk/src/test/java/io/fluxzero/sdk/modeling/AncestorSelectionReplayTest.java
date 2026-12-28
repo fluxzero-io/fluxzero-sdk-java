@@ -19,6 +19,7 @@ import io.fluxzero.common.api.modeling.GetModelEvents;
 import io.fluxzero.common.api.modeling.GetModelGraphResult;
 import io.fluxzero.common.serialization.JsonUtils;
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.Association;
@@ -195,7 +196,7 @@ class AncestorSelectionReplayTest {
 
     @Test
     void aRebuildDoesNotReadTheOtherModel() {
-        TestFixture fixture = TestFixture.create().spy().givenCommands(
+        TestFixture fixture = spied().givenCommands(
                 new CreateCustomer("anna", "Anna"), new CreateTicket("ticket", "code", null),
                 new CreateReport("report", null), new LookUpBuyer("report", "ticket", "anna"));
 
@@ -301,9 +302,9 @@ class AncestorSelectionReplayTest {
     @Test
     void modelsThatReceiveEachOtherAreEachRebuiltWithOneRequest() {
         int events = 20;
-        TestFixture teams = TestFixture.create().spy().givenCommands(new CreateTeams("home", "away"))
+        TestFixture teams = spied().givenCommands(new CreateTeams("home", "away"))
                 .givenCommands(IntStream.range(0, events).mapToObj(i -> new Score("home", "away")).toArray());
-        TestFixture accounts = TestFixture.create().spy().givenCommands(new OpenAccounts("sender", "receiver", 100))
+        TestFixture accounts = spied().givenCommands(new OpenAccounts("sender", "receiver", 100))
                 .givenCommands(IntStream.range(0, events)
                                        .mapToObj(i -> new Transfer("sender", "receiver", "entry", 1)).toArray());
 
@@ -313,7 +314,7 @@ class AncestorSelectionReplayTest {
 
     @Test
     void modelStaysReadableIfTheTypeOfAnAncestorWasRemoved() {
-        TestFixture fixture = TestFixture.create().spy().givenCommands(
+        TestFixture fixture = spied().givenCommands(
                 new CreateCategory("removed", null), new CreateTicket("ticket", "code", null),
                 new CreateItem("item", "removed"), new DescribeItem("item", "code"));
 
@@ -352,6 +353,11 @@ class AncestorSelectionReplayTest {
             fc.cache().clear();
             return List.of(live, value.apply(Fluxzero.loadModel(modelId, type).get()));
         }).expectResult(List.of(expected, expected));
+    }
+
+    /** Without automatic caching, as its background requests would interfere with stubbing the client. */
+    private static TestFixture spied() {
+        return TestFixture.create(DefaultFluxzero.builder().disableAutomaticModelCaching()).spy();
     }
 
     /** A rebuild may check the first and last event separately, but not each event. */

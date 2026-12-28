@@ -20,7 +20,10 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.fluxzero.common.api.Metadata;
+import io.fluxzero.common.api.SerializedMessage;
+import io.fluxzero.common.api.modeling.CommitModels;
 import io.fluxzero.common.api.modeling.GetModelEvents;
+import io.fluxzero.common.api.modeling.ModelConflictPolicy;
 import io.fluxzero.common.api.modeling.ModelEventMembership;
 import io.fluxzero.common.api.modeling.ModelEventStreamRequest;
 import io.fluxzero.common.api.modeling.ModelReadBoundary;
@@ -32,16 +35,24 @@ import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
+import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
+import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.ConsumerConfiguration;
+import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
+import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider;
 import io.fluxzero.sdk.tracking.handling.authentication.ResolvesUsersById;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
 import jakarta.annotation.Nullable;
 import lombok.AllArgsConstructor;
+import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import lombok.SneakyThrows;
 import lombok.ToString;
+import lombok.Value;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -50,21 +61,35 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
+import static io.fluxzero.common.MessageType.COMMAND;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 
 /**
  * An event keeps the value that it gave a Model if rebuilding that Model from the event alone might give another value.
@@ -74,7 +99,7 @@ class ModelOutcomeTest {
 
     static Stream<Object> updatesOfTheirOwnModel() {
         return Stream.of(new Rename("a", "own"), new Annotate("a"), new Touch("a"), new TouchGraph("a"),
-                         new TouchEntity("a"), new RenameLine("a", "l1"), new Remove("a"));
+                         new RenameLine("a", "l1"), new Remove("a"));
     }
 
     @ParameterizedTest
@@ -89,13 +114,13 @@ class ModelOutcomeTest {
     }
 
     static Stream<Object> updatesThatUseMore() {
-        return Stream.of(new AddRate("a", "eur"), new LoadRate("a"), new LoadRateGraph("a"), new TryMissing("a"), new TryUpdate("a"),
-                         new SearchRates("a"), new CompareWithPrevious("a"), new CompareWithPreviousEntity("a"),
+        return Stream.of(new AddRate("a", "eur"), new LoadRate("a"), new LoadRateGraph("a"), new TryMissing("a"), new TryUpdate("a"), new TryApply("a"),
+                         new SearchRates("a"), new CompareWithPrevious("a"),
                          new DescribeMessage("a"), new ReadMetadata("a"), new UseResolver("a"), new AddParent("a"), new CountSiblings("a"),
-                         new RenameTwice("a"), new RenameLineByRate("a", "l1"), new UseOwnInstant("a"),
+                         new RenameTwice("a"), new RenameLineByRate("a", "l1"), new TimeLine("a", "l1"), new UseOwnInstant("a"),
                          new Read("a", Source.TIME), new Read("a", Source.CLOCK), new Read("a", Source.ID),
                          new Read("a", Source.TECHNICAL_ID), new Read("a", Source.SCHEDULE),
-                         new Read("a", Source.KEY_VALUE), new Read("a", Source.EVENTS),
+                         new Read("a", Source.KEY_VALUE), new Read("a", Source.EVENTS), new Read("a", Source.LAST_EVENT_ID),
                          new ReadLaterRevision("a", false));
     }
 
@@ -117,6 +142,14 @@ class ModelOutcomeTest {
         }
     }
 
+    /** A Model that does not exist yet has the current time. */
+    @Test
+    void aCreationThatUsesTheTimeOfItsGraphKeepsItsOutcome() {
+        TestFixture fixture = fixture(false);
+        fixture.givenCommands(new CreateAtTime("new"));
+        assertNotNull(last(fixture, "new").getOutcome());
+    }
+
     @Test
     void onlyAMemberUpdateThatSeesTheRevisionKeepsItsOutcomeAfterAnotherUpdateInItsCommit() {
         TestFixture fixture = fixture(false).givenCommands(new AddLines("a", 3, false), new AddLines("a", 2, true));
@@ -134,6 +167,132 @@ class ModelOutcomeTest {
         assertEquals(new Cart("c", 2, List.of(new CartLine("l", 2, 20))), load(fixture, "c", Cart.class));
         fixture.getFluxzero().cache().clear();
         assertEquals(new Cart("c", 2, List.of(new CartLine("l", 2, 20))), load(fixture, "c", Cart.class));
+    }
+
+    /** The same for a Model that only the Graph of another one shows. */
+    @Test
+    void aMemberSeesWhatTheUpdateMadeOfAModelInAGraph() {
+        TestFixture fixture = TestFixture.create(Report.class)
+                .givenCommands(new OpenDepot("d", "crate", "r"), new RefillTwice("r"));
+        assertEquals(List.of(new Total("t", new DepotId("d"), 2)), load(fixture, "r", Report.class).totals());
+        fixture.getFluxzero().cache().clear();
+        assertEquals(List.of(new Total("t", new DepotId("d"), 2)), load(fixture, "r", Report.class).totals());
+    }
+
+    /**
+     * A redelivered command is evaluated again, on a value that already contains its change. The cache can evict that
+     * value before the repeated commit is answered.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aRedeliveredCommandIsNotPartOfALaterOutcomeTwice(boolean async) {
+        TestFixture fixture = fixture(async);
+        Message command = new Message(new Raise("a"));
+        fixture.givenCommands(command, command, new AddRate("a", "eur"));
+        assertEquals(1 + 1 + 3, load(fixture, "a", Price.class).amount());
+        assertRebuilt(fixture, "a");
+    }
+
+    /** The first delivery created the price, so that the second one makes one change instead of two. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aRedeliveredCommandThatWouldNowMakeOtherChangesSucceedsWithoutThem(boolean async) {
+        TestFixture fixture = fixture(async);
+        Message command = new Message(new RaiseRateForNewPrice("eur", "new"));
+        List<Object> handled = new ArrayList<>();
+        fixture.registerHandlers(new Object() {
+            @LocalHandler @HandleEvent void handle(SetRate event) { handled.add(event); }
+        });
+        fixture.givenCommands(command).whenCommand(command).expectSuccessfulResult().expectNoEvents();
+        assertEquals(List.of(new SetRate("eur", 4)), handled);
+        assertEquals(4, load(fixture, "eur", Rate.class).value());
+        assertRebuilt(fixture, "new");
+    }
+
+    /** The Runtime only looks for the first commit if the SDK says that there can be one. */
+    @Test
+    void aRedeliveredCommandIsRecognized() {
+        RecordingClient client = new RecordingClient();
+        Object[] commands = {new AddToSnapshot("s"), new AddToDocument("d"), new TakeSeat()};
+        TestFixture.createAsync(DefaultFluxzero.builder(), client, AddToSnapshot.class, AddToDocument.class, TakeSeat.class)
+                .givenCommands(commands).givenElapsedTime(Duration.ofSeconds(1))
+                .given(fc -> {
+                    fc.cache().clear();
+                    ((DefaultModelRepository) fc.modelRepository()).invalidateModels(List.of("s", "d", "seat0"));
+                }).givenCommands(commands).whenExecuting(fc -> {
+                    assertEquals(Collections.nCopies(6, false), client.possibleDuplicates(6));
+                    try (Fluxzero restarted = DefaultFluxzero.builder().makeApplicationInstance(false).disableShutdownHook()
+                            .addConsumerConfiguration(ConsumerConfiguration.builder().name("restarted").minIndex(0L).build(), COMMAND)
+                            .build(client)) {
+                        restarted.registerHandlers(AddToSnapshot.class, AddToDocument.class, TakeSeat.class);
+                        assertEquals(Collections.nCopies(6, true), client.possibleDuplicates(6));
+                    }
+                }).expectNoErrors();
+    }
+
+    /** Another application handled the command as well, which this one notices only when its commit is refused. */
+    @Test
+    void aRedeliveredCommandIsRecognizedAfterAConflict() {
+        RecordingClient client = new RecordingClient();
+        TestFixture.createAsync(DefaultFluxzero.builder(), client, AddToAccepting.class).givenCommands(new AddToAccepting("a"))
+                .givenElapsedTime(Duration.ofSeconds(1)).given(fc -> client.duplicateNext = true)
+                .whenCommand(new AddToAccepting("a")).expectNoErrors()
+                .expectThat(fc -> assertEquals(List.of(false, false, true), client.possibleDuplicates(3)));
+    }
+
+    private static class RecordingClient extends LocalClient {
+        final BlockingQueue<Boolean> possibleDuplicates = new LinkedBlockingQueue<>();
+        boolean duplicateNext;
+
+        RecordingClient() { super(Duration.ofMinutes(2)); }
+
+        @Override
+        protected EventStoreClient createEventStoreClient() {
+            EventStoreClient storage = super.createEventStoreClient();
+            EventStoreClient result = mock(EventStoreClient.class, delegatesTo(storage));
+            doAnswer(call -> {
+                CommitModels commit = call.getArgument(0);
+                possibleDuplicates.add(commit.isPossibleDuplicate());
+                if (duplicateNext) {
+                    duplicateNext = false;
+                    var step = commit.getSubsteps().getFirst();
+                    var event = new SerializedMessage(step.getEvent().getData(), step.getEvent().getMetadata(), "other", 0L);
+                    storage.commitModels(new CommitModels("other", commit.getReadStateIndex(), commit.getReadModelIds(),
+                            List.of(step.toBuilder().event(event).build()), commit.getConflictPolicy(), commit.getGuarantee(), false)).join();
+                }
+                return storage.commitModels(commit);
+            }).when(result).commitModels(any());
+            return result;
+        }
+
+        @SneakyThrows
+        List<Boolean> possibleDuplicates(int count) {
+            List<Boolean> result = new ArrayList<>();
+            for (int i = 0; i < count; i++) { result.add(possibleDuplicates.poll(5, TimeUnit.SECONDS)); }
+            return result;
+        }
+    }
+
+    @Model(searchable = false, conflictPolicy = ModelConflictPolicy.ACCEPT) record Accepting(@EntityId String id, int count) {}
+    record AddToAccepting(String id) {
+        @Apply Accepting apply(@Nullable Accepting model) { return new Accepting(id, model == null ? 1 : model.count() + 1); }
+    }
+    @Model(searchable = false, snapshotPeriod = 1) record Snapshotted(@EntityId String id, int count) {}
+    @Model(persistence = ModelPersistence.DOCUMENT) record Documented(@EntityId String id, int count) {}
+    @Model(searchable = false) record Seat(@EntityId String seatId) {}
+    /** Takes the first free seat, so the next one when it is handled again. */
+    record TakeSeat() {
+        @InterceptApply Object first() {
+            return IntStream.range(0, 9).mapToObj(i -> "seat" + i).filter(id -> Fluxzero.loadModel(id, Seat.class).isEmpty())
+                    .findFirst().map(TakeThisSeat::new).orElseThrow();
+        }
+    }
+    record TakeThisSeat(String seatId) { @Apply Seat apply() { return new Seat(seatId); } }
+    record AddToSnapshot(String id) {
+        @Apply Snapshotted apply(@Nullable Snapshotted model) { return new Snapshotted(id, model == null ? 1 : model.count() + 1); }
+    }
+    record AddToDocument(String id) {
+        @Apply Documented apply(@Nullable Documented model) { return new Documented(id, model == null ? 1 : model.count() + 1); }
     }
 
     @Model(searchable = false) record Cart(@EntityId String cartId, int version, @Member List<CartLine> lines) {}
@@ -155,6 +314,29 @@ class ModelOutcomeTest {
     record Restock(String cartId, String stockId, String lineId) {
         @Apply Cart cart(Cart cart) { return new Cart(cartId, cart.version() + 1, cart.lines()); }
         @Apply Stock stock(Stock stock) { return new Stock(stockId, stock.count() + 10); }
+    }
+
+    @Model(searchable = false) record Depot(@EntityId String depotId) {}
+    @Model(searchable = false) record Crate(@EntityId String crateId, @Parent(Depot.class) String depotId, int count) {}
+    @Model(searchable = false) record Report(@EntityId String reportId, @Member List<Total> totals) {}
+    static class DepotId extends Id<Depot> { DepotId(String id) { super(id); } }
+    record Total(@EntityId String totalId, DepotId depotId, int count) {
+        @Apply Total apply(Refill update, Graph<Depot> depot) {
+            return new Total(totalId, depotId, depot.children(Crate.class).stream().mapToInt(crate -> crate.get().count()).sum());
+        }
+    }
+    record OpenDepot(String depotId, String crateId, String reportId) {
+        @Apply Depot depot() { return new Depot(depotId); }
+        @Apply Crate crate() { return new Crate(crateId, depotId, 0); }
+        @Apply Report report() { return new Report(reportId, List.of(new Total("t", new DepotId(depotId), 0))); }
+    }
+    record RefillTwice(String reportId) {
+        @InterceptApply List<Refill> intercept() {
+            return List.of(new Refill("crate", reportId, "t"), new Refill("crate", reportId, "t"));
+        }
+    }
+    record Refill(String crateId, String reportId, String totalId) {
+        @Apply Crate apply(Crate crate) { return new Crate(crateId, crate.depotId(), crate.count() + 1); }
     }
 
     @Test
@@ -229,10 +411,12 @@ class ModelOutcomeTest {
     /** Taking such a value would make the Model unreadable or change it. */
     @Test
     void aModelThatIsNotTheSameAfterSerializationIsRebuiltAsBefore() {
-        TestFixture fixture = fixture(false).givenCommands(new CreateHidden("h", "eur"), new CreatePartial("p", "eur"), new CreateBean("bean", "eur", "x"),
-                                                               new CreateShared("s", "eur"));
+        TestFixture fixture = fixture(false).givenCommands(
+                new CreateHidden("h", "eur"), new CreatePartial("p", "eur"), new CreateBean("bean", "eur", "x"),
+                new CreateShared("s", "eur"), new CreateListed("l", "eur"), new CreateHolder("holder", "eur"));
         for (Map.Entry<String, Class<?>> model : Map.<String, Class<?>>of(
-                "h", Hidden.class, "p", Partial.class, "bean", Bean.class, "s", Shared.class).entrySet()) {
+                "h", Hidden.class, "p", Partial.class, "bean", Bean.class, "s", Shared.class,
+                "l", Listed.class, "holder", Holder.class).entrySet()) {
             assertNull(last(fixture, model.getKey()).getOutcome());
             Object live = load(fixture, model.getKey(), model.getValue());
             fixture.getFluxzero().cache().clear();
@@ -371,6 +555,13 @@ class ModelOutcomeTest {
 
     record SetRate(String rateId, int value) { @Apply Rate apply(@Nullable Rate rate) { return new Rate(rateId, value); } }
 
+    record RaiseRateForNewPrice(String rateId, String priceId) {
+        @InterceptApply List<?> split(Rate rate, @Nullable Price price) {
+            SetRate raise = new SetRate(rateId, rate.value() + 1);
+            return price == null ? List.of(raise, new CreatePrice(priceId, "g")) : List.of(raise);
+        }
+    }
+
     record RemoveRate(String rateId) { @Apply Rate apply(Rate rate) { return null; } }
 
     record CreatePrice(String priceId, String groupId) {
@@ -379,6 +570,13 @@ class ModelOutcomeTest {
 
     record Rename(String priceId, String note) {
         @Apply Price apply(Price price) { return price.with(price.amount(), note); }
+    }
+
+    record Raise(String priceId) {
+        @Apply Price apply(Price price) {
+            if (price.amount() > 1) { Fluxzero.get().cache().clear(); }
+            return price.with(price.amount() + 1, price.note());
+        }
     }
 
     record Remove(String priceId) { @Apply Price apply(Price price) { return null; } }
@@ -395,10 +593,6 @@ class ModelOutcomeTest {
 
     record TouchGraph(String priceId) {
         @Apply Price apply(Graph<Price> price) { return price.get().with(price.get().amount(), "graph"); }
-    }
-
-    record TouchEntity(String priceId) {
-        @Apply Price apply(Entity<Price> price) { return price.get().with(price.get().amount(), "entity"); }
     }
 
     record RenameLine(String priceId, String lineId) {}
@@ -434,6 +628,28 @@ class ModelOutcomeTest {
         }
     }
 
+    record TryApply(String priceId) {
+        @Apply Price apply(Graph<Price> price) {
+            try {
+                return price.apply(new RefusedApply(priceId)).get();
+            } catch (IllegalCommandException e) {
+                return price.get().with(price.get().amount(), e.getMessage());
+            }
+        }
+    }
+
+    record TimeLine(String priceId, String lineId) {
+        @Apply Line apply(Entity<Line> line) { return line.apply(new TimeOfLine(lineId)).get(); }
+    }
+
+    record TimeOfLine(String lineId) {
+        @Apply Line apply(Line line, Instant time) { return new Line(lineId, time.toString()); }
+    }
+
+    record RefusedApply(String priceId) {
+        @Apply Price apply(Price price) { throw new IllegalCommandException("refused"); }
+    }
+
     record Refused() { @AssertLegal void check() { throw new IllegalCommandException("refused"); } }
 
     record SearchRates(String priceId) {
@@ -464,12 +680,6 @@ class ModelOutcomeTest {
         }
     }
 
-    record CompareWithPreviousEntity(String priceId) {
-        @Apply Price apply(Entity<Price> price) {
-            return price.get().with(1, String.valueOf(price.previous().get().note()));
-        }
-    }
-
     record DescribeMessage(String priceId) {
         @Apply Price apply(Price price, Message message) { return price.with(1, message.getMessageId()); }
     }
@@ -491,7 +701,7 @@ class ModelOutcomeTest {
     record AddLine(String priceId, String lineId) { @Apply Line apply() { return new Line(lineId, "added"); } }
 
     record AddNumberedLine(String priceId, String lineId) {
-        @Apply Line apply(Entity<Price> price) { return new Line(lineId, "after " + price.sequenceNumber()); }
+        @Apply Line apply(Graph<Price> price) { return new Line(lineId, "after " + price.sequenceNumber()); }
     }
 
     record UseResolver(String priceId) {
@@ -505,7 +715,7 @@ class ModelOutcomeTest {
         @Apply Price apply(Price price, @BusinessDate Instant date) { return price.with(1, date.toString()); }
     }
 
-    enum Source { TIME, CLOCK, ID, TECHNICAL_ID, SCHEDULE, KEY_VALUE, EVENTS }
+    enum Source { TIME, CLOCK, ID, TECHNICAL_ID, SCHEDULE, KEY_VALUE, EVENTS, LAST_EVENT_ID }
 
     record Read(String priceId, Source source) {
         @Apply Price apply(Price price) {
@@ -517,6 +727,7 @@ class ModelOutcomeTest {
                 case SCHEDULE -> Fluxzero.get().messageScheduler().getSchedule("missing");
                 case KEY_VALUE -> Fluxzero.get().keyValueStore().<String>get("missing");
                 case EVENTS -> Fluxzero.get().eventStore().getEvents(priceId).count();
+                case LAST_EVENT_ID -> Fluxzero.loadGraph(priceId, Price.class).lastEventId();
             });
         }
     }
@@ -530,6 +741,10 @@ class ModelOutcomeTest {
         @Apply Price apply(Price price) {
             return price.with(1, price.note() + " " + Fluxzero.loadGraph(priceId, Price.class).sequenceNumber());
         }
+    }
+
+    record CreateAtTime(String groupId) {
+        @Apply Group apply(@Nullable Graph<Group> group) { return new Group(groupId, group.timestamp().toString()); }
     }
 
     record AddParent(String priceId) {
@@ -680,9 +895,47 @@ class ModelOutcomeTest {
 
     record Money(int amount, String currency) {}
 
+    /** The getter of the field that is not written looks like one of Lombok that computes its value. */
+    @Model(searchable = false)
+    @Getter
+    @NoArgsConstructor
+    @ToString
+    static class Holder {
+        @EntityId String holderId;
+        @JsonIgnore final AtomicReference<String> status = new AtomicReference<>();
+        @JsonIgnore String getStatus() { return status.get(); }
+    }
+
+    record CreateHolder(String holderId, String rateId) {
+        @Apply Holder apply(Rate rate) {
+            Holder result = new Holder();
+            result.holderId = holderId;
+            result.status.set("rate " + rate.value());
+            return result;
+        }
+    }
+
     /** Holds one instance twice, of which only the second loses its currency. */
     @Model(searchable = false)
     record Shared(@EntityId String sharedId, Money total, @JsonIgnoreProperties("currency") Money shown) {}
+
+    /** Is serialized as its elements only. */
+    static class Amounts extends ArrayList<Integer> {
+        private String currency;
+        @Override public String toString() { return super.toString() + currency; }
+    }
+
+    @Model(searchable = false)
+    record Listed(@EntityId String listedId, Amounts amounts) {}
+
+    record CreateListed(String listedId, String rateId) {
+        @Apply Listed apply(Rate rate) {
+            Amounts amounts = new Amounts();
+            amounts.add(rate.value());
+            amounts.currency = rateId;
+            return new Listed(listedId, amounts);
+        }
+    }
 
     record CreateShared(String sharedId, String rateId) {
         @Apply Shared apply(Rate rate) {
@@ -692,11 +945,15 @@ class ModelOutcomeTest {
     }
 
     @Model(searchable = false)
-    record LibraryValues(@EntityId String valuesId, TimeZone zone, Metadata metadata) {}
+    record LibraryValues(@EntityId String valuesId, TimeZone zone, Metadata metadata, Hashed hashed) {}
+    /** Keeps its hash code in a field. */
+    @Value @EqualsAndHashCode(cacheStrategy = EqualsAndHashCode.CacheStrategy.LAZY) static class Hashed { int rate; }
 
     record CreateLibraryValues(String valuesId, String rateId) {
         @Apply LibraryValues apply(Rate rate, Metadata metadata) {
-            return new LibraryValues(valuesId, TimeZone.getTimeZone("Europe/Amsterdam"), metadata);
+            Hashed hashed = new Hashed(rate.value());
+            assertNotEquals(0, hashed.hashCode());
+            return new LibraryValues(valuesId, TimeZone.getTimeZone("Europe/Amsterdam"), metadata, hashed);
         }
     }
 
@@ -710,12 +967,16 @@ class ModelOutcomeTest {
         byte[] rates;
         Set<String> names;
         @JsonIgnore String hidden;
+        AtomicInteger uses;
+        @Getter(lazy = true) private final int count = rates.length;
     }
 
     record CreateBean(String beanId, String rateId, String hidden) {
         @Apply Bean apply(Rate rate) {
-            return new Bean(beanId, new byte[]{(byte) rate.value()},
-                            new LinkedHashSet<>(List.of("zeta", "beta", "alpha", "q", "w")), hidden);
+            Bean result = new Bean(beanId, new byte[]{(byte) rate.value()},
+                                   new LinkedHashSet<>(List.of("zeta", "beta", "alpha", "q", "w")), hidden, new AtomicInteger(1));
+            assertEquals(1, result.getCount());
+            return result;
         }
     }
 

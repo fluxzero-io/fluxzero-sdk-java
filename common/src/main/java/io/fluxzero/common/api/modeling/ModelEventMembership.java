@@ -18,6 +18,7 @@ package io.fluxzero.common.api.modeling;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Value;
+import lombok.With;
 
 /**
  * Lightweight membership of one shared event payload in one model stream.
@@ -43,5 +44,6 @@ public class ModelEventMembership {
      * previous state. Only sent to clients that support it.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
+    @With
     ModelOutcome outcome;
 }

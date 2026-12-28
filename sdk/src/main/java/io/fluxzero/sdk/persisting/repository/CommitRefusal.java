@@ -17,17 +17,18 @@
 package io.fluxzero.sdk.persisting.repository;
 
 import io.fluxzero.common.api.modeling.CommitModels;
+import io.fluxzero.common.api.modeling.CommitModelsResult;
 import io.fluxzero.common.api.modeling.ModelHeadState;
 import io.fluxzero.common.api.modeling.ModelReadBoundary;
 import io.fluxzero.common.api.modeling.ModelRelationshipCycleValidator;
 import io.fluxzero.common.modeling.ModelCommitAssignment;
+import io.fluxzero.common.modeling.ModelCommitConflicts;
 import io.fluxzero.sdk.common.exception.ServiceException;
 import io.fluxzero.sdk.modeling.ModelErrors;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import jakarta.annotation.Nullable;
 
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +36,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import static io.fluxzero.common.ObjectUtils.unwrapException;
+import static java.util.stream.Collectors.toMap;
 
 /**
  * Finds out why storage refused a commit, for the rules that only storage can enforce: an alias identifies one Model,
@@ -79,27 +81,37 @@ final class CommitRefusal {
             }
         }
         try {
-            Map<String, Set<String>> parents = new HashMap<>();
-            Set<String> loaded = new HashSet<>();
             // The first read returns all ancestors. Deleting a parent only removes relationships.
+            Map<String, Set<String>> parents = new HashMap<>();
             ModelCommitAssignment.validateRelationships(List.of(description), ids -> {
-                Set<String> missing = new LinkedHashSet<>(ids);
-                missing.removeAll(loaded);
+                List<String> missing = ids.stream().filter(id -> !parents.containsKey(id)).toList();
                 if (!missing.isEmpty()) {
-                    cursor.ancestorEdges(List.copyOf(missing)).forEach(edge -> {
+                    missing.forEach(id -> parents.put(id, new LinkedHashSet<>()));
+                    cursor.ancestorEdges(missing).forEach(edge -> {
                         parents.computeIfAbsent(edge.getChildId(), id -> new LinkedHashSet<>()).add(edge.getParentId());
-                        loaded.add(edge.getParentId());
+                        parents.computeIfAbsent(edge.getParentId(), id -> new LinkedHashSet<>());
                     });
-                    loaded.addAll(missing);
                 }
-                Map<String, Set<String>> result = new HashMap<>();
-                ids.forEach(id -> result.put(id, parents.getOrDefault(id, Set.of())));
-                return result;
+                return ids.stream().collect(toMap(id -> id, parents::get));
             }, ids -> Set.of());
         } catch (ModelRelationshipCycleValidator.CycleException e) {
             return ModelErrors.ownAncestor(e.getModelIds().stream().map(types::get)
                                                    .filter(Objects::nonNull).findFirst().orElse(null));
         }
         return null;
+    }
+
+    /** Returns the conflict if a Model that the commit read has changed since, or null if it read the current state. */
+    @Nullable
+    static CommitModelsResult conflict(CommitModels commit, ModelReplayCursor cursor) {
+        Set<String> modelIds = new LinkedHashSet<>(commit.getReadModelIds());
+        commit.getSubsteps().forEach(step -> step.getTargets().forEach(target -> modelIds.add(target.getModelId())));
+        ModelReplayCursor.LoadResult current = cursor.loadHeads(List.copyOf(modelIds), ModelReadBoundary.current());
+        // An ID can also be the alias of another Model.
+        Map<String, ModelHeadState> heads = new HashMap<>(current.heads());
+        heads.entrySet().removeIf(head -> !head.getKey().equals(head.getValue().getModelId()));
+        return ModelCommitConflicts.result(commit, ModelCommitConflicts.detect(
+                commit, heads, ModelHeadState::getSequenceNumber, ModelHeadState::getStateIndex, Map.of()),
+                current.stateIndex());
     }
 }

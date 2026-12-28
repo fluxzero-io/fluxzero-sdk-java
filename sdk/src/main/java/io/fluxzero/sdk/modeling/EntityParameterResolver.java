@@ -195,7 +195,7 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
         return ignored -> supplier.get();
     }
 
-    private boolean canResolveModel(
+    private static boolean canResolveModel(
             Parameter parameter, EntityMetadata.ModelParameter model, Object input,
             EntityMetadata.ExecutableParameters plan) {
         if (model.graphWrapped() && GraphChangeHandlerDecorator.excludedFromPayloadSelection(parameter)) {
@@ -212,7 +212,7 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
             if (!references.present()) {
                 return false;
             }
-            Optional<CommitAttempt> context = modelContext(input, plan);
+            Optional<CommitAttempt> context = modelContext(input);
             return references.modelIds().isEmpty()
                    || context.map(value -> references.modelIds().stream()
                                    .allMatch(id -> value.resolveRead(id) != null))
@@ -221,9 +221,9 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
         }
         if (references.present() && references.modelId() == null) {
             // A request without the ID is answered with a functional error when the argument is resolved.
-            return isNullable(parameter) || requestWithoutModelContext(input, plan) || reportsMissing(input);
+            return isNullable(parameter) || requestWithoutModelContext(input);
         }
-        Optional<CommitAttempt> context = modelContext(input, plan);
+        Optional<CommitAttempt> context = modelContext(input);
         if (context.isEmpty()) {
             if (!(input instanceof DeserializingMessage message)) {
                 return false;
@@ -251,18 +251,13 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
             return true;
         }
         Entity<?> entity = context.get().resolve(model.modelType(), model.associationProperty());
-        return reportsMissing(input) || (entity == null ? isNullable(parameter)
-                : model.entityWrapped() || model.graphWrapped() || entity.isPresent() || isNullable(parameter));
+        return entity == null ? isNullable(parameter)
+                : model.entityWrapped() || model.graphWrapped() || entity.isPresent() || isNullable(parameter);
     }
 
-    /** Whether the caller only looks for the method that applies, to report what is missing for it in memory. */
-    private boolean reportsMissing(Object input) {
-        return !checkCompatibility && ModelPreview.message(input) != null;
-    }
-
-    private static boolean requestWithoutModelContext(Object input, EntityMetadata.ExecutableParameters plan) {
+    private static boolean requestWithoutModelContext(Object input) {
         return input instanceof DeserializingMessage message && message.getMessageType().isRequest()
-               && modelContext(input, plan).isEmpty();
+               && modelContext(input).isEmpty();
     }
 
     /**
@@ -294,7 +289,7 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
             if (isNullable(parameter)) {
                 return null;
             }
-            if (requestWithoutModelContext(input, plan)) {
+            if (requestWithoutModelContext(input)) {
                 throw ModelErrors.missingId(model.modelType());
             }
         }
@@ -304,7 +299,7 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
             Graph<?> graph = binding.graph(parameter, model, references, fallback, modelRepository(input));
             if (graph != null) {
                 if (model.graphWrapped()) { return graph; }
-                // Ordinary Model/Entity parameters keep strict values, without materializing unrelated Graph targets.
+                // Ordinary Model parameters keep strict values, without materializing unrelated Graph targets.
                 Entity<?> entity = binding.strictEntity(graph, fallback);
                 if (model.entityWrapped()) { return entity; }
                 if (entity.isPresent() || isNullable(parameter)) { return entity.get(); }
@@ -312,21 +307,13 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
                         "Model parameter %s resolved to a missing or deleted model".formatted(parameter)));
             }
         }
-        CommitAttempt context = modelContext(input, plan).orElseGet(() ->
+        CommitAttempt context = modelContext(input).orElseGet(() ->
                 input instanceof DeserializingMessage message ? modelContext(message, plan) : null);
         Entity<?> entity = context == null ? null
                 : context.resolve(model.modelType(), model.associationProperty());
-        if (model.entityWrapped()) {
-            return entity;
-        }
+        if (model.entityWrapped()) { return entity; }
         if (model.graphWrapped()) {
-            if (entity == null) {
-                return null;
-            }
-            ModelRepository repository = modelRepository(input);
-            return context == null
-                    ? Graphs.lazy(entity, entity instanceof ModelRoot<?> root ? root.stateIndex() : -1L, repository)
-                    : Graphs.lazy(entity, context, repository);
+            return entity == null ? null : Graphs.lazy(entity, context, modelRepository(input));
         }
         if (entity == null || !entity.isPresent()) {
             if (isNullable(parameter)) {
@@ -370,7 +357,7 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
                 return references.modelIds().stream().map(graphs::get).toList();
             }
         }
-        CommitAttempt context = modelContext(input, plan).orElseGet(() ->
+        CommitAttempt context = modelContext(input).orElseGet(() ->
                 input instanceof DeserializingMessage message ? modelContext(message, plan) : null);
         if (context == null) {
             throw new IllegalStateException(
@@ -392,7 +379,7 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
 
     private static ModelGraphResolver documentFallbackResolver(Object input, EntityMetadata.ExecutableParameters plan) {
         if (plan.values().stream().noneMatch(model -> model.graphWrapped() && Graphs.documentOnly(model.modelType()))
-            || modelContext(input, plan).isPresent() || Entity.isLoading()
+            || modelContext(input).isPresent() || Entity.isLoading()
             || !(input instanceof DeserializingMessage message)
             || message.getMessageType() != MessageType.EVENT && message.getMessageType() != MessageType.NOTIFICATION) {
             return null;
@@ -404,7 +391,7 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
 
     private static MutationPlan.DirectReferences modelReferences(
             Object input, EntityMetadata.ModelParameter parameter, EntityMetadata.ExecutableParameters plan) {
-        Optional<CommitAttempt> context = modelContext(input, plan);
+        Optional<CommitAttempt> context = modelContext(input);
         if (context.isPresent()) {
             MutationPlan.DirectReferences references = context.get().references(parameter);
             if (references != null) {
@@ -417,16 +404,12 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
                         parameter, MutationPlan.DirectReferences.missing());
     }
 
-    private static Optional<CommitAttempt> modelContext(Object input, EntityMetadata.ExecutableParameters plan) {
+    private static Optional<CommitAttempt> modelContext(Object input) {
         if (input instanceof DeserializingMessage message) {
             Optional<CommitAttempt> direct = message.getContext(CommitAttempt.class);
             if (direct.isPresent()) {
                 return direct;
             }
-        }
-        DeserializingMessage preview = ModelPreview.message(input);
-        if (preview != null) {
-            return Optional.of(ModelPreview.context(preview, ((HasEntity) input).getEntity(), plan));
         }
         return DeserializingMessage.getOptionally()
                 .flatMap(message -> message.getContext(CommitAttempt.class));
@@ -469,8 +452,6 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
     }
 
     private static ModelRepository modelRepository(Object input) {
-        DeserializingMessage preview = ModelPreview.message(input);
-        if (preview != null) { return ModelPreview.repository(preview); }
         DeserializingMessage message = currentMessage(input);
         return message == null ? Fluxzero.get().modelRepository() : currentModelRepository(message);
     }

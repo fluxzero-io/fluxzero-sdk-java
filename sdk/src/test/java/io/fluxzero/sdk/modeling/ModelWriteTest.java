@@ -16,6 +16,7 @@
 package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.api.Metadata;
+import io.fluxzero.common.api.modeling.ModelConflictPolicy;
 import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
@@ -23,11 +24,13 @@ import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
+import io.fluxzero.sdk.persisting.repository.ModelRepository;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.Association;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
+import jakarta.annotation.Nullable;
 import jakarta.validation.constraints.Size;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -44,6 +47,9 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 
 /**
  * A change of a loaded Model is stored when the call returns, whichever method makes it, with or without
@@ -112,6 +118,27 @@ class ModelWriteTest {
         Item seen = Fluxzero.loadModel(ID, type).get();
         assertEquals(seen, returned, "the result shows the stored Model");
         return seen == null ? null : seen.name();
+    }
+
+    /** An application can replace the repository by one that delegates to it. */
+    @ParameterizedTest(name = "document={0} {1}")
+    @MethodSource("writesInWrappedRepository")
+    void everyWriteIsStoredInAWrappedRepository(boolean document, Write write) {
+        TestFixture fixture = fixture(false);
+        if (write != Write.CREATE_BY_APPLY && write != Write.CREATE_BY_UPDATE) {
+            fixture.givenCommands(document ? new CreateDoc(ID) : new CreateEs(ID));
+        }
+        fixture.whenExecuting(fc -> {
+            ModelRepository repository = mock(ModelRepository.class, delegatesTo(fc.modelRepository()));
+            Fluxzero wrapper = mock(Fluxzero.class, delegatesTo(fc));
+            doReturn(repository).when(wrapper).modelRepository();
+            wrapper.execute(ignored -> perform(new Run(document, write)));
+        }).expectSuccessfulResult().expectNoErrors();
+    }
+
+    static Stream<Arguments> writesInWrappedRepository() {
+        return Stream.of(false, true).flatMap(document -> Stream.of(Write.values())
+                .map(write -> Arguments.of(document, write)));
     }
 
     @ParameterizedTest
@@ -196,7 +223,7 @@ class ModelWriteTest {
                     Fluxzero.loadAggregate("legacy", Legacy.class).assertAndApply(new InterceptedLegacyUpdate());
                     Fluxzero.loadAggregate("legacy", Legacy.class).assertLegal(new LazilyInterceptedLegacyUpdate());
                     Fluxzero.loadAggregate("legacy", Legacy.class).assertAndApply(new LazilyInterceptedLegacyUpdate());
-                    Fluxzero.loadEntity(ID, EsItem.class).assertLegal(new CheckedRename(ID));
+                    Fluxzero.loadModel(ID, EsItem.class).assertLegal(new CheckedRename(ID));
                     assertEquals("new", stored(fc, EsItem.class).name());
                     assertEquals(1, fc.eventStore().getEvents(ID).count());
                 })
@@ -222,6 +249,88 @@ class ModelWriteTest {
                 })
                 .expectSuccessfulResult().expectNoErrors();
     }
+
+    /** The cached parent is then older than its child, of which a document keeps no earlier version. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aParentCanBeDeletedAfterItsDocumentChildChanged(boolean async) {
+        fixture(async).givenCommands(new CreateDoc(ID), new CreateDocNote("note", ID), new RenameDoc(ID, "text"),
+                                     new CopyName("note"))
+                .whenExecuting(fc -> Fluxzero.loadModel(ID, DocItem.class).delete())
+                .expectSuccessfulResult().expectNoErrors()
+                .expectThat(fc -> assertNull(Fluxzero.loadModel("note", DocNote.class).get()));
+    }
+
+    /** The rule reads the changed limit, of which the state that the Graph shows no longer exists. */
+    @ParameterizedTest
+    @CsvSource({"CREATE,false", "CREATE,true", "UPDATE,false", "UPDATE,true", "DELETE,false", "DELETE,true",
+            "RECREATE,false", "RECREATE,true"})
+    void anOlderGraphDoesNotReplaceWhatWasStoredSince(OldGraph change, boolean limitChanged) {
+        fixture(false).givenCommands(new SetLimit(1), new CreateBox("box"))
+                .givenCommands(change == OldGraph.CREATE ? new SetLimit(1) : new SetItem("boxed", "first"))
+                .whenExecuting(fc -> {
+                    Graph<BoxItem> graph = Fluxzero.loadModel("boxed", BoxItem.class);
+                    graph.get();
+                    Fluxzero.assertAndApply(change == OldGraph.RECREATE ? new RemoveItem("boxed") : new SetItem("boxed", "theirs"));
+                    if (limitChanged) { Fluxzero.assertAndApply(new SetLimit(2)); }
+                    assertThrows(ModelCommitConflictException.class, () -> {
+                        if (change == OldGraph.DELETE) { graph.delete(); }
+                        else { graph.update(item -> new BoxItem("boxed", "box", "mine")); }
+                    });
+                })
+                .expectSuccessfulResult().expectNoErrors()
+                .expectThat(fc -> {
+                    fc.cache().clear();
+                    assertEquals(change == OldGraph.RECREATE ? null : new BoxItem("boxed", "box", "theirs"),
+                                 Fluxzero.loadModel("boxed", BoxItem.class).get());
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anOlderGraphCanBeUpdatedAfterAnotherDocumentChanged(boolean ruleStores) {
+        fixture(false).givenCommands(new CreateEs(ID), new SetLimit(1),
+                                     new CreateBox(ruleStores ? "counting" : "box"),
+                                     new CreateItem("boxed", ruleStores ? "counting" : "box"))
+                .whenApplying(fc -> {
+                    Graph<BoxItem> graph = Fluxzero.loadModel("boxed", BoxItem.class);
+                    graph.get();
+                    Fluxzero.assertAndApply(new SetLimit(2));
+                    Fluxzero.loadModel(ID, EsItem.class).update(item -> new EsItem(ID, "new", item.parts()));
+                    try {
+                        return graph.update(item -> new BoxItem("boxed", item.boxId(), "mine")).get().owner();
+                    } catch (ModelCommitConflictException e) {
+                        return "refused";
+                    }
+                })
+                // What a rule stored is not stored twice.
+                .expectResult(ruleStores ? "refused" : "mine")
+                .expectThat(fc -> assertEquals(ruleStores ? "new+" : "new",
+                                               Fluxzero.loadModel(ID, EsItem.class).get().name()));
+    }
+
+    enum OldGraph {CREATE, UPDATE, DELETE, RECREATE}
+
+    @Model(searchable = false, persistence = ModelPersistence.DOCUMENT) record Limit(@EntityId String limitId, int max) {}
+    record SetLimit(String limitId, int max) {
+        SetLimit(int max) { this("limit", max); }
+        @Apply Limit apply(@Nullable Limit limit) { return new Limit(limitId, max); }
+    }
+    @Model(searchable = false) record Box(@EntityId String boxId) {
+        @AssertLegal(cascade = true) void rule(Graph<Box> self) {
+            if (boxId.equals("counting")) { Fluxzero.assertAndApply(new AppendName(ID)); }
+            Fluxzero.loadModel("limit", Limit.class).get();
+        }
+    }
+    record AppendName(String itemId) { @Apply EsItem apply(EsItem item) { return new EsItem(itemId, item.name() + "+", item.parts()); } }
+    record CreateBox(String boxId) { @Apply Box apply() { return new Box(boxId); } }
+    @Model(searchable = false, conflictPolicy = ModelConflictPolicy.FAIL)
+    record BoxItem(@EntityId String boxItemId, @Parent(Box.class) String boxId, String owner) {}
+    record CreateItem(String boxItemId, String boxId) { @Apply BoxItem apply() { return new BoxItem(boxItemId, boxId, "first"); } }
+    record SetItem(String boxItemId, String owner) {
+        @Apply BoxItem apply(@Nullable BoxItem item) { return new BoxItem(boxItemId, "box", owner); }
+    }
+    record RemoveItem(String boxItemId) { @Apply BoxItem apply(BoxItem item) { return null; } }
 
     @ParameterizedTest
     @CsvSource({"false,false", "false,true", "true,false", "true,true"})
@@ -316,6 +425,24 @@ class ModelWriteTest {
         }).expectSuccessfulResult().expectNoErrors();
     }
 
+    /** Such a rule is about every update of its own Model, not about an update that has nothing to do with it. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aRuleWithoutParametersOnlyConcernsItsOwnModel(boolean async) {
+        (async ? TestFixture.createAsync(Limited.class) : TestFixture.create(Limited.class)).whenExecuting(fc -> {
+            Fluxzero.assertAndApply(new CreateUnlimited("other"));
+            assertEquals("other", Fluxzero.loadModel("other", Unlimited.class).get().otherId());
+            Fluxzero.assertAndApply(new CreateLimited(ID));
+            Fluxzero.loadModel(ID, Limited.class).apply(new Resize(10));
+            assertEquals(10, size(fc));
+            assertThrows(IllegalCommandException.class, () -> Fluxzero.assertAndApply(new CreateLimited(ID)));
+            // The rule is not skipped when the update does concern its Model, but does not tell which one.
+            assertThrows(IllegalStateException.class, () -> Fluxzero.assertAndApply(new CopySize("other", ID)));
+            assertThrows(IllegalCommandException.class,
+                         () -> Fluxzero.loadModel(ID, Limited.class).assertAndApply(new Resize(1)));
+        }).expectSuccessfulResult().expectNoErrors();
+    }
+
     private static int size(Fluxzero fc) {
         fc.cache().clear();
         return Fluxzero.loadModel(ID, Limited.class).mapIfPresent(limited -> limited.get().size()).orElse(0);
@@ -325,6 +452,14 @@ class ModelWriteTest {
     record Limited(@EntityId String itemId, int size) {
         @AssertLegal void check() { if (size > 9) { throw new IllegalCommandException("too large"); } }
     }
+    @Model(searchable = false) record Unlimited(@EntityId String otherId) {}
+    record CreateUnlimited(String otherId) { @Apply Unlimited apply() { return new Unlimited(otherId); } }
+    record CopySize(String from, String to) {
+        @Apply Limited apply(@Association("from") @jakarta.annotation.Nullable Limited from, @Association("to") Limited to) {
+            return new Limited(to.itemId(), from == null ? 0 : from.size());
+        }
+    }
+    record Resize(int size) { @Apply Limited apply(Limited limited) { return new Limited(limited.itemId(), size); } }
     record CreateLimited(String itemId) { @Apply Limited apply() { return new Limited(itemId, 1); } }
 
     /** Whatever the names of its properties are, and whether it changes that Model by itself or through a further update. */
@@ -585,8 +720,8 @@ class ModelWriteTest {
     }
 
     private static TestFixture fixture(boolean async) {
-        return async ? TestFixture.createAsync(new Runner(), EsItem.class, DocItem.class, Note.class)
-                : TestFixture.create(new Runner(), EsItem.class, DocItem.class, Note.class);
+        return async ? TestFixture.createAsync(new Runner(), EsItem.class, DocItem.class, Note.class, DocNote.class)
+                : TestFixture.create(new Runner(), EsItem.class, DocItem.class, Note.class, DocNote.class);
     }
 
     static class Runner {
@@ -685,6 +820,19 @@ class ModelWriteTest {
 
     @Model(searchable = false, persistence = ModelPersistence.DOCUMENT)
     record DocItem(@EntityId String itemId, String name, @Member List<Part> parts) implements Item {}
+
+    @Model(searchable = false, persistence = ModelPersistence.DOCUMENT)
+    record DocNote(@EntityId String noteId, @Parent(DocItem.class) String itemId, String text) {}
+
+    record CreateDocNote(String noteId, String itemId) {
+        @Apply DocNote apply() { return new DocNote(noteId, itemId, "new"); }
+    }
+
+    record CopyName(String noteId) {
+        @Apply DocNote apply(Graph<DocNote> note) {
+            return new DocNote(noteId, note.get().itemId(), note.parent(DocItem.class).orElseThrow().get().name());
+        }
+    }
 
     record Part(@EntityId String partId, String text) {
         Part(String partId) { this(partId, null); }

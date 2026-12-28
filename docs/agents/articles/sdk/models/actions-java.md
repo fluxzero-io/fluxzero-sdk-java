@@ -464,11 +464,8 @@ Each changed Model stores its resulting value, so rebuilding one of them does no
 the apply again. With a Runtime that does not support stored results it does, and then every application that rebuilds the
 Models needs an SDK version that supports Graph results from `@Apply`.
 
-When an `@Apply` uses more than the update and its own Model, the commit also stores the resulting value with the event.
-Examples are an injected or loaded other Model, a Graph, the message metadata, an active user that the message does not
-carry, or anything the SDK cannot recognize as repeatable. Rebuilding then takes that value and does not run the `@Apply` again. Changing such an `@Apply` later therefore
-does not change what it already stored. An `@Apply` that only uses the update and its own Model does run again. This needs a Runtime that announces support in the WebSocket handshake; with an older one, and for events stored
-before, the SDK runs the `@Apply` again on the recorded input.
+When an `@Apply` uses more than the update and its own Model, the commit also stores the resulting value with the event,
+and rebuilding takes that value. See `sdk/entities/apply` for what counts, and for older Runtimes.
 
 To run an update’s own handlers, return the payload from an `@InterceptApply` method. Returning the result of
 `graph.apply(payload)` is unsupported. Use an ordered collection of ordinary command payloads when each child operation

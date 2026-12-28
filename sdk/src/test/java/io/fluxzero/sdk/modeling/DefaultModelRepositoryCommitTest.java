@@ -104,7 +104,7 @@ class DefaultModelRepositoryCommitTest {
                         event,
                         Change.applied(
                                 id.toString(), StoredOnly.class, 0L,
-                                null, before, null, null,
+                                before, null, null,
                                 current -> current.update(ignored -> null), false)),
                 Map.of());
 
@@ -149,7 +149,7 @@ class DefaultModelRepositoryCommitTest {
                                 message, List.of(
                                 Change.applied(
                                         storedId.toString(), StoredOnly.class, 0L,
-                                        null, stored, null, null,
+                                        stored, null, null,
                                         current -> current.update(ignored -> null), false)))),
                 Map.of(publishedId.toString(), published));
 
@@ -181,7 +181,7 @@ class DefaultModelRepositoryCommitTest {
         Order after = new Order(id, null, "after", Instant.EPOCH.plusSeconds(1));
         UpdateOrder event = new UpdateOrder(id);
         var transition = Change.applied(
-                id.toString(), Order.class, 0L, null,
+                id.toString(), Order.class, 0L,
                 before, after, null, current -> current, false);
         var evaluation = evaluation(
                 List.of(id.toString()), substep(event, transition),
@@ -227,13 +227,13 @@ class DefaultModelRepositoryCommitTest {
         var original = evaluation(
                 List.of(id.toString()),
                 substep(event, Change.applied(
-                        id.toString(), Order.class, 0L, null,
+                        id.toString(), Order.class, 0L,
                         before, stale, null, current -> current, false)),
                 Map.of(id.toString(), stale));
         var rebased = evaluation(
                 51L, List.of(id.toString()), Map.of(id.toString(), Order.class),
                 List.of(substep(event, Change.applied(
-                        id.toString(), Order.class, 0L, null,
+                        id.toString(), Order.class, 0L,
                         before, merged, null, current -> current, false))),
                 Map.of(id.toString(), merged));
         AtomicInteger commits = new AtomicInteger();
@@ -283,13 +283,13 @@ class DefaultModelRepositoryCommitTest {
         var original = evaluation(
                 List.of(id.toString()),
                 substep(event, Change.applied(
-                        id.toString(), Order.class, 0L, null,
+                        id.toString(), Order.class, 0L,
                         before, stale, null, current -> current, false)),
                 Map.of(id.toString(), stale));
         var rebased = evaluation(
                 51L, List.of(id.toString()), Map.of(id.toString(), Order.class),
                 List.of(substep(event, Change.applied(
-                        id.toString(), Order.class, 0L, null,
+                        id.toString(), Order.class, 0L,
                         before, after, null, current -> current, false))),
                 Map.of(id.toString(), after));
         AtomicInteger commits = new AtomicInteger();
@@ -340,7 +340,7 @@ class DefaultModelRepositoryCommitTest {
 
         Change childDeletion = Change.applied(
                 childId.toString(), GraphOnlyChild.class,
-                0L, null, child, null, null, null, true);
+                0L, child, null, null, null, true);
         CommitAttempt rebased = evaluation(
                 51L,
                 List.of(rootId.toString(), childId.toString()),
@@ -655,7 +655,7 @@ class DefaultModelRepositoryCommitTest {
                 substep(new CreatePolymorphicContact(),
                         Change.applied(
                                 "contact-1", PolymorphicContact.class, -1L,
-                                null, null, after, null,
+                                null, after, null,
                                 null, false)),
                 Map.of("contact-1", after));
 
@@ -1524,7 +1524,7 @@ class DefaultModelRepositoryCommitTest {
                 var message = serializer.deserializeMessage(input, type);
                 for (boolean direct : List.of(false, true)) {
                     var changes = direct ? List.of(Change.applied(model.id(), ContextModel.class, -1L,
-                            null, null, model, null, current -> current, false)) : original.steps().getFirst().changes();
+                            null, model, null, current -> current, false)) : original.steps().getFirst().changes();
                     var evaluation = CommitAttempt.fromSteps(41L, List.of(model.id()), Map.of(model.id(), ContextModel.class),
                             List.of(new CommitAttempt.Step(message, changes)));
                     var commit = protocol.prepare("incoming", evaluation).commit();
@@ -1764,7 +1764,7 @@ class DefaultModelRepositoryCommitTest {
         Method handler = handlerType.getDeclaredMethod(methodName, parameterType);
         return Change.applied(
                 id.toString(), modelType, beforeSequenceNumber,
-                null, before, after, handler,
+                before, after, handler,
                 null, false);
     }
 

@@ -42,6 +42,8 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -211,6 +213,19 @@ class AliasSelectionReplayTest {
         assertEquals("-", rebuilt("receipt", Seen.class).value());
     }
 
+    /** The first evaluation reads the state in which the Model was deleted, while the alias leads to it again by then. */
+    @Test
+    void aDeletedModelThatGetsItsAliasBackDuringTheUpdateIsInjected() {
+        run(new PutMember("member", EMAIL, 1));
+        run(new RemoveMember("member"));
+        AtomicReference<Object> meanwhile = new AtomicReference<>(new PutMember("member", EMAIL, 2));
+        run(new InterruptedUpdates(List.of(new InjectMember("receipt", EMAIL)), () -> {
+            Object update = meanwhile.getAndSet(null);
+            if (update != null) { CompletableFuture.runAsync(() -> run(update)).join(); }
+        }));
+        assertEquals("member2", rebuilt("receipt", Seen.class).value());
+    }
+
     @Test
     void aModelInjectedByItsIdRetainsNothing() {
         run(new PutMember("member", EMAIL, 1));
@@ -349,7 +364,23 @@ class AliasSelectionReplayTest {
                 arguments(new Updates(List.of(injectByAlias, new InjectMemberGraph("other", "member"))), "member1"),
                 arguments(new InjectMembers("receipt", List.of("member", EMAIL)), "member1 member1"),
                 arguments(new Updates(List.of(new InjectMember("other", EMAIL),
-                                              new InjectMembers("receipt", List.of(EMAIL, "member")))), "member1 member1"));
+                                              new InjectMembers("receipt", List.of(EMAIL, "member")))), "member1 member1"),
+                arguments(afterMovingTheAlias(new InjectBoth("receipt", "member", EMAIL, List.of())), "member2 next7"),
+                arguments(afterMovingTheAlias(new InjectBoth("receipt", EMAIL, "member", List.of())), "next7 member2"),
+                arguments(afterMovingTheAlias(new InjectBoth("receipt", "member", "none", List.of(EMAIL, "member"))),
+                          "member2 - next7 member2"),
+                arguments(new Updates(List.of(new PutMember("member", null, 2),
+                                              new InjectBoth("receipt", "member", EMAIL, List.of("member", EMAIL)))),
+                          "member2 - member2 -"),
+                arguments(new Updates(List.of(new RemoveMember("member"),
+                                              new InjectMembers("receipt", List.of("member", EMAIL)))), "- -"),
+                arguments(afterMovingTheAlias(new AddMember("member", EMAIL), new InjectMember("receipt", "member")),
+                          "member9"));
+    }
+
+    private static Object afterMovingTheAlias(Object... updates) {
+        return new Updates(Stream.concat(Stream.of(new PutMember("member", null, 2), new PutMember("next", EMAIL, 7)),
+                                         Stream.of(updates)).toList());
     }
 
     @ParameterizedTest
@@ -483,6 +514,13 @@ class AliasSelectionReplayTest {
         @InterceptApply List<Object> split() { return updates; }
     }
 
+    record InterruptedUpdates(List<Object> updates, Runnable interruption) {
+        @InterceptApply List<Object> split() {
+            interruption.run();
+            return updates;
+        }
+    }
+
     record CheckThenInject(String seenId, String who) {
         @Apply Seen apply(@Association("who") Member member) {
             if (!Graph.isLoading()) {
@@ -523,6 +561,25 @@ class AliasSelectionReplayTest {
         @Apply Seen apply(@Association("who") List<Graph<Member>> members) {
             return new Seen(seenId, members.stream().map(member -> describeMember(member.get())).collect(joining(" ")));
         }
+    }
+
+    record InjectBoth(String seenId, String first, String second, List<String> others) {
+        @Apply Seen apply(@Nullable @Association("first") Member first, @Nullable @Association("second") Member second,
+                          @Association("others") List<Graph<Member>> others) {
+            return new Seen(seenId, Stream.concat(Stream.of(describeMember(first), describeMember(second)),
+                                                  others.stream().map(member -> describeMember(member.get())))
+                    .collect(joining(" ")));
+        }
+    }
+
+    record AddMember(String memberId, String other) {
+        @Apply Member apply(Member member, @Association("other") Member other) {
+            return new Member(memberId, member.email(), member.value() + other.value());
+        }
+    }
+
+    record RemoveMember(String memberId) {
+        @Apply Member apply(Member member) { return null; }
     }
 
     record PutPerson(String personId, List<String> aliases, int value) {

@@ -197,6 +197,9 @@ product.delete()                                          // deletes the Product
 Each call returns the Graph as stored. The Graph you called it on keeps showing the state it was loaded with. A handler
 that fails later does not undo a change that was already stored.
 
+`product.assertAndApply(update)` only changes a Product. If the `@Apply` methods of the update also change other Model types,
+use `Fluxzero.assertAndApply(update)` to store all changes.
+
 Use `stageChanges()` to look at the result first, or to store several changes together:
 
 <Tabs>

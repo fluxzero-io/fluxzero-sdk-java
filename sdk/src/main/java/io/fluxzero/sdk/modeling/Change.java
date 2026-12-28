@@ -17,6 +17,9 @@
 package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.api.modeling.ModelConflictPolicy;
+import lombok.AccessLevel;
+import lombok.Builder;
+
 import java.lang.reflect.Executable;
 import java.util.List;
 import java.util.Objects;
@@ -31,9 +34,10 @@ import static io.fluxzero.common.ObjectUtils.memoize;
  * <p>This type is public only so the repository package can consume the canonical internal value directly; it is not
  * a supported application extension point.</p>
  */
+@Builder(toBuilder = true, access = AccessLevel.PRIVATE)
 public record Change(
         String modelId, Class<?> modelType,
-        long beforeSequenceNumber, Long beforeLastEventIndex,
+        long beforeSequenceNumber,
         Object before, Object after, Executable handler,
         UnaryOperator<Entity<?>> directReplay, boolean cascadedDeletion,
         EntityMetadata metadata,
@@ -74,7 +78,7 @@ public record Change(
 
     static Change cascaded(String id, Class<?> type, long sequence, boolean present,
                            Supplier<?> value) {
-        return applied(id, type, sequence, null,
+        return applied(id, type, sequence,
                 new LazyBefore(present, memoize(value)), null, null, null, true);
     }
 
@@ -82,24 +86,24 @@ public record Change(
 
     static Change applied(
             String modelId, Class<?> modelType,
-            long beforeSequenceNumber, Long beforeLastEventIndex,
+            long beforeSequenceNumber,
             Object before, Object after, Executable handler,
             UnaryOperator<Entity<?>> directReplay, boolean cascadedDeletion) {
         return applied(
-                modelId, modelType, beforeSequenceNumber, beforeLastEventIndex,
+                modelId, modelType, beforeSequenceNumber,
                 before, after, handler, directReplay, cascadedDeletion,
                 MutationPlan.EffectOverrides.of(handler));
     }
 
     static Change applied(
             String modelId, Class<?> modelType,
-            long beforeSequenceNumber, Long beforeLastEventIndex,
+            long beforeSequenceNumber,
             Object before, Object after, Executable handler,
             UnaryOperator<Entity<?>> directReplay, boolean cascadedDeletion,
             MutationPlan.EffectOverrides overrides) {
         return resolved(
                 modelId, modelType,
-                beforeSequenceNumber, beforeLastEventIndex,
+                beforeSequenceNumber,
                 before, after, handler, directReplay, cascadedDeletion, overrides);
     }
 
@@ -112,10 +116,10 @@ public record Change(
 
     static Change resolve(GraphMutation mutation, Entity<?> target, Object resolvedAfter) {
         Objects.requireNonNull(target, "target");
+        Object value = resolvedAfter == null ? target.get() : resolvedAfter;
         return resolved(
-                mutation.modelId(), mutation.modelType(),
+                mutation.modelId(), Graphs.modelType(mutation.modelType(), value),
                 target instanceof ModelRoot<?> root ? root.sequenceNumber() : -1L,
-                target instanceof ModelRoot<?> root ? root.lastEventIndex() : null,
                 target.get(), resolvedAfter, null, mutation.replay(), false,
                 MutationPlan.EffectOverrides.of(null));
     }
@@ -124,7 +128,7 @@ public record Change(
         if (!directMutation() || !addition.directMutation()) {
             throw new IllegalStateException("Only direct Graph changes can be combined");
         }
-        if (!modelType.equals(addition.modelType)) {
+        if (!modelType.isAssignableFrom(addition.modelType)) {
             throw new IllegalStateException(
                     "Graph changes target repository id '%s' as both %s and %s"
                             .formatted(addition.modelId, modelType.getName(),
@@ -132,8 +136,8 @@ public record Change(
         }
         UnaryOperator<Entity<?>> combined = current ->
                 addition.directReplay.apply(directReplay.apply(current));
-        return applied(modelId, modelType,
-                       beforeSequenceNumber, beforeLastEventIndex,
+        return applied(modelId, addition.modelType,
+                       beforeSequenceNumber,
                        before, addition.after, addition.handler,
                        combined, addition.cascadedDeletion);
     }
@@ -145,35 +149,22 @@ public record Change(
     public Change withEffects(
             boolean storeEvent, boolean publishEvent,
             boolean updateState) {
-        return new Change(
-                modelId, modelType,
-                beforeSequenceNumber, beforeLastEventIndex,
-                before, after, handler, directReplay, cascadedDeletion,
-                metadata,
-                conflictPolicy, ancestorValidation, graphProjectionCompletion, active,
-                storeEvent, publishEvent, updateState, deadlineOnly, deadlines, storeOutcome);
+        return toBuilder().storeEvent(storeEvent).publishEvent(publishEvent).updateState(updateState).build();
     }
 
     /** Attaches the complete SDK-computed metadata for this exact revision. */
     public Change withDeadlines(java.util.Map<String, io.fluxzero.sdk.scheduling.DeadlineInfo> value) {
-        return new Change(modelId, modelType, beforeSequenceNumber, beforeLastEventIndex, before, after, handler,
-                directReplay, cascadedDeletion, metadata, conflictPolicy, ancestorValidation, graphProjectionCompletion, active,
-                storeEvent, publishEvent, updateState, deadlineOnly, value == null ? null : java.util.Map.copyOf(value),
-                storeOutcome);
+        return toBuilder().deadlines(value == null ? null : java.util.Map.copyOf(value)).build();
     }
 
     /** Marks a revision whose sole purpose is retaining computed deadline metadata. */
     Change asDeadlineUpdate() {
-        return new Change(modelId, modelType, beforeSequenceNumber, beforeLastEventIndex, before, after, handler,
-                directReplay, cascadedDeletion, metadata, configuration().conflictPolicy(), ancestorValidation, graphProjectionCompletion, active,
-                storeEvent, publishEvent, updateState, true, deadlines, storeOutcome);
+        return toBuilder().conflictPolicy(configuration().conflictPolicy()).deadlineOnly(true).build();
     }
 
     /** Stores the resulting value with the event, because a rebuild cannot be trusted to repeat this change. */
     Change withStoredOutcome() {
-        return new Change(modelId, modelType, beforeSequenceNumber, beforeLastEventIndex, before, after, handler,
-                directReplay, cascadedDeletion, metadata, conflictPolicy, ancestorValidation, graphProjectionCompletion, active,
-                storeEvent, publishEvent, updateState, deadlineOnly, deadlines, true);
+        return toBuilder().storeOutcome(true).build();
     }
 
     /** Whether this change originated from a direct graph mutation rather than a model handler. */
@@ -183,9 +174,8 @@ public record Change(
 
     /** A checked replacement always writes a revision, even if its value compares equal. */
     Change checkedReplacement() {
-        return new Change(modelId, modelType, beforeSequenceNumber, beforeLastEventIndex, before, after,
-                          handler, directReplay, false, metadata, ModelConflictPolicy.FAIL, ancestorValidation, graphProjectionCompletion,
-                          true, configuration().eventSourced(), false, true, deadlineOnly, deadlines, storeOutcome);
+        return toBuilder().cascadedDeletion(false).conflictPolicy(ModelConflictPolicy.FAIL).active(true)
+                .storeEvent(configuration().eventSourced()).publishEvent(false).updateState(true).build();
     }
 
     /**
@@ -204,7 +194,7 @@ public record Change(
 
     private static Change resolved(
             String modelId, Class<?> declaredType,
-            long beforeSequenceNumber, Long beforeLastEventIndex,
+            long beforeSequenceNumber,
             Object before, Object after, Executable handler,
             UnaryOperator<Entity<?>> directReplay, boolean cascadedDeletion,
             MutationPlan.EffectOverrides overrides) {
@@ -223,7 +213,7 @@ public record Change(
                 cascadedDeletion, true);
         return new Change(
                 modelId, declaredType,
-                beforeSequenceNumber, beforeLastEventIndex,
+                beforeSequenceNumber,
                 before, after, handler, directReplay, cascadedDeletion,
                 metadata, settings.conflict(), overrides.ancestorValidation(),
                 overrides.graphProjectionCompletion(),

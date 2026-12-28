@@ -51,9 +51,6 @@ execute it: on the current state, also if the Graph shows an older one. Staged c
 `graph.stageChanges().apply(first).assertLegal(second)` checks `second` after `first`. The matching rules of that Model
 and the matching `cascade` rules of its parents always run, also if the command itself has no rule, `@Apply` or ID for it.
 
-`Fluxzero.loadEntity(id).assertLegal(command)` is not such a check: it only looks at that Entity and normally skips rules
-that have a Model as parameter, without an error. Use `Fluxzero.assertLegal(command)`.
-
 Some refusals still come only from the commit: a Model that an apply returns in a list or as a dynamically typed value
 without reading it is not looked up, so an existing one gives a conflict later. An alias that already belongs to
 another Model, and a parent that is below the Model itself, are also only refused by the commit. A check inside a rule or

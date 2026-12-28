@@ -324,7 +324,7 @@ final class DeadlinePlan {
                 Entity<?> owner = stored != null ? stored : attempt.graphReadEntity(id);
                 if (owner == null) { throw new IllegalStateException("Missing deadline owner " + id); }
                 Object value = owner.get();
-                contextualChanges.add(Change.applied(id, type, owner.sequenceNumber(), owner.lastEventIndex(),
+                contextualChanges.add(Change.applied(id, type, owner.sequenceNumber(),
                         value, value, null, java.util.function.UnaryOperator.identity(), false)
                         .checkedReplacement().withEffects(EntityMetadata.of(type).rootConfiguration().orElseThrow().eventSourced(), false, true)
                         .withDeadlines(desired).asDeadlineUpdate());

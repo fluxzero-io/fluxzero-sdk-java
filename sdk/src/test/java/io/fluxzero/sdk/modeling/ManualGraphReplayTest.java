@@ -429,7 +429,7 @@ class ManualGraphReplayTest {
                         if (DeserializingMessage.getMessageBatchIndex() == 0) {
                             ModelBatchScope.stageOwned(((DefaultModelRepository) fc.modelRepository()).modelDefinitionCompiler(),
                                     null, CommitAttempt.fromChanges(-1L, List.of("counter"), Map.of("counter", Counter.class),
-                                            current, List.of(Change.applied("counter", Counter.class, 1L, null,
+                                            current, List.of(Change.applied("counter", Counter.class, 1L,
                                                     new Counter("counter", 2), new Counter("counter", 99), null, null, false))));
                         } else {
                             assertEquals(99, Fluxzero.loadGraph("counter", Counter.class).get().value());

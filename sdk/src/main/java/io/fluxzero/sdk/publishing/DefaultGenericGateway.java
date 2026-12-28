@@ -32,6 +32,7 @@ import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.common.serialization.UnknownSerializedTypeException;
 import io.fluxzero.sdk.configuration.client.Client;
+import io.fluxzero.sdk.modeling.CommitAttempt;
 import io.fluxzero.sdk.publishing.client.GatewayClient;
 import io.fluxzero.sdk.publishing.internal.AutomaticMetrics;
 import io.fluxzero.sdk.tracking.handling.HandlerRegistry;
@@ -461,6 +462,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
             if (!lastDispatch) {
                 lastPreparedDispatch = preparedDispatch;
             }
+            noteSideEffect();
             LocalExecution result = LocalExecution.handle(
                     input, messageType, topic, serializer, dispatch, localHandlerRegistry);
             if (result != null) {
@@ -696,7 +698,12 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
                 : PendingRequest.external(updateRoute(serializedMessage), timeout);
     }
 
+    private void noteSideEffect() {
+        if (messageType != MessageType.QUERY && messageType != MessageType.METRICS) { CommitAttempt.noteSideEffect(); }
+    }
+
     private Message interceptDispatch(Message message) {
+        noteSideEffect();
         return localHandlerRegistry.supportsDeferredExternalization()
                 ? dispatchInterceptor.interceptLocalDispatch(message, messageType, topic, namespace)
                 : dispatchInterceptor.interceptDispatch(message, messageType, topic, namespace);

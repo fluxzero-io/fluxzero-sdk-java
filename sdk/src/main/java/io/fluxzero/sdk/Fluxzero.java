@@ -719,7 +719,7 @@ public interface Fluxzero extends AutoCloseable {
         io.fluxzero.sdk.modeling.Graphs.requireOwnNamespace(target);
         String repositoryId = target.id().toString();
         awaitModelCommit(get().executeModelCommit(
-                modelMessage(update), repositoryId, target.type()));
+                modelMessage(update), repositoryId, io.fluxzero.sdk.modeling.Graphs.modelType(target)));
         return io.fluxzero.sdk.modeling.Graphs.committed(
                 repositoryId, target.type(), currentModelRepository());
     }
@@ -731,15 +731,8 @@ public interface Fluxzero extends AutoCloseable {
      */
     static <T> Graph<T> assertAndApply(
             Graph<T> target, Object update, Metadata metadata) {
-        Objects.requireNonNull(target, "target");
-        io.fluxzero.sdk.modeling.Graphs.requireOwnNamespace(target);
-        String repositoryId = target.id().toString();
         Message message = modelMessage(update);
-        awaitModelCommit(get().executeModelCommit(
-                message.withMetadata(message.getMetadata().with(metadata)),
-                repositoryId, target.type()));
-        return io.fluxzero.sdk.modeling.Graphs.committed(
-                repositoryId, target.type(), currentModelRepository());
+        return assertAndApply(target, message.withMetadata(message.getMetadata().with(metadata)));
     }
 
     /**
