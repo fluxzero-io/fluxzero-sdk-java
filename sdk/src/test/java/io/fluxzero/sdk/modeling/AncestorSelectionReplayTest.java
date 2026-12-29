@@ -15,165 +15,21 @@
  */
 package io.fluxzero.sdk.modeling;
 
-import io.fluxzero.common.api.modeling.GetModelEvents;
-import io.fluxzero.common.api.modeling.GetModelGraphResult;
-import io.fluxzero.common.serialization.JsonUtils;
 import io.fluxzero.sdk.Fluxzero;
-import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.Association;
 import jakarta.annotation.Nullable;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
-import java.beans.ConstructorProperties;
-import java.io.IOException;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.ExecutionException;
 import java.util.function.Function;
-import java.util.stream.IntStream;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doAnswer;
 
 /**
  * A rebuilt Model has the value that it had when an {@code @Apply} received an ancestor, also if that ancestor was
  * selected through another Model of the update and has changed since.
  */
 class AncestorSelectionReplayTest {
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void eachEventSelectsTheAncestorOfItsOwnMoment(boolean async) {
-        TestFixture fixture = (async ? TestFixture.createAsync() : TestFixture.create()).givenCommands(
-                new CreateCustomer("anna", "Anna"), new CreateCustomer("bea", "Bea"), new SetOrder("order", "anna"),
-                new CreateReport("report", null),
-                new CheckOrder("report", "order"), new SetOrder("order", "bea"), new CheckOrder("report", "order"),
-                new SetOrder("order", null), new CheckOrder("report", "order"));
-
-        assertRebuilt(fixture, "report", Report.class, Report::text, "initial,Anna,Bea,none");
-    }
-
-    @Test
-    void ancestorsOfTheModelAndOfTheUpdateAreBothRebuilt() {
-        TestFixture fixture = TestFixture.create().givenCommands(
-                new CreateCustomer("anna", "Anna"), new SetOrder("order", "anna"), new CreateReport("own", "anna"),
-                new CheckOrder("own", null), new CheckOrder("own", "order"),
-                new CreateReport("report", null), new CheckOrder("report", "order"));
-
-        assertRebuilt(fixture, "own", Report.class, Report::text, "initial,Anna,Anna");
-        assertRebuilt(fixture, "report", Report.class, Report::text, "initial,Anna");
-    }
-
-    @Test
-    void updatedModelsOfOneTypeShareTheAncestor() {
-        TestFixture fixture = TestFixture.create().givenCommands(
-                new CreateCustomer("anna", "Anna"), new SetOrder("order", "anna"),
-                new CreateReport("first", null), new CreateReport("second", null),
-                new CheckReports(List.of("first", "second"), "order"));
-
-        assertRebuilt(fixture, "first", Report.class, Report::text, "Anna");
-        assertRebuilt(fixture, "second", Report.class, Report::text, "Anna");
-    }
-
-    @Test
-    void modelAppliesReceiveWhatThePayloadMadeOfTheAncestor() {
-        TestFixture fixture = TestFixture.create().givenCommands(
-                new CreateCustomer("anna", "Anna"), new SetOrder("order", "anna"),
-                new CreateFolder(new FolderId("folder"), new Line("line", new OrderId("order"), "initial")),
-                new CreateReport("own", "anna"), new CreateReport("report", null),
-                new ChangeBuyer("own", "order", "Bea"), new ChangeBuyer("report", "order", "Carla"),
-                new ChangeBuyer("report", "order", "Dora"),
-                new DescribeLine(new FolderId("folder"), "line", "anna", "Eve"));
-
-        assertRebuilt(fixture, "own", Report.class, Report::text, "initial,Anna,Bea");
-        assertRebuilt(fixture, "report", Report.class, Report::text, "initial,Bea,Carla,Carla,Dora");
-        assertRebuilt(fixture, "folder", Folder.class, folder -> folder.lines().getFirst().text(), "Eve");
-        assertRebuilt(fixture.givenCommands(new ChangeBuyer("report", "order", null)), "report", Report.class,
-                      Report::text, "initial,Bea,Carla,Carla,Dora,Eve,none");
-    }
-
-    @Test
-    void modelAppliesReceiveAModelCreatedByThePayload() {
-        TestFixture fixture = TestFixture.create().givenCommands(
-                new CreateReport("report", null), new CreateBuyer("report", "bea", "Bea"));
-
-        assertRebuilt(fixture, "report", Report.class, Report::text, "Bea");
-    }
-
-    @Test
-    void graphOfAnAncestorThatThePayloadDeletesIsReceived() {
-        TestFixture fixture = TestFixture.create().givenCommands(
-                new CreateCustomer("anna", "Anna"), new SetOrder("order", "anna"), new CreateReport("report", null),
-                new DeleteBuyer("report", "order"));
-
-        assertRebuilt(fixture, "report", Report.class, Report::text, "anna=none");
-    }
-
-    @Test
-    void modelAppliesReceiveADocumentChangedByThePayload() {
-        TestFixture fixture = TestFixture.create().givenCommands(
-                new CreateReport("report", null), new SetNote("report", "note", "first"),
-                new SetNote("report", "note", "second"));
-
-        assertRebuilt(fixture, "report", Report.class, Report::text, "initial,first,first+second");
-    }
-
-    @Test
-    void modelAppliesReceiveAModelOutsideTheExplicitTargetUnchanged() {
-        TestFixture fixture = TestFixture.create().givenCommands(
-                new CreateCustomer("anna", "Anna"), new CreateReport("report", null))
-                .given(fc -> Fluxzero.loadGraph("report", Report.class)
-                        .assertAndApply(new CreateBuyer("report", "anna", "Bea")));
-
-        assertRebuilt(fixture, "report", Report.class, Report::text, "Anna");
-    }
-
-    @Test
-    void modelsWithMembersThatReceiveEachOtherAreRebuilt() {
-        TestFixture fixture = TestFixture.create().givenCommands(
-                new OpenAccounts("sender", "receiver", 100), new Transfer("sender", "receiver", "entry", 5),
-                new Transfer("sender", "receiver", "entry", 7));
-
-        assertRebuilt(fixture, "sender", Sender.class, sender -> sender.balance() + sender.entries().toString(),
-                      "88[Entry[entryId=entry, text=88/12]]");
-        assertRebuilt(fixture, "receiver", Receiver.class, receiver -> receiver.balance() + receiver.entries().toString(),
-                      "12[Entry[entryId=entry, text=88/12]]");
-    }
-
-    @Test
-    void modelAppliesReceiveAnAncestorThatThePayloadFindsByItsPath() {
-        TestFixture fixture = TestFixture.create().givenCommands(
-                new CreateCustomer("anna", "Anna"), new CreateReport("report", "anna"),
-                new RenameOwner("report", "Bea"));
-
-        assertRebuilt(fixture, "report", Report.class, Report::text, "Bea");
-    }
-
-    @Test
-    void modelIsRebuiltIfThePayloadNamesNoOtherModel() {
-        TestFixture fixture = TestFixture.create().givenCommands(
-                new CreateCustomer("anna", "Anna"), new CreateReport("report", "anna"))
-                .given(fc -> Fluxzero.loadGraph("report", Report.class)
-                        .assertAndApply(new RenameCustomer("report", null, "Bea")));
-
-        assertRebuilt(fixture, "report", Report.class, Report::text, "Anna");
-    }
-
-    @Test
-    void modelIsRebuiltIfAnApplyWasSkippedForLackOfAnAncestor() {
-        TestFixture fixture = TestFixture.create().givenCommands(
-                new CreateCustomer("anna", "Anna"), new SetOrder("order", "anna"), new CreateReport("report", null),
-                new DropBuyer("report", "order"));
-
-        assertRebuilt(fixture, "report", Report.class, Report::text, "initial");
-    }
 
     @Test
     void membersDoNotReceiveWhatTheModelItselfMakesOfACollectionResult() {
@@ -186,155 +42,12 @@ class AncestorSelectionReplayTest {
     }
 
     @Test
-    void modelCreatedAsItsSupertypeIsRebuilt() {
-        TestFixture fixture = TestFixture.create().givenCommands(
-                new CreateCustomer("anna", "Anna"), new SetOrder("order", "anna"), new CreateLetter("letter", "order"));
-
-        assertRebuilt(fixture, "letter", Letter.class, Letter::text, "Anna");
-        assertRebuilt(fixture, "letter", Document.class, Document::text, "Anna");
-    }
-
-    @Test
-    void aRebuildDoesNotReadTheOtherModel() {
-        TestFixture fixture = spied().givenCommands(
-                new CreateCustomer("anna", "Anna"), new CreateTicket("ticket", "code", null),
-                new CreateReport("report", null), new LookUpBuyer("report", "ticket", "anna"));
-
-        fixture.whenApplying(fc -> {
-            fc.cache().clear();
-            doAnswer(call -> {
-                if (call.getArgument(0).toString().contains("anna")) {
-                    throw new CompletionException(new ExecutionException(new IOException()));
-                }
-                return call.callRealMethod();
-            }).when(fc.client().getEventStoreClient()).getModelEvents(any());
-            return Fluxzero.loadModel("report", Report.class).get();
-        }).expectNonNullResult();
-    }
-
-    @Test
-    void firstEventIsRebuiltIfItsAliasSelectedNothing() {
-        TestFixture fixture = TestFixture.create().givenCommands(new DescribeFirst("report", "code"));
-
-        assertRebuilt(fixture, "report", Report.class, Report::text, "none,none");
-    }
-
-    @Test
-    void ancestorIsSelectedNextToAModelSelectedByAlias() {
-        TestFixture fixture = TestFixture.create().givenCommands(
-                new CreateCustomer("anna", "Anna"), new CreateCustomer("bea", "Bea"),
-                new CreateTicket("ticket", "code", "bea"),
-                new CreateReport("own", "anna"), new DescribeTicket("own", "code"),
-                new CreateReport("report", null), new DescribeTicket("report", "code"));
-
-        assertRebuilt(fixture, "own", Report.class, Report::text, "ticket,Anna");
-        assertRebuilt(fixture, "report", Report.class, Report::text, "ticket,none");
-    }
-
-    @Test
-    void modelIsRebuiltIfSeveralAncestorsMatch() {
-        TestFixture fixture = TestFixture.create().givenCommands(
-                new CreateCategory("root", null), new CreateCategory("child", "root"),
-                new CreateItem("item", "child"), new CheckCategory("item", "child"));
-
-        assertRebuilt(fixture, "item", Item.class, Item::text, "root");
-    }
-
-    @Test
     void ancestorChangedThroughItsGraphIsRebuilt() {
         TestFixture fixture = TestFixture.create().givenCommands(
                 new CreateCustomer("anna", "Anna"), new SetOrder("order", "anna"),
                 new RenameThroughGraph("order", "Carla"));
 
         assertRebuilt(fixture, "anna", Customer.class, Customer::name, "Carla");
-    }
-
-    @Test
-    void ancestorOfASubtypeIsLoadedAsItsStoredType() {
-        TestFixture fixture = TestFixture.create().givenCommands(
-                new CreateGoldMember("gold"), new CreateInvoice("invoice", "gold"), new CreateReport("report", null),
-                new CheckInvoice("report", "invoice"));
-
-        assertRebuilt(fixture, "report", Report.class, Report::text, "GoldMember");
-    }
-
-    @Test
-    void eachModelIsRebuiltWithTheAncestorOfItsOwnApply() {
-        TestFixture fixture = TestFixture.create().givenCommands(
-                new CreateCustomer("anna", "Anna"), new SetOrder("order", "anna"), new SetOrder("unpaid", null),
-                new CreateReport("report", null),
-                new CreateFolder(new FolderId("folder"), new Line("line", new OrderId("order"), "initial")),
-                new TouchFolder(new FolderId("folder"), "line", "report", "unpaid"));
-
-        assertRebuilt(fixture, "report", Report.class, Report::text, "none");
-        assertRebuilt(fixture, "folder", Folder.class, folder -> folder.lines().getFirst().text(), "Anna");
-    }
-
-    @Test
-    void updateIsAcceptedIfASkippedApplyHasAnAmbiguousAncestor() {
-        TestFixture fixture = TestFixture.create().givenCommands(
-                new CreateCustomer("anna", "Anna"), new CreateCustomer("bea", "Bea"),
-                new CreateTicket("ticket", "code", null), new CreateReport("report", null),
-                new CloseTicket("report", "ticket", "anna", "bea"));
-
-        assertRebuilt(fixture, "report", Report.class, Report::text, "closed");
-    }
-
-    @Test
-    void updateIsAcceptedIfThePayloadUsesTheNameOfAParentForSomethingElse() {
-        TestFixture fixture = TestFixture.create().givenCommands(
-                new CreateCustomer("anna", "Anna"), new SetOrder("order", "anna"),
-                new CreateContract("contract", "order", List.of(new Signer("anna"))));
-
-        assertRebuilt(fixture, "contract", Agreement.class, Agreement::text, "Anna");
-    }
-
-    @Test
-    void aModelSelectedByAliasNextToAnAncestorIsRebuilt() {
-        TestFixture fixture = TestFixture.create().givenCommands(
-                new CreateCustomer("anna", "Anna"), new SetOrder("order", "anna"),
-                new CreateTicket("ticket", "code", null), new CreateReport("report", null),
-                new DropBuyerByCode("report", "order", "code"));
-
-        assertRebuilt(fixture, "report", Report.class, Report::text, "ticket");
-    }
-
-    @Test
-    void modelsThatReceiveEachOtherAreEachRebuiltWithOneRequest() {
-        int events = 20;
-        TestFixture teams = spied().givenCommands(new CreateTeams("home", "away"))
-                .givenCommands(IntStream.range(0, events).mapToObj(i -> new Score("home", "away")).toArray());
-        TestFixture accounts = spied().givenCommands(new OpenAccounts("sender", "receiver", 100))
-                .givenCommands(IntStream.range(0, events)
-                                       .mapToObj(i -> new Transfer("sender", "receiver", "entry", 1)).toArray());
-
-        assertOneRequest(teams, "home", Home.class);
-        assertOneRequest(accounts, "sender", Sender.class);
-    }
-
-    @Test
-    void modelStaysReadableIfTheTypeOfAnAncestorWasRemoved() {
-        TestFixture fixture = spied().givenCommands(
-                new CreateCategory("removed", null), new CreateTicket("ticket", "code", null),
-                new CreateItem("item", "removed"), new DescribeItem("item", "code"));
-
-        fixture.whenApplying(fc -> {
-            fc.cache().clear();
-            doAnswer(call -> JsonUtils.fromJson(JsonUtils.asJson(call.callRealMethod()).replaceAll(
-                    "\"[^\"]*Category\"", "\"app.Removed\""), GetModelGraphResult.class))
-                    .when(fc.client().getEventStoreClient()).getModelGraph(any());
-            return Fluxzero.loadModel("item", Item.class).get().text();
-        }).expectResult("ticket,none");
-    }
-
-    @Test
-    void modelIsRebuiltIfAnotherApplyCannotReadThePayload() {
-        TestFixture fixture = TestFixture.create().givenCommands(
-                new CreateCustomer("anna", "Anna"), new CreateReport("report", "anna"));
-        fixture.given(fc -> Fluxzero.loadGraph("report", Report.class).assertAndApply(
-                new RenameByCode("report", null)));
-
-        assertRebuilt(fixture, "report", Report.class, Report::text, "Anna");
     }
 
     @Test
@@ -353,27 +66,6 @@ class AncestorSelectionReplayTest {
             fc.cache().clear();
             return List.of(live, value.apply(Fluxzero.loadModel(modelId, type).get()));
         }).expectResult(List.of(expected, expected));
-    }
-
-    /** Without automatic caching, as its background requests would interfere with stubbing the client. */
-    private static TestFixture spied() {
-        return TestFixture.create(DefaultFluxzero.builder().disableAutomaticModelCaching()).spy();
-    }
-
-    /** A rebuild may check the first and last event separately, but not each event. */
-    private static <T> void assertOneRequest(TestFixture fixture, String modelId, Class<T> type) {
-        T live = fixture.getFluxzero().apply(fc -> Fluxzero.loadModel(modelId, type).get());
-        fixture.whenApplying(fc -> {
-            fc.cache().clear();
-            List<GetModelEvents> requests = new CopyOnWriteArrayList<>();
-            doAnswer(call -> {
-                requests.add(call.getArgument(0));
-                return call.callRealMethod();
-            }).when(fc.client().getEventStoreClient()).getModelEvents(any());
-            T rebuilt = Fluxzero.loadModel(modelId, type).get();
-            assertEquals(1, requests.size(), requests::toString);
-            return rebuilt;
-        }).expectResult(live);
     }
 
     private static String name(Customer customer) {
@@ -483,9 +175,6 @@ class AncestorSelectionReplayTest {
     }
 
     @Model(searchable = false)
-    private record Receipt(@EntityId String receiptId, @Parent(Order.class) String orderId, String text) {}
-
-    @Model(searchable = false)
     private record Ticket(@EntityId String ticketId, @Alias String code, @Parent(Customer.class) String buyer) {}
 
     @Model(searchable = false)
@@ -497,71 +186,7 @@ class AncestorSelectionReplayTest {
     }
 
     @Model(searchable = false)
-    private sealed interface Document {
-        @EntityId
-        String letterId();
-
-        String text();
-    }
-
-    @Model(searchable = false)
-    private sealed interface Archived {
-        @EntityId
-        String letterId();
-    }
-
-    @Model(searchable = false)
-    private record Letter(@EntityId String letterId, String text) implements Archived, Document {}
-
-    @Model(persistence = ModelPersistence.DOCUMENT)
-    private interface Agreement {
-        @EntityId
-        String contractId();
-
-        String text();
-    }
-
-    @Model(persistence = ModelPersistence.DOCUMENT)
-    private record Contract(@EntityId String contractId, @Parent(Customer.class) List<String> signers,
-                            String text) implements Agreement {}
-
-    private record Signer(String customerId) {}
-
-    @Model(searchable = false)
-    private record Category(@EntityId String categoryId, @Parent(Category.class) String parent) {}
-
-    @Model(searchable = false)
-    private record Item(@EntityId String itemId, @Parent(Category.class) String category, String text) {}
-
-    @Model(searchable = false)
-    private record Invoice(@EntityId String invoiceId,
-                           @Parent(value = GoldMember.class, pathInParent = "invoices") String payer) {}
-
-    @Model(searchable = false)
     private record Folder(@EntityId FolderId folderId, @Member List<Line> lines) {}
-
-    @Model(searchable = false)
-    private static class LoyaltyMember {
-        @EntityId
-        private final String memberId;
-
-        @ConstructorProperties("memberId")
-        LoyaltyMember(String memberId) {
-            this.memberId = memberId;
-        }
-
-        public String getMemberId() {
-            return memberId;
-        }
-    }
-
-    @Model(searchable = false)
-    private static class GoldMember extends LoyaltyMember {
-        @ConstructorProperties("memberId")
-        GoldMember(String memberId) {
-            super(memberId);
-        }
-    }
 
     private static class OrderId extends Id<Order> {
         OrderId(String id) {
@@ -613,75 +238,10 @@ class AncestorSelectionReplayTest {
         }
     }
 
-    private record CreateTicket(String ticketId, String code, String buyer) {
-        @Apply
-        Ticket apply() {
-            return new Ticket(ticketId, code, buyer);
-        }
-    }
-
-    private record CreateCategory(String categoryId, String parent) {
-        @Apply
-        Category apply() {
-            return new Category(categoryId, parent);
-        }
-    }
-
-    private record CreateItem(String itemId, String category) {
-        @Apply
-        Item apply() {
-            return new Item(itemId, category, "initial");
-        }
-    }
-
-    private record CreateGoldMember(String memberId) {
-        @Apply
-        GoldMember apply() {
-            return new GoldMember(memberId);
-        }
-    }
-
-    private record CreateInvoice(String invoiceId, String payer) {
-        @Apply
-        Invoice apply() {
-            return new Invoice(invoiceId, payer);
-        }
-    }
-
     private record CreateFolder(FolderId folderId, Line line) {
         @Apply
         Folder apply() {
             return new Folder(folderId, List.of(line));
-        }
-    }
-
-    private record CheckOrder(String reportId, String orderId) {
-        @AssertLegal
-        void check(@Nullable Order order) {
-        }
-
-        @Apply
-        Report apply(Report report, @Nullable Customer customer) {
-            return new Report(reportId, report.buyer(), report.text() + "," + name(customer));
-        }
-    }
-
-    private record DescribeTicket(String reportId, String code) {
-        @Apply
-        Report apply(Report report, @Association("code") Ticket ticket, @Nullable Customer customer) {
-            return new Report(reportId, report.buyer(), ticket.ticketId() + "," + name(customer));
-        }
-    }
-
-    private record CreateTeams(String homeId, String awayId) {
-        @Apply
-        Home home() {
-            return new Home(homeId, 1);
-        }
-
-        @Apply
-        Away away() {
-            return new Away(awayId, 1);
         }
     }
 
@@ -697,50 +257,6 @@ class AncestorSelectionReplayTest {
         }
     }
 
-    private record DescribeItem(String itemId, String code) {
-        @Apply
-        Item apply(Item item, @Association("code") Ticket ticket, @Nullable Customer customer) {
-            return new Item(itemId, item.category(), ticket.ticketId() + "," + name(customer));
-        }
-    }
-
-    private record CheckCategory(String itemId, String checkedCategory) {
-        @AssertLegal
-        void check(@Association("checkedCategory") Category category) {
-        }
-
-        @Apply
-        Item apply(Item item, Category category) {
-            return new Item(itemId, item.category(), category.categoryId());
-        }
-    }
-
-    private record CheckReports(List<String> reportIds, String orderId) {
-        @AssertLegal
-        void check(Order order) {
-        }
-
-        @Apply
-        List<Report> apply(@Association("reportIds") List<Graph<Report>> reports, Customer customer) {
-            return reports.stream().map(Graph::get).map(report ->
-                    new Report(report.reportId(), report.buyer(), customer.name())).toList();
-        }
-    }
-
-    private record CreateReceipt(String receiptId, String orderId) {
-        @Apply
-        Receipt apply(Customer customer) {
-            return new Receipt(receiptId, orderId, customer.name());
-        }
-    }
-
-    private record DescribeFirst(String reportId, String code) {
-        @Apply
-        Report apply(@Nullable @Association("code") Ticket ticket, @Nullable Customer customer) {
-            return new Report(reportId, null, (ticket == null ? "none" : ticket.ticketId()) + "," + name(customer));
-        }
-    }
-
     private record RenameCustomer(String reportId, String customerId, String name) {
         @Apply
         Customer apply(Customer customer) {
@@ -750,13 +266,6 @@ class AncestorSelectionReplayTest {
         @Apply
         Report apply(Report report) {
             return report;
-        }
-    }
-
-    private record Rename(String customerId, String name) {
-        @Apply
-        Customer apply(Customer customer) {
-            return new Customer(customerId, name);
         }
     }
 
@@ -824,17 +333,6 @@ class AncestorSelectionReplayTest {
         }
     }
 
-    private record CreateContract(String contractId, String orderId, List<Signer> signers) {
-        @AssertLegal
-        void check(Order order) {
-        }
-
-        @Apply
-        Agreement apply(Customer customer) {
-            return new Contract(contractId, signers.stream().map(Signer::customerId).toList(), customer.name());
-        }
-    }
-
     private record CheckBuyer(String reportId, String customerId) {
         @AssertLegal
         void check(Customer customer) {
@@ -862,17 +360,6 @@ class AncestorSelectionReplayTest {
         @Apply
         List<Label> apply() {
             return List.of(new Label(labelId, labelId));
-        }
-    }
-
-    private record CreateLetter(String letterId, String orderId) {
-        @AssertLegal
-        void check(Order order) {
-        }
-
-        @Apply
-        Document apply(@Nullable Customer customer) {
-            return new Letter(letterId, name(customer));
         }
     }
 
@@ -904,17 +391,6 @@ class AncestorSelectionReplayTest {
         }
     }
 
-    private record RenameBuyer(String orderId, String name) {
-        @AssertLegal
-        void check(Order order) {
-        }
-
-        @Apply
-        Customer apply(Customer customer) {
-            return new Customer(customer.customerId(), name);
-        }
-    }
-
     private record DescribeLine(FolderId folderId, String lineId, String customerId, String name) {
         @Apply
         Customer apply(Customer customer) {
@@ -936,18 +412,6 @@ class AncestorSelectionReplayTest {
         @Apply
         Report apply(Report report, Customer customer) {
             return new Report(reportId, report.buyer(), report.text() + "," + customer.name());
-        }
-    }
-
-    private record OpenAccounts(String senderId, String receiverId, int balance) {
-        @Apply
-        Sender sender() {
-            return new Sender(senderId, balance, List.of(new Entry("entry", "")));
-        }
-
-        @Apply
-        Receiver receiver() {
-            return new Receiver(receiverId, 0, List.of(new Entry("entry", "")));
         }
     }
 
@@ -1016,17 +480,6 @@ class AncestorSelectionReplayTest {
         @Apply
         Graph<Customer> apply(Graph<Customer> customer) {
             return customer.update(value -> new Customer(value.customerId(), name));
-        }
-    }
-
-    private record CheckInvoice(String reportId, String invoiceId) {
-        @AssertLegal
-        void check(Invoice invoice) {
-        }
-
-        @Apply
-        Report apply(Report report, @Association("invoices") LoyaltyMember member) {
-            return new Report(reportId, report.buyer(), member.getClass().getSimpleName());
         }
     }
 

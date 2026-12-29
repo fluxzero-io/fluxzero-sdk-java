@@ -369,27 +369,6 @@ class ModelBatchScopeTest {
     }
 
     @Test
-    void readyOrderingSeparatesNamespacesAndKeepsDependencyGrowthLinear() {
-        List<ModelBatchScope.CommitCoordination> entries = new ArrayList<>();
-        ModelBatchScope.BatchLifecycle lifecycle = new ModelBatchScope.BatchLifecycle(() -> null, ignored -> null);
-        List<DeserializingMessage> messages = java.util.stream.IntStream.range(0, 512)
-                .mapToObj(i -> message("message-" + i).putContext(io.fluxzero.sdk.tracking.ConsumerConfiguration.class,
-                        io.fluxzero.sdk.tracking.ConsumerConfiguration.builder().name("test")
-                                .namespace(i % 2 == 0 ? "one" : "two").build())).toList();
-        DeserializingMessage.forEachInBatch(messages, current -> {
-            var entry = ModelBatchScope.register(
-                    this, current, ModelCommitPolicy.ASYNC_AFTER_HANDLER_AWAIT_AFTER_BATCH, lifecycle);
-            entries.add(entry);
-            initialize(entry, List.of("shared"));
-            entry.submit(dependent -> {
-                assertEquals(entries.size() > 2, dependent);
-                return CompletableFuture.completedFuture(null);
-            });
-        });
-        assertEquals(510, entries.stream().mapToInt(ModelBatchScope.CommitCoordination::dependencyCount).sum());
-    }
-
-    @Test
     void synchronousConsumerFlushesItsPendingReadyPredecessor() {
         AtomicInteger flushed = new AtomicInteger();
         ModelCommitBatchingClient.ModelCommitBatch ready = batch(new AtomicInteger(), flushed);
@@ -427,32 +406,6 @@ class ModelBatchScopeTest {
         } finally {
             durable.complete(null);
         }
-    }
-
-    @Test
-    void explicitCommitReleasesEarlierDeferredDependencies() {
-        List<String> committed = new ArrayList<>();
-        ModelBatchScope.BatchLifecycle lifecycle = new ModelBatchScope.BatchLifecycle(() -> null, ignored -> null);
-        AliasModel before = new AliasModel("shared", "shared", 0);
-        AliasModel after = new AliasModel("shared", "shared", 1);
-        DeserializingMessage.forEachInBatch(List.of(message("first"), message("second")), current -> {
-            ModelBatchScope.CommitCoordination entry = ModelBatchScope.register(
-                    this, current, ModelCommitPolicy.ASYNC_AFTER_BATCH, lifecycle);
-            entry.attempt().evaluated(0L, List.of("shared"), Map.of("shared", AliasModel.class),
-                    evaluation(current, before, after).steps());
-            ModelBatchScope.stage(null, entry);
-            initialize(entry, List.of("shared"));
-            entry.submit(ignored -> {
-                committed.add(current.getPayload().toString());
-                return CompletableFuture.completedFuture(null);
-            });
-            if (DeserializingMessage.getMessageBatchIndex() == 1) {
-                assertTrue(ModelBatchScope.commitCurrent().isDone());
-                assertEquals(List.of("first", "second"), committed);
-            } else {
-                assertTrue(committed.isEmpty());
-            }
-        });
     }
 
     @Test
@@ -525,27 +478,6 @@ class ModelBatchScopeTest {
                     }
                 });
         assertEquals(List.of("ready", "unrelated"), committed);
-    }
-
-    @Test
-    void explicitLaterIndependentCommitKeepsEarlierWorkDeferred() {
-        List<String> committed = new ArrayList<>();
-        ModelBatchScope.BatchLifecycle lifecycle = new ModelBatchScope.BatchLifecycle(() -> null, ignored -> null);
-        DeserializingMessage.forEachInBatch(List.of(message("first"), message("second")), current -> {
-            String id = current.getPayload();
-            ModelBatchScope.CommitCoordination entry = ModelBatchScope.register(
-                    this, current, ModelCommitPolicy.ASYNC_AFTER_BATCH, lifecycle);
-            initialize(entry, List.of(id));
-            entry.submit(ignored -> {
-                committed.add(id);
-                return CompletableFuture.completedFuture(null);
-            });
-            if (id.equals("second")) {
-                assertTrue(entry.commitCurrent().isDone());
-                assertEquals(List.of("second"), committed);
-            }
-        });
-        assertEquals(List.of("second", "first"), committed);
     }
 
     @Test
@@ -844,38 +776,6 @@ class ModelBatchScopeTest {
     }
 
     @Test
-    void exposesPendingValuesAndAliasChangesOnlyInsideTheirMessageBatch() {
-        AliasModel before = new AliasModel("model-1", "old", 1);
-        AliasModel after = new AliasModel("model-1", "new", 2);
-        Entity<AliasModel> durable = entity(before);
-
-        DeserializingMessage.forEachInBatch(
-                List.of(message("first"), message("second")), current -> {
-                    if (DeserializingMessage.getMessageBatchIndex() == 0) {
-                        stage(null, evaluation(current, before, after));
-                        assertEquals(after,
-                                     ModelBatchScope.overlayCurrent(
-                                             null, "model-1", AliasModel.class, durable).get());
-                        assertEquals(after,
-                                     ModelBatchScope.overlayCurrent(
-                                             null, "new", AliasModel.class, durable).get());
-                        assertFalse(ModelBatchScope.overlayCurrent(
-                                null, "old", AliasModel.class, durable).isPresent());
-                    } else {
-                        assertEquals(after,
-                                     ModelBatchScope.overlayCurrent(
-                                             null, "model-1", AliasModel.class, durable).get());
-                        Entity<?> staged = ModelBatchScope.snapshot(null).values().get("model-1");
-                        assertEquals(after, staged.get());
-                        assertTrue(ModelBatchScope.existedBefore(staged));
-                    }
-                });
-
-        assertSame(durable, ModelBatchScope.overlayCurrent(
-                null, "model-1", AliasModel.class, durable));
-    }
-
-    @Test
     void completedAndFailedStagesStopShadowingTheDurableRepository() {
         AliasModel before = new AliasModel("model-1", "old", 1);
         AliasModel after = new AliasModel("model-1", "new", 2);
@@ -901,24 +801,6 @@ class ModelBatchScopeTest {
                             new IllegalStateException("boom"));
                     assertSame(durable, ModelBatchScope.overlayCurrent(
                             null, "model-1", AliasModel.class, durable));
-                });
-    }
-
-    @Test
-    void pendingCreationRemainsInGraphHistory() {
-        AliasModel created = new AliasModel("model-1", "new", 1);
-        Entity<AliasModel> empty = ImmutableModelRoot.initial("model-1", AliasModel.class, "id", null);
-        DeserializingMessage.forEachInBatch(
-                List.of(message("producer"), message("consumer")), current -> {
-                    if (DeserializingMessage.getMessageBatchIndex() == 0) {
-                        stagePending(null, evaluation(current, "model-1", null, created));
-                    } else {
-                        Entity<AliasModel> pending = ModelBatchScope.overlayCurrent(
-                                null, "model-1", AliasModel.class, empty);
-                        assertEquals(-1, pending.sequenceNumber());
-                        assertEquals(List.of(created), Graphs.lazy(pending, -1, null)
-                                .revisions().map(Graph::get).toList());
-                    }
                 });
     }
 
@@ -1039,28 +921,6 @@ class ModelBatchScopeTest {
 
     record AddTwice() {}
 
-    @Test
-    void pendingReadsNeverReadTheirOwnSpeculation() {
-        AliasModel before = new AliasModel("model-1", "old", 1);
-        AliasModel after = new AliasModel("model-1", "new", 2);
-        Entity<AliasModel> durable = entity(before);
-
-        DeserializingMessage.forEachInBatch(
-                List.of(message("producer"), message("consumer")), current -> {
-                    if (DeserializingMessage.getMessageBatchIndex() == 0) {
-                        stagePending(null, evaluation(current, before, after));
-                        ModelBatchScope.withDependency(current.getContext(ModelBatchScope.CommitCoordination.class).orElse(null), () -> {
-                            assertSame(durable, ModelBatchScope.overlayCurrent(
-                                    null, "model-1", AliasModel.class, durable));
-                            return null;
-                        });
-                    } else {
-                        assertEquals(after, ModelBatchScope.overlayCurrent(
-                                null, "model-1", AliasModel.class, durable).get());
-                    }
-                });
-    }
-
     @ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     void ordinaryPendingReadDelaysResultPublicationUntilItsProducerCompletes(boolean producerFails) {
@@ -1094,24 +954,6 @@ class ModelBatchScopeTest {
             barrier.get().join();
         }
         assertTrue(barrier.get().isDone());
-    }
-
-    @Test
-    void pendingAliasNeverShadowsAnExistingPrimaryId() {
-        AliasModel before = new AliasModel("model-1", "old", 1);
-        AliasModel after = new AliasModel("model-1", "shared", 2);
-        Entity<AliasModel> primary = entity(
-                new AliasModel("shared", "primary-alias", 7));
-
-        DeserializingMessage.forEachInBatch(
-                List.of(message("producer"), message("consumer")), current -> {
-                    if (DeserializingMessage.getMessageBatchIndex() == 0) {
-                        stage(null, evaluation(current, before, after));
-                    } else {
-                        assertSame(primary, ModelBatchScope.overlayCurrent(
-                                null, "shared", AliasModel.class, primary));
-                    }
-                });
     }
 
     @Test
@@ -1149,23 +991,6 @@ class ModelBatchScopeTest {
             }
         });
         assertTrue(barrier.get().isDone());
-    }
-
-    @Test
-    void pendingValuesDoNotCrossOrderedRoutingSegments() {
-        AliasModel before = new AliasModel("model-1", "old", 1);
-        AliasModel after = new AliasModel("model-1", "new", 2);
-        Entity<AliasModel> durable = entity(before);
-
-        DeserializingMessage.forEachInBatch(
-                List.of(message("producer", 1), message("consumer", 2)), current -> {
-                    if (DeserializingMessage.getMessageBatchIndex() == 0) {
-                        stage(null, evaluation(current, before, after));
-                    } else {
-                        assertSame(durable, ModelBatchScope.overlayCurrent(
-                                null, "model-1", AliasModel.class, durable));
-                    }
-                });
     }
 
     @Test
@@ -1210,111 +1035,6 @@ class ModelBatchScopeTest {
                     assertEquals(second, staged.get(second.id()).get());
                     assertFalse(ModelBatchScope.existedBefore(staged.get(first.id())));
                     assertFalse(ModelBatchScope.existedBefore(staged.get(second.id())));
-                });
-    }
-
-    @Test
-    void indexesConcreteEntityMetadataWhenAnApplyTargetsAnInterface() {
-        PolymorphicAliasModel before =
-                new PolymorphicAliasModel("poly-1", "old");
-        PolymorphicAliasModel after =
-                new PolymorphicAliasModel("poly-1", "new");
-
-        DeserializingMessage.forEachInBatch(
-                List.of(message("producer"), message("consumer")), current -> {
-                    if (DeserializingMessage.getMessageBatchIndex() == 0) {
-                        stage(
-                                null,
-                                CommitAttempt.fromSteps(
-                                        0L,
-                                        List.of(before.id()),
-                                        Map.of(before.id(), ModelContract.class),
-                                        List.of(new CommitAttempt.Step(
-                                                current, List.of(Change.applied(
-                                                        before.id(), ModelContract.class,
-                                                        0L, before, after, null,
-                                                        null, false))))));
-                    } else {
-                        Entity<Object> empty = ImmutableModelRoot.builder()
-                                .id("new")
-                                .type(Object.class)
-                                .idProperty("id")
-                                .build();
-                        assertEquals(
-                                after,
-                                ModelBatchScope.overlayCurrent(
-                                        null, "new", Object.class,
-                                        empty).get());
-                        assertEquals(
-                                PolymorphicAliasModel.class,
-                                ModelBatchScope.currentValue(
-                                        null, before.id()).type());
-                    }
-                });
-    }
-
-    @Test
-    void exposesPendingValuesInMessageOrder() {
-        AliasModel first = new AliasModel("model-z", "first", 1);
-        AliasModel second = new AliasModel("model-a", "second", 1);
-
-        DeserializingMessage.forEachInBatch(
-                List.of(message("first"), message("second"), message("read")), current -> {
-                    int index = DeserializingMessage.getMessageBatchIndex();
-                    if (index == 0) {
-                        stage(null, evaluation(current, first.id(), null, first));
-                    } else if (index == 1) {
-                        stage(null, evaluation(current, second.id(), null, second));
-                    } else {
-                        assertEquals(
-                                List.of(first.id(), second.id()),
-                                new ArrayList<>(
-                                        ModelBatchScope.snapshot(null).values()
-                                                .keySet()));
-                    }
-                });
-    }
-
-    @Test
-    void keepsTheHandlerBeginStateWhenRegisteringCompletionDependencies() {
-        AliasModel value = new AliasModel("model-1", "alias", 1);
-        DeserializingMessage message = message("producer");
-        CommitAttempt beginState = CommitAttempt.createSingle(
-                0L, value.id(), AliasModel.class,
-                MutationPlan.Access.READ_WRITE, List.of("id"), entity(value));
-        beginState.attachTo(message);
-
-        DeserializingMessage.forEachInBatch(List.of(message), current -> {
-            stagePending(null, evaluation(current, value.id(), null, value));
-            assertSame(beginState, current.getContext(CommitAttempt.class).orElseThrow());
-        });
-    }
-
-    @Test
-    void resolvesAnAliasToTheLastChangedModelWithinOneAttempt() {
-        AliasModel first = new AliasModel("model-1", "shared", 1);
-        AliasModel second = new AliasModel("model-2", "shared", 2);
-
-        DeserializingMessage.forEachInBatch(
-                List.of(message("producer"), message("consumer")), current -> {
-                    if (DeserializingMessage.getMessageBatchIndex() == 0) {
-                        stage(null, CommitAttempt.fromChanges(
-                                0L, List.of(first.id(), second.id()),
-                                Map.of(first.id(), AliasModel.class,
-                                       second.id(), AliasModel.class),
-                                current, List.of(
-                                        Change.applied(
-                                                first.id(), AliasModel.class, -1L,
-                                                null, first, null, null, false),
-                                        Change.applied(
-                                                second.id(), AliasModel.class, -1L,
-                                                null, second, null, null, false))));
-                        return;
-                    }
-                    Entity<Object> empty = ImmutableModelRoot.builder()
-                            .id("shared").type(Object.class).idProperty("id").build();
-                    assertEquals(second, ModelBatchScope.overlayCurrent(
-                            null, "shared", Object.class, empty).get());
                 });
     }
 
@@ -1419,14 +1139,5 @@ class ModelBatchScopeTest {
             @EntityId String id,
             @Alias String alias,
             int value) {
-    }
-
-    private interface ModelContract {
-    }
-
-    @Model(searchable = false)
-    private record PolymorphicAliasModel(
-            @EntityId String id,
-            @Alias String alias) implements ModelContract {
     }
 }

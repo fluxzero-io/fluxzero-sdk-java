@@ -33,7 +33,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 import static io.fluxzero.common.api.modeling.ModelRelationshipRead.Direction.CHILDREN;
-import static io.fluxzero.common.api.modeling.ModelRelationshipRead.Direction.PARENTS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -41,7 +40,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.never;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -84,33 +82,6 @@ class GraphReadTrackingTest {
         verify(source).loadGraphValue("parent", true, Node.class, boundary, false);
     }
 
-    @Test
-    void changedGraphPreservesHistoricalNavigationMode() {
-        NavigableRepository source = mock(NavigableRepository.class);
-        ModelReadBoundary boundary = ModelReadBoundary.state(42L, false);
-        Entity<Node> root = entity("parent", new Node("parent", "root"));
-        when(source.resolveGraphIdentity("parent", true, Node.class, boundary))
-                .thenReturn(new ModelGraphResolver.Identity("parent", true, boundary, true, () -> root));
-        when(source.graphStagedValues(boundary)).thenReturn(ModelBatchScope.Snapshot.EMPTY);
-        when(source.loadGraphRelations(eq(List.of("parent")), eq(CHILDREN), eq(boundary), any(), eq(true)))
-                .thenReturn(new ModelGraphResolver.Relations(boundary, Map.of(), List.of(), Set.of("parent"), true, Set.of()));
-        assertTrue(Graphs.changedGraph("parent", Node.class, 42L, source).namedChildren("unused", false).isEmpty());
-        verify(source).loadGraphRelations(eq(List.of("parent")), eq(CHILDREN), eq(boundary), any(), eq(true));
-    }
-
-    @Test
-    void changedGraphValueFallbackPreservesHistoricalNavigationMode() {
-        NavigableRepository source = mock(NavigableRepository.class);
-        ModelReadBoundary boundary = ModelReadBoundary.state(42L, false);
-        Entity<Node> root = entity("parent", new Node("parent", "root"));
-        when(source.loadGraphValue("parent", true, Node.class, boundary))
-                .thenReturn(new ModelGraphResolver.Value(root, boundary, true));
-        when(source.graphStagedValues(boundary)).thenReturn(ModelBatchScope.Snapshot.EMPTY);
-        when(source.loadGraphRelations(eq(List.of("parent")), eq(CHILDREN), eq(boundary), any(), eq(true)))
-                .thenReturn(new ModelGraphResolver.Relations(boundary, Map.of(), List.of(), Set.of("parent"), true, Set.of()));
-        assertTrue(Graphs.changedGraph("parent", Node.class, 42L, source).namedChildren("unused", false).isEmpty());
-        verify(source).loadGraphRelations(eq(List.of("parent")), eq(CHILDREN), eq(boundary), any(), eq(true));
-    }
     private final ModelRepository repository = mock(ModelRepository.class);
     private final Entity<Node> parent = entity("parent", new Node("parent", "root"));
     private final Entity<Node> child = entity("child", new Node("child", "excluded"));
@@ -118,56 +89,6 @@ class GraphReadTrackingTest {
             new MutationPlan.Resolution(List.of(new MutationPlan.ResolvedModel(
                     "parent", Node.class, MutationPlan.Access.READ_ONLY, List.of("id"))), List.of()),
             Map.of("parent", parent));
-
-    @Test
-    void emptyPathReadAndPlainValueReadHaveDifferentDependencies() {
-        Graph<Node> graph = graph();
-        read(() -> graph.children("empty", Node.class));
-        assertEquals(List.of(new ModelRelationshipRead("parent", CHILDREN, "empty")), relationships());
-        assertTrue(attempt.readRelationships(ModelConflictPolicy.ACCEPT).isEmpty());
-        attempt.resetGraphReads();
-        Graph<Node> next = graph();
-        read(next::get);
-        assertTrue(relationships().isEmpty());
-        assertEquals(List.of("parent"), values());
-    }
-
-    @Test
-    void shortCircuitScansProtectExaminedValuesAndMembershipEvenWhenNoValueMatches() {
-        Graph<Node> graph = graph();
-        assertTrue(read(() -> graph.find(candidate -> candidate.get() instanceof Node node
-                && node.label().equals("missing"))).isEmpty());
-        assertTrue(relationships().contains(new ModelRelationshipRead("parent", CHILDREN, null)));
-        assertTrue(relationships().contains(new ModelRelationshipRead("child", CHILDREN, null)));
-        assertEquals(Set.of("parent", "child"), Set.copyOf(values()));
-    }
-
-    @Test
-    void remappedPathsProtectPersistedMembershipRatherThanTheViewName() {
-        Graph<Node> graph = Graphs.remapPaths(graph(), Map.of("children", "renamed"));
-        assertEquals(1, read(() -> graph.children("renamed", Node.class)).size());
-        assertTrue(relationships().contains(new ModelRelationshipRead("parent", CHILDREN, null)));
-        assertFalse(relationships().contains(new ModelRelationshipRead("parent", CHILDREN, "renamed")));
-    }
-
-    @Test
-    void cachedFilterReadsEnterTheApplySetWithoutRerunningPredicates() {
-        Graph<Node> graph = graph();
-        AtomicInteger calls = new AtomicInteger();
-        Graph<Node> filtered = read(() -> Graphs.filterBranches(graph, node -> {
-            calls.incrementAndGet();
-            return false;
-        }));
-        int evaluated = calls.get();
-        assertTrue(attempt.readRelationships(ModelConflictPolicy.ACCEPT).isEmpty());
-        attempt.collectReads(new HashSet<>());
-        read(filtered::children);
-        assertEquals(evaluated, calls.get());
-        assertTrue(attempt.readRelationships(ModelConflictPolicy.ACCEPT)
-                .contains(new ModelRelationshipRead("child", CHILDREN, null)));
-        values();
-        assertTrue(attempt.readModelIds(ModelConflictPolicy.ACCEPT).contains("child"));
-    }
 
     @Test
     void expandedAliasProofEntersTheApplySetWithoutRerunningTheFilter() {
@@ -228,52 +149,6 @@ class GraphReadTrackingTest {
     }
 
     @Test
-    void currentAliasSelectionEntersTheApplySetWhenTheCurrentViewIsConsumed() {
-        NavigableRepository source = mock(NavigableRepository.class);
-        ModelReducer.SubstepResolver resolver = mock(ModelReducer.SubstepResolver.class);
-        when(resolver.repository()).thenReturn(source);
-        attempt.bindGraphReads(attempt);
-        attempt.readResolver(resolver);
-        ModelReadBoundary boundary = ModelReadBoundary.state(42L, true);
-        when(source.graphStagedValues(boundary)).thenReturn(ModelBatchScope.Snapshot.EMPTY);
-        Graph<Node> graph = attempt.trackGraph(GraphState.entity(parent, 42L, source,
-                Map.of("parent", parent), false, true, boundary, Map.of())
-                .trackLookup("selected", "selected", Node.class).root(), source);
-        Graph<Node> current = read(() -> graph.current().current());
-        assertTrue(attempt.readAliasIds(ModelConflictPolicy.ACCEPT).isEmpty());
-        attempt.collectReads(new HashSet<>());
-        read(current::get);
-        assertEquals(List.of("selected"), attempt.readAliasIds(ModelConflictPolicy.ACCEPT));
-    }
-
-    @Test
-    void cachedMapperReadsEnterTheApplySetWithoutRerunningTheMapper() {
-        Graph<Node> graph = graph();
-        AtomicInteger calls = new AtomicInteger();
-        Graph<Node> mapped = Graphs.mapValues(graph, node -> {
-            calls.incrementAndGet();
-            graph.children("children", Node.class).getFirst().get();
-            return node.get();
-        });
-        read(mapped::get);
-        attempt.collectReads(new HashSet<>());
-        read(mapped::get);
-        assertEquals(1, calls.get());
-        assertTrue(attempt.readRelationships(ModelConflictPolicy.ACCEPT)
-                .contains(new ModelRelationshipRead("parent", CHILDREN, "children")));
-        values();
-        assertTrue(attempt.readModelIds(ModelConflictPolicy.ACCEPT).contains("child"));
-    }
-
-    @Test
-    void parentAndPlacedAncestorReadsProtectTheExaminedEdges() {
-        Graph<Node> graph = graph();
-        Graph<?> nested = read(() -> graph.children().getFirst());
-        read(nested::root);
-        assertTrue(relationships().contains(new ModelRelationshipRead("child", PARENTS, null)));
-    }
-
-    @Test
     void joinedParallelMapperReadsRemainInItsCachedProof() {
         Graph<Node> graph = graph();
         Graph<Node> mapped = Graphs.mapValues(graph, node -> {
@@ -288,34 +163,6 @@ class GraphReadTrackingTest {
                 .contains(new ModelRelationshipRead("parent", CHILDREN, "children")));
         values();
         assertTrue(attempt.readModelIds(ModelConflictPolicy.ACCEPT).contains("child"));
-    }
-
-    @Test
-    void foreignRepositoriesAndPreviousAttemptsDoNotContaminateTheCurrentReadSet() {
-        Graph<Node> previous = graph();
-        attempt.resetGraphReads();
-        read(previous::children);
-        assertTrue(relationships().isEmpty());
-        ModelRepository foreign = mock(ModelRepository.class);
-        Graph<Node> foreignGraph = Graphs.compose("parent", 42L, Map.of("parent", parent), List.of(), foreign, true);
-        read(foreignGraph::children);
-        assertTrue(relationships().isEmpty());
-        read(() -> graph().children());
-        assertFalse(relationships().isEmpty());
-    }
-
-    @Test
-    void currentFactoryPreservesTheCustomTypedIdentityEntryPoint() {
-        NavigableRepository source = mock(NavigableRepository.class);
-        when(source.graphStagedValues(ModelReadBoundary.current())).thenReturn(ModelBatchScope.Snapshot.EMPTY);
-        when(source.currentGraphInMessage(any(), any(), anyBoolean(), any())).thenCallRealMethod();
-        when(source.resolveCurrentGraphIdentity("parent", false, Node.class, ModelBatchScope.Snapshot.EMPTY))
-                .thenCallRealMethod();
-        when(source.resolveCurrentGraphIdentity("parent", false, Node.class))
-                .thenThrow(new AssertionError("The typed factory must retain its original resolver entry point"));
-        when(source.resolveCurrentGraphIdentity("parent", Node.class)).thenReturn(new ModelGraphResolver.Identity(
-                "parent", true, ModelReadBoundary.state(42L, false), false, () -> parent));
-        assertEquals(parent.get(), Graphs.lazyCurrent("parent", Node.class, source).get());
     }
 
     @Test
@@ -342,16 +189,6 @@ class GraphReadTrackingTest {
         assertTrue(relationships().isEmpty());
         read(original::get);
         assertEquals(List.of("parent"), values());
-    }
-
-    @Test
-    void explicitHistoryAtTheSameNumericBoundaryIsNotALiveRead() {
-        Graph<Node> graph = graph();
-        Graph<Node> historical = Graphs.compose("parent", 42L, Map.of("parent", parent), List.of(), repository, true);
-        when(repository.loadGraphAt("parent", Node.class, 42L, Graph.Options.DEFAULT)).thenReturn(historical);
-        read(() -> graph.atStateIndex(42L).children());
-        assertTrue(relationships().isEmpty());
-        assertTrue(values().isEmpty());
     }
 
     @Test

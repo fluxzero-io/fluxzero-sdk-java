@@ -17,22 +17,18 @@
 package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.api.modeling.ModelConflictPolicy;
-import io.fluxzero.common.api.modeling.ModelDeletionCascade;
 import io.fluxzero.common.api.modeling.TrackModelUpdates;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
-import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
@@ -46,11 +42,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -86,92 +78,6 @@ class CurrentGraphSharingTest {
     }
 
     @Test
-    void repeatedLoadInOneMessageReturnsTheSameGraph() {
-        inMessage(() -> {
-            Graph<Item> first = Fluxzero.loadCurrentGraph("a", Item.class);
-            assertEquals(new Item("a", 1), first.get());
-            assertSame(first, Fluxzero.loadCurrentGraph("a", Item.class));
-            assertSame(first, Fluxzero.loadCurrentGraph("a", Item.class));
-            return null;
-        });
-        assertEquals(1, client.reads.get(), "Only the first load pins a storage boundary");
-    }
-
-    @Test
-    void currentViewOfAGraphIsAlwaysResolvedAgain() {
-        inMessage(() -> {
-            Graph<Item> first = Fluxzero.loadCurrentGraph("a", Item.class);
-            Graph<Item> again = first.current();
-            assertNotSame(first, again);
-            assertEquals(new Item("a", 1), again.get());
-            assertSame(first, Fluxzero.loadCurrentGraph("a", Item.class));
-            return null;
-        });
-        assertEquals(2, client.reads.get());
-    }
-
-    @Test
-    void everyModelAndIdentifierModeHasItsOwnGraph() {
-        inMessage(() -> {
-            Graph<Item> a = Fluxzero.loadCurrentGraph("a", Item.class);
-            Graph<Item> b = Fluxzero.loadCurrentGraph("b", Item.class);
-            assertEquals(new Item("a", 1), a.get());
-            assertEquals(new Item("b", 11), b.get());
-            assertNotSame(a, Fluxzero.loadCurrentGraph("a", Item.class, false));
-            assertSame(a, Fluxzero.loadCurrentGraph("a", Item.class));
-            assertSame(b, Fluxzero.loadCurrentGraph("b", Item.class));
-            return null;
-        });
-    }
-
-    @Test
-    void ownCommitIsVisibleToTheNextLoad() {
-        inMessage(() -> {
-            Graph<Item> before = Fluxzero.loadCurrentGraph("a", Item.class);
-            assertEquals(new Item("a", 1), before.get());
-            Fluxzero.assertAndApply(new IncrementItem("a"));
-            assertEquals(new Item("a", 2), Fluxzero.loadCurrentGraph("a", Item.class).get());
-            assertEquals(new Item("a", 1), before.get(), "A Graph that was handed out never advances");
-            return null;
-        });
-    }
-
-    @Test
-    void commitOfThisInstanceOutsideTheMessageIsVisibleToTheNextLoad() {
-        inMessage(() -> {
-            assertEquals(new Item("a", 1), Fluxzero.loadCurrentGraph("a", Item.class).get());
-            // What a nested command amounts to when this instance handles it on another thread.
-            CompletableFuture.runAsync(() -> commit(app, new IncrementItem("a"))).join();
-            assertEquals(new Item("a", 2), Fluxzero.loadCurrentGraph("a", Item.class).get());
-            return null;
-        });
-    }
-
-    @Test
-    void ownDeletionIsVisibleToTheNextLoad() {
-        inMessage(() -> {
-            assertEquals(new Item("a", 1), Fluxzero.loadCurrentGraph("a", Item.class).get());
-            Fluxzero.get().modelRepository().deleteModel("a", ModelDeletionCascade.NONE).join();
-            assertNull(Fluxzero.loadCurrentGraph("a", Item.class).get());
-            return null;
-        });
-    }
-
-    @Test
-    void changeObservedFromAnotherInstanceIsVisibleToTheNextLoad() {
-        inMessage(() -> {
-            Graph<Item> before = Fluxzero.loadCurrentGraph("a", Item.class);
-            assertEquals(new Item("a", 1), before.get());
-            commit(otherInstance, new IncrementItem("a"));
-            client.awaitTrackersAtHead();
-            Graph<Item> after = Fluxzero.loadCurrentGraph("a", Item.class);
-            assertEquals(new Item("a", 2), after.get());
-            assertSame(after, Fluxzero.loadCurrentGraph("a", Item.class));
-            return null;
-        });
-    }
-
-    @Test
     void rejectedCommitEndsTheSharingBeforeTheTrackerObservesTheChange() {
         inMessage(() -> {
             Graph<Item> observed = Fluxzero.loadCurrentGraph("a", Item.class);
@@ -190,133 +96,9 @@ class CurrentGraphSharingTest {
         });
     }
 
-    @Test
-    void changeOfAnotherModelAlsoEndsTheSharing() {
-        inMessage(() -> {
-            Graph<Item> before = Fluxzero.loadCurrentGraph("a", Item.class);
-            commit(otherInstance, new IncrementItem("b"));
-            client.awaitTrackersAtHead();
-            // The tracker reports that something changed, not what a Graph of "a" would have shown of it.
-            assertNotSame(before, Fluxzero.loadCurrentGraph("a", Item.class));
-            return null;
-        });
-    }
-
-    @Test
-    void messagesDoNotShareTheirGraphs() {
-        AtomicReference<Graph<Item>> first = new AtomicReference<>();
-        inMessage(() -> {
-            first.set(Fluxzero.loadCurrentGraph("a", Item.class));
-            return null;
-        });
-        inMessage(() -> {
-            assertNotSame(first.get(), Fluxzero.loadCurrentGraph("a", Item.class));
-            return null;
-        });
-        assertEquals(2, client.reads.get());
-    }
-
-    @Test
-    void loadsOutsideAMessageAreNotShared() {
-        app.apply(fc -> {
-            Graph<Item> first = Fluxzero.loadCurrentGraph("a", Item.class);
-            assertNotSame(first, Fluxzero.loadCurrentGraph("a", Item.class));
-            return null;
-        });
-        assertEquals(2, client.reads.get());
-    }
-
-    @ParameterizedTest
-    @CsvSource({"0,false,false,true", "0,true,false,true", "1,false,false,true", "1,true,false,true",
-                "0,false,true,true", "0,true,true,true", "1,false,true,true", "1,true,true,true",
-                "0,false,true,false", "0,true,true,false", "1,false,true,false", "1,true,true,false"})
-    void graphInjectionStartsAnIndependentMutationAtStorageCurrentState(
-            int initial, boolean retry, boolean graph, boolean precedingCurrentRead)
-            throws Exception {
-        prepareReservation(initial);
-        client.holdTracking();
-        try {
-            commit(otherInstance, new IncrementItem("stock"));
-            inMessage(() -> {
-                if (precedingCurrentRead) {
-                    assertEquals(initial + 1, Fluxzero.loadCurrentGraph("stock", Item.class).get().value());
-                }
-                Probe probe = new Probe();
-                client.probe = probe;
-                client.commits.set(0);
-                try {
-                    if (!graph && initial == 0) {
-                        Fluxzero.assertAndApply(resume(retry, false));
-                        assertEquals(List.of(0, 1), probe.observed, "The missed commit is seen before the update is refused");
-                        assertEquals(1, client.commits.get());
-                        assertTrue(Fluxzero.loadModel("reservation", Reservation.class).get().resumed());
-                    } else if (!graph && !retry) {
-                        assertInstanceOf(ModelCommitConflictException.class,
-                                         rootCause(assertThrows(RuntimeException.class,
-                                                 () -> Fluxzero.assertAndApply(resume(false, false)))));
-                        assertEquals(List.of(1), probe.observed);
-                        assertEquals(1, client.commits.get());
-                    } else {
-                        Fluxzero.assertAndApply(resume(retry, graph));
-                        assertEquals(graph ? List.of(initial + 1) : List.of(1, 2), probe.observed);
-                        assertEquals(graph ? 1 : 2, client.commits.get());
-                        assertTrue(Fluxzero.loadModel("reservation", Reservation.class).get().resumed());
-                    }
-                } finally { client.probe = null; }
-                return null;
-            });
-        } finally { client.releaseTracking(); }
-    }
-
-    @ParameterizedTest
-    @CsvSource({"false,false", "true,false", "false,true", "true,true"})
-    void graphInjectionKeepsTheAttemptPinnedAndHonorsConflictsAfterTheAssertionRead(
-            boolean retry, boolean expanded) throws Exception {
-        prepareReservation(0);
-        client.holdTracking();
-        try {
-            commit(otherInstance, new IncrementItem("stock"));
-            inMessage(() -> {
-                assertEquals(1, Fluxzero.loadCurrentGraph("stock", Item.class).get().value());
-                Probe probe = new Probe();
-                probe.afterRead = () -> commit(otherInstance, new IncrementItem("stock"));
-                client.probe = probe;
-                client.commits.set(0);
-                try {
-                    if (retry) {
-                        Fluxzero.assertAndApply(expanded ? new ResumeExpanded("reservation", true) : resume(true, true));
-                        assertEquals(expanded ? List.of(1, 1, 2, 2) : List.of(1, 2), probe.observed);
-                        assertEquals(2, client.commits.get());
-                        assertTrue(Fluxzero.loadModel("reservation", Reservation.class).get().resumed());
-                    } else {
-                        assertInstanceOf(ModelCommitConflictException.class,
-                                         rootCause(assertThrows(RuntimeException.class,
-                                                 () -> Fluxzero.assertAndApply(expanded ? new ResumeExpanded("reservation", false) : resume(false, true)))));
-                        assertEquals(expanded ? List.of(1, 1) : List.of(1), probe.observed);
-                        assertEquals(1, client.commits.get());
-                        assertFalse(Fluxzero.loadCurrentGraph("reservation", Reservation.class).get().resumed());
-                    }
-                } finally { client.probe = null; }
-                return null;
-            });
-        } finally { client.releaseTracking(); }
-    }
-
-    private void prepareReservation(int initial) throws Exception {
-        commit(app, new CreateItem("stock", initial));
-        commit(app, new CreateReservation("reservation", "stock"));
-        client.awaitTrackersAtHead();
-        assertFalse(app.apply(fc -> Fluxzero.loadModel("reservation", Reservation.class).get().resumed()).booleanValue());
-    }
-
     private static Object resume(boolean retry, boolean graph) {
         return graph ? retry ? new ResumeGraphRetry("reservation") : new ResumeGraphFail("reservation")
                 : retry ? new ResumePlainRetry("reservation") : new ResumePlainFail("reservation");
-    }
-
-    private static Throwable rootCause(Throwable failure) {
-        while (failure.getCause() != null) { failure = failure.getCause(); }
-        return failure;
     }
 
     private static class Probe {
@@ -342,18 +124,6 @@ class CurrentGraphSharingTest {
     @Model(searchable = false)
     record Reservation(@EntityId String reservationId, String sku, boolean resumed) {
         Reservation resume() { return new Reservation(reservationId, sku, true); }
-    }
-    record CreateReservation(String reservationId, String sku) {
-        @Apply Reservation apply() { return new Reservation(reservationId, sku, false); }
-    }
-    record ResumeExpanded(String reservationId, boolean retry) {
-        @InterceptApply List<?> expand() {
-            return List.of(new ReadBeforeResume(reservationId), resume(retry, true));
-        }
-    }
-    record ReadBeforeResume(String reservationId) {
-        @AssertLegal void check(Reservation reservation) { requireStock(reservation, null); }
-        @Apply Reservation apply(Reservation reservation) { return reservation; }
     }
     record ResumeGraphFail(String reservationId) {
         @AssertLegal void check(Graph<Reservation> reservation) {

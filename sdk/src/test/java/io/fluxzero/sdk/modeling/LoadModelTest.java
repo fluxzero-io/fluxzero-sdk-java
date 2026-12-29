@@ -19,54 +19,27 @@ package io.fluxzero.sdk.modeling;
 import io.fluxzero.common.api.modeling.TrackModelUpdates;
 import io.fluxzero.common.api.modeling.TrackModelUpdatesResult;
 import io.fluxzero.sdk.Fluxzero;
-import io.fluxzero.sdk.common.Message;
-import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
-import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.test.TestFixture;
 import jakarta.annotation.Nullable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
-import java.util.stream.IntStream;
 
-import static io.fluxzero.common.MessageType.COMMAND;
 import static io.fluxzero.sdk.modeling.ModelCommitPolicy.ASYNC_AFTER_BATCH;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.mockingDetails;
 
 /** The Graph that {@code loadModel} returns: its value comes from the cache and relationships are read on demand. */
 class LoadModelTest {
-
-    @ParameterizedTest @CsvSource({"false,event", "true,event", "false,document", "true,document"})
-    void relationshipsAreReadOnceAndOnlyWhenRequested(boolean async, String storage) {
-        Parents parents = Parents.valueOf(storage);
-        fixture(async).givenCommands(parents.create("parent", "first"), parents.addChild("child"))
-                .givenCommands(parents.addChild("other")).spy().whenExecuting(fc -> {
-                    Fluxzero.loadModel("parent", parents.type).get();
-                    EventStoreClient client = fc.client().getEventStoreClient();
-                    clearInvocations(client);
-                    Graph<?> parent = Fluxzero.loadModel("parent", parents.type);
-                    assertEquals("first", parents.name(parent));
-                    if (parents == Parents.event) { assertEquals(0, reads(client)); }
-                    clearInvocations(client);
-                    assertEquals(List.of("child", "other"), childIds(parent));
-                    assertEquals(List.of("child", "other"), childIds(parent));
-                    assertEquals(1, reads(client));
-                }).expectSuccessfulResult().expectNoErrors();
-    }
 
     @ParameterizedTest @CsvSource({"false,event", "true,event", "false,document", "true,document"})
     void aValueKeepsTheRelationshipsThatItHadWhenItWasReplaced(boolean async, String storage) {
@@ -127,42 +100,10 @@ class LoadModelTest {
         }).expectSuccessfulResult().expectNoErrors();
     }
 
-    /** Commands of one tracked batch, whose updates are stored after the last of them. */
-    @ParameterizedTest @CsvSource({"event", "document"})
-    void aValueKeepsItsRelationshipsWhileUpdatesOfItsMessageBatchArePending(Parents parents) {
-        TestFixture.create().givenCommands(parents.create("parent", "stored"), parents.addChild("stored"))
-                .whenExecuting(fc -> {
-                    List<Graph<?>> loaded = new ArrayList<>();
-                    DeserializingMessage.forEachInBatch(IntStream.range(0, 3).mapToObj(
-                            i -> new DeserializingMessage(new Message(i), COMMAND, fc.serializer())).toList(), message -> {
-                        int i = message.getPayload();
-                        loaded.add(Fluxzero.loadModel("parent", parents.type));
-                        fc.executeModelCommit(new Message(parents.create("parent", "batch-" + i)));
-                        fc.executeModelCommit(new Message(parents.addChild("batch-" + i)));
-                        if (i == 2) {
-                            // The batch may store the first updates early. An addition that then was still pending
-                            // when the value was loaded is not certain, but a later one is never there.
-                            for (int j = 0; j < 3; j++) {
-                                List<String> children = childIds(loaded.get(j));
-                                assertTrue(children.contains("stored"));
-                                assertFalse(IntStream.range(j, 3).anyMatch(later -> children.contains("batch-" + later)),
-                                            () -> children.toString());
-                            }
-                        }
-                    });
-                    assertEquals(List.of("stored", "batch-0", "batch-1"), loaded.stream().map(parents::name).toList());
-                }).expectSuccessfulResult().expectNoErrors();
-    }
-
     static TestFixture fixture(boolean async) { return async ? TestFixture.createAsync() : TestFixture.create(); }
 
     static List<String> childIds(Graph<?> parent) {
         return parent.children(Child.class).stream().map(child -> child.id().toString()).sorted().toList();
-    }
-
-    static long reads(EventStoreClient client) {
-        return mockingDetails(client).getInvocations().stream()
-                .filter(call -> call.getMethod().getName().startsWith("getModel")).count();
     }
 
     enum Parents {

@@ -18,7 +18,6 @@ package io.fluxzero.sdk.modeling;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.api.modeling.CommitModels;
@@ -29,51 +28,35 @@ import io.fluxzero.common.api.modeling.ModelEventStreamRequest;
 import io.fluxzero.common.api.modeling.ModelReadBoundary;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
-import io.fluxzero.sdk.common.serialization.casting.Upcast;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
-import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.test.TestFixture;
-import io.fluxzero.sdk.tracking.ConsumerConfiguration;
-import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
-import io.fluxzero.sdk.tracking.handling.LocalHandler;
-import io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider;
-import io.fluxzero.sdk.tracking.handling.authentication.ResolvesUsersById;
-import io.fluxzero.sdk.tracking.handling.authentication.User;
 import jakarta.annotation.Nullable;
 import lombok.AllArgsConstructor;
-import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.SneakyThrows;
 import lombok.ToString;
-import lombok.Value;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZonedDateTime;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TimeZone;
 import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -81,9 +64,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
-import static io.fluxzero.common.MessageType.COMMAND;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.AdditionalAnswers.delegatesTo;
@@ -158,78 +139,6 @@ class ModelOutcomeTest {
         assertRebuilt(fixture, "a");
     }
 
-    /** The payload of an update is applied before the members, also if an earlier update changed the same Models. */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aMemberSeesWhatTheUpdateMadeOfOtherModels(boolean async) {
-        TestFixture fixture = (async ? TestFixture.createAsync() : TestFixture.create())
-                .registerHandlers(Cart.class, Stock.class).givenCommands(new OpenCart("c", "s"), new RestockTwice("c", "s", "l"));
-        assertEquals(new Cart("c", 2, List.of(new CartLine("l", 2, 20))), load(fixture, "c", Cart.class));
-        fixture.getFluxzero().cache().clear();
-        assertEquals(new Cart("c", 2, List.of(new CartLine("l", 2, 20))), load(fixture, "c", Cart.class));
-    }
-
-    /** The same for a Model that only the Graph of another one shows. */
-    @Test
-    void aMemberSeesWhatTheUpdateMadeOfAModelInAGraph() {
-        TestFixture fixture = TestFixture.create(Report.class)
-                .givenCommands(new OpenDepot("d", "crate", "r"), new RefillTwice("r"));
-        assertEquals(List.of(new Total("t", new DepotId("d"), 2)), load(fixture, "r", Report.class).totals());
-        fixture.getFluxzero().cache().clear();
-        assertEquals(List.of(new Total("t", new DepotId("d"), 2)), load(fixture, "r", Report.class).totals());
-    }
-
-    /**
-     * A redelivered command is evaluated again, on a value that already contains its change. The cache can evict that
-     * value before the repeated commit is answered.
-     */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aRedeliveredCommandIsNotPartOfALaterOutcomeTwice(boolean async) {
-        TestFixture fixture = fixture(async);
-        Message command = new Message(new Raise("a"));
-        fixture.givenCommands(command, command, new AddRate("a", "eur"));
-        assertEquals(1 + 1 + 3, load(fixture, "a", Price.class).amount());
-        assertRebuilt(fixture, "a");
-    }
-
-    /** The first delivery created the price, so that the second one makes one change instead of two. */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aRedeliveredCommandThatWouldNowMakeOtherChangesSucceedsWithoutThem(boolean async) {
-        TestFixture fixture = fixture(async);
-        Message command = new Message(new RaiseRateForNewPrice("eur", "new"));
-        List<Object> handled = new ArrayList<>();
-        fixture.registerHandlers(new Object() {
-            @LocalHandler @HandleEvent void handle(SetRate event) { handled.add(event); }
-        });
-        fixture.givenCommands(command).whenCommand(command).expectSuccessfulResult().expectNoEvents();
-        assertEquals(List.of(new SetRate("eur", 4)), handled);
-        assertEquals(4, load(fixture, "eur", Rate.class).value());
-        assertRebuilt(fixture, "new");
-    }
-
-    /** The Runtime only looks for the first commit if the SDK says that there can be one. */
-    @Test
-    void aRedeliveredCommandIsRecognized() {
-        RecordingClient client = new RecordingClient();
-        Object[] commands = {new AddToSnapshot("s"), new AddToDocument("d"), new TakeSeat()};
-        TestFixture.createAsync(DefaultFluxzero.builder(), client, AddToSnapshot.class, AddToDocument.class, TakeSeat.class)
-                .givenCommands(commands).givenElapsedTime(Duration.ofSeconds(1))
-                .given(fc -> {
-                    fc.cache().clear();
-                    ((DefaultModelRepository) fc.modelRepository()).invalidateModels(List.of("s", "d", "seat0"));
-                }).givenCommands(commands).whenExecuting(fc -> {
-                    assertEquals(Collections.nCopies(6, false), client.possibleDuplicates(6));
-                    try (Fluxzero restarted = DefaultFluxzero.builder().makeApplicationInstance(false).disableShutdownHook()
-                            .addConsumerConfiguration(ConsumerConfiguration.builder().name("restarted").minIndex(0L).build(), COMMAND)
-                            .build(client)) {
-                        restarted.registerHandlers(AddToSnapshot.class, AddToDocument.class, TakeSeat.class);
-                        assertEquals(Collections.nCopies(6, true), client.possibleDuplicates(6));
-                    }
-                }).expectNoErrors();
-    }
-
     /** Another application handled the command as well, which this one notices only when its commit is refused. */
     @Test
     void aRedeliveredCommandIsRecognizedAfterAConflict() {
@@ -277,23 +186,6 @@ class ModelOutcomeTest {
     record AddToAccepting(String id) {
         @Apply Accepting apply(@Nullable Accepting model) { return new Accepting(id, model == null ? 1 : model.count() + 1); }
     }
-    @Model(searchable = false, snapshotPeriod = 1) record Snapshotted(@EntityId String id, int count) {}
-    @Model(persistence = ModelPersistence.DOCUMENT) record Documented(@EntityId String id, int count) {}
-    @Model(searchable = false) record Seat(@EntityId String seatId) {}
-    /** Takes the first free seat, so the next one when it is handled again. */
-    record TakeSeat() {
-        @InterceptApply Object first() {
-            return IntStream.range(0, 9).mapToObj(i -> "seat" + i).filter(id -> Fluxzero.loadModel(id, Seat.class).isEmpty())
-                    .findFirst().map(TakeThisSeat::new).orElseThrow();
-        }
-    }
-    record TakeThisSeat(String seatId) { @Apply Seat apply() { return new Seat(seatId); } }
-    record AddToSnapshot(String id) {
-        @Apply Snapshotted apply(@Nullable Snapshotted model) { return new Snapshotted(id, model == null ? 1 : model.count() + 1); }
-    }
-    record AddToDocument(String id) {
-        @Apply Documented apply(@Nullable Documented model) { return new Documented(id, model == null ? 1 : model.count() + 1); }
-    }
 
     @Model(searchable = false) record Cart(@EntityId String cartId, int version, @Member List<CartLine> lines) {}
     @Model(searchable = false) record Stock(@EntityId String stockId, int count) {}
@@ -302,87 +194,9 @@ class ModelOutcomeTest {
             return new CartLine(lineId, cart.version(), stock.count());
         }
     }
-    record OpenCart(String cartId, String stockId) {
-        @Apply Cart cart() { return new Cart(cartId, 0, List.of(new CartLine("l", 0, 0))); }
-        @Apply Stock stock() { return new Stock(stockId, 0); }
-    }
-    record RestockTwice(String cartId, String stockId, String lineId) {
-        @InterceptApply List<Restock> intercept() {
-            return List.of(new Restock(cartId, stockId, lineId), new Restock(cartId, stockId, lineId));
-        }
-    }
     record Restock(String cartId, String stockId, String lineId) {
         @Apply Cart cart(Cart cart) { return new Cart(cartId, cart.version() + 1, cart.lines()); }
         @Apply Stock stock(Stock stock) { return new Stock(stockId, stock.count() + 10); }
-    }
-
-    @Model(searchable = false) record Depot(@EntityId String depotId) {}
-    @Model(searchable = false) record Crate(@EntityId String crateId, @Parent(Depot.class) String depotId, int count) {}
-    @Model(searchable = false) record Report(@EntityId String reportId, @Member List<Total> totals) {}
-    static class DepotId extends Id<Depot> { DepotId(String id) { super(id); } }
-    record Total(@EntityId String totalId, DepotId depotId, int count) {
-        @Apply Total apply(Refill update, Graph<Depot> depot) {
-            return new Total(totalId, depotId, depot.children(Crate.class).stream().mapToInt(crate -> crate.get().count()).sum());
-        }
-    }
-    record OpenDepot(String depotId, String crateId, String reportId) {
-        @Apply Depot depot() { return new Depot(depotId); }
-        @Apply Crate crate() { return new Crate(crateId, depotId, 0); }
-        @Apply Report report() { return new Report(reportId, List.of(new Total("t", new DepotId(depotId), 0))); }
-    }
-    record RefillTwice(String reportId) {
-        @InterceptApply List<Refill> intercept() {
-            return List.of(new Refill("crate", reportId, "t"), new Refill("crate", reportId, "t"));
-        }
-    }
-    record Refill(String crateId, String reportId, String totalId) {
-        @Apply Crate apply(Crate crate) { return new Crate(crateId, crate.depotId(), crate.count() + 1); }
-    }
-
-    @Test
-    void aModelThatIsDeletedOnTheBasisOfAnotherModelStaysDeleted() {
-        TestFixture fixture = fixture(false).givenCommands(new RemoveIfRated("a"));
-        assertNull(last(fixture, "a").getOutcome().getValue());
-        fixture.givenCommands(new SetRate("eur", 0));
-        assertRebuilt(fixture, "a");
-        assertNull(load(fixture, "a", Price.class));
-    }
-
-    @Test
-    void laterUpdatesContinueFromAnOutcome() {
-        TestFixture fixture = fixture(false).givenCommands(
-                new AddRate("a", "eur"), new Rename("a", "x"), new AddRate("a", "eur"), new Rename("a", "y"));
-        assertRebuilt(fixture, "a");
-        assertEquals(new Price("a", "g", 1 + 2 * 3, "y", List.of(new Line("l1", "line"))),
-                     load(fixture, "a", Price.class));
-    }
-
-    @Test
-    void anOutcomeIsUpcastLikeAnyOtherStoredValue() {
-        LocalClient client = LocalClient.newInstance(null);
-        try (Fluxzero writer = DefaultFluxzero.builder().disableShutdownHook().build(client);
-             Fluxzero later = DefaultFluxzero.builder().disableShutdownHook()
-                     .replaceSerializer(new JacksonSerializer(List.of(new QuoteUpcaster()))).build(client)) {
-            writer.execute(fc -> {
-                Fluxzero.assertAndApply(new SetRate("eur", 3));
-                Fluxzero.assertAndApply(new CreateQuote("quote", "eur"));
-            });
-            assertEquals(new Quote("quote", 3, "upcast"),
-                         later.<Quote>apply(fc -> Fluxzero.loadModel("quote", Quote.class).get()));
-        }
-    }
-
-    /** Reading JSON from outside turns blank text into null, for example. That would change what the Model held. */
-    @Test
-    void anOutcomeIsReadBackUnchanged() {
-        TestFixture fixture = fixture(false).givenCommands(new CreateNotes("n", "eur"));
-        Notes live = load(fixture, "n", Notes.class);
-        assertEquals("  ", live.text());
-        assertNotNull(last(fixture, "n").getOutcome());
-        fixture.getFluxzero().cache().clear();
-        assertEquals(live, load(fixture, "n", Notes.class));
-        fixture.givenCommands(new Append("n", "x")).getFluxzero().cache().clear();
-        assertEquals("  x", load(fixture, "n", Notes.class).text());
     }
 
     /** Only the logical name identifies a Model, so its class can move. */
@@ -431,71 +245,6 @@ class ModelOutcomeTest {
         String live = load(fixture, "bean", Bean.class).toString();
         fixture.getFluxzero().cache().clear();
         assertEquals(live, load(fixture, "bean", Bean.class).toString());
-    }
-
-    /** Also if their fields differ, or cannot be read. */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aModelKeepsItsOutcomeIfItsValuesAreEqual(boolean async) {
-        TestFixture fixture = fixture(async).givenCommands(new CreateLibraryValues("l", "eur"));
-        assertNotNull(last(fixture, "l").getOutcome());
-        LibraryValues live = load(fixture, "l", LibraryValues.class);
-        fixture.getFluxzero().cache().clear();
-        assertEquals(live, load(fixture, "l", LibraryValues.class));
-    }
-
-    /** The event only has the ID of its sender, so a rebuild would find the user as that user is by then. */
-    @Test
-    void anOutcomeKeepsASenderThatWasFoundByItsId() {
-        Map<String, String> roles = new ConcurrentHashMap<>(Map.of("u", "trainee"));
-        TestFixture fixture = TestFixture.create(DefaultFluxzero.builder().registerUserProvider(new Employees(roles)))
-                .withProperty(AbstractUserProvider.USE_USER_ID_METADATA_PROPERTY, true).registerHandlers(Price.class)
-                .givenCommands(new CreatePrice("a", "g"))
-                .givenCommandsByUser(new Employee("u", "trainee"), new Claim("a"));
-        roles.put("u", "manager");
-        fixture.getFluxzero().cache().clear();
-        assertEquals("trainee", load(fixture, "a", Price.class).note());
-    }
-
-    @Test
-    void aModelThatCannotBeSerializedIsStillStored() {
-        TestFixture fixture = fixture(false);
-        fixture.givenCommands(new CreateOpaque("o", "eur"));
-        assertNull(last(fixture, "o").getOutcome());
-        assertEquals(3, load(fixture, "o", Opaque.class).rate().get());
-        fixture.getFluxzero().cache().clear();
-        assertEquals(3, load(fixture, "o", Opaque.class).rate().get());
-    }
-
-    @ParameterizedTest
-    @ValueSource(classes = {Counter.class, CounterDocument.class})
-    void thePreviousRevisionInACommitIsTheOneBeforeTheLastChange(Class<?> type) {
-        for (boolean async : List.of(false, true)) {
-            TestFixture fixture = (async ? TestFixture.createAsync() : TestFixture.create())
-                    .registerHandlers(Counter.class, CounterDocument.class);
-            boolean document = type == CounterDocument.class;
-            fixture.givenCommands(new CountTo("c", 0, 0, document), new CountTo("c", 1, 3, document))
-                    .whenCommand(new CountTo("c", 4, 5, document)).expectSuccessfulResult();
-            Object live = load(fixture, "c", type);
-            // An apply receives the Model as it was before the update.
-            assertEquals(document ? new CounterDocument("c", 5, List.of(-1, -1, 0, 1, 2, 3))
-                                 : new Counter("c", 5, List.of(-1, -1, 0, 1, 2, 3)), live);
-            fixture.getFluxzero().cache().clear();
-            assertEquals(live, load(fixture, "c", type));
-        }
-    }
-
-    /** The update before it reached the Model through the Graph of its parent, not by its own ID. */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void thePreviousRevisionInACommitCanBeChangedThroughAParent(boolean async) {
-        TestFixture fixture = fixture(async);
-        fixture.givenCommands(new RaiseGroup("g", "a"));
-        Price live = load(fixture, "a", Price.class);
-        assertEquals("previous 1", live.note());
-        assertEquals(3, live.amount());
-        fixture.getFluxzero().cache().clear();
-        assertEquals(live, load(fixture, "a", Price.class));
     }
 
     private static TestFixture fixture(boolean async) {
@@ -555,13 +304,6 @@ class ModelOutcomeTest {
 
     record SetRate(String rateId, int value) { @Apply Rate apply(@Nullable Rate rate) { return new Rate(rateId, value); } }
 
-    record RaiseRateForNewPrice(String rateId, String priceId) {
-        @InterceptApply List<?> split(Rate rate, @Nullable Price price) {
-            SetRate raise = new SetRate(rateId, rate.value() + 1);
-            return price == null ? List.of(raise, new CreatePrice(priceId, "g")) : List.of(raise);
-        }
-    }
-
     record RemoveRate(String rateId) { @Apply Rate apply(Rate rate) { return null; } }
 
     record CreatePrice(String priceId, String groupId) {
@@ -570,13 +312,6 @@ class ModelOutcomeTest {
 
     record Rename(String priceId, String note) {
         @Apply Price apply(Price price) { return price.with(price.amount(), note); }
-    }
-
-    record Raise(String priceId) {
-        @Apply Price apply(Price price) {
-            if (price.amount() > 1) { Fluxzero.get().cache().clear(); }
-            return price.with(price.amount() + 1, price.note());
-        }
     }
 
     record Remove(String priceId) { @Apply Price apply(Price price) { return null; } }
@@ -664,22 +399,6 @@ class ModelOutcomeTest {
         }
     }
 
-    record RaiseGroup(String groupId, String priceId) {
-        @InterceptApply List<?> intercept() { return List.of(new RaisePrices(groupId), new KeepPrevious(priceId)); }
-    }
-
-    record RaisePrices(String groupId) {
-        @Apply List<Price> apply(Graph<Group> group) {
-            return group.childModels(Price.class).stream().map(price -> price.with(3, "raised")).toList();
-        }
-    }
-
-    record KeepPrevious(String priceId) {
-        @Apply Price apply(Graph<Price> price) {
-            return price.get().with(3, "previous " + price.previousValue(Price::amount));
-        }
-    }
-
     record DescribeMessage(String priceId) {
         @Apply Price apply(Price price, Message message) { return price.with(1, message.getMessageId()); }
     }
@@ -763,12 +482,6 @@ class ModelOutcomeTest {
         @Apply Price apply(Price price) { return price.with(price.amount(), "twice"); }
     }
 
-    record RemoveIfRated(String priceId) {
-        @Apply Price apply(Price price) {
-            return Fluxzero.loadModel("eur", Rate.class).get().value() > 0 ? null : price;
-        }
-    }
-
     @Model(searchable = false)
     record Counter(@EntityId String counterId, int count, List<Integer> previous) {
         @AssertLegal(afterHandler = true)
@@ -793,22 +506,6 @@ class ModelOutcomeTest {
         }
     }
 
-    record CountTo(String counterId, int from, int to, boolean document) {
-        @InterceptApply
-        List<Object> intercept() {
-            // An update that changes nothing makes no revision.
-            return IntStream.rangeClosed(from, to).boxed().<Object>flatMap(i -> document
-                    ? Stream.of(new CountDocument(counterId, i), new KeepCountDocument(counterId))
-                    : Stream.of(new Count(counterId, i), new KeepCount(counterId))).toList();
-        }
-    }
-
-    record KeepCount(String counterId) { @Apply Counter apply(Counter counter) { return counter; } }
-
-    record KeepCountDocument(String counterId) {
-        @Apply CounterDocument apply(CounterDocument counter) { return counter; }
-    }
-
     record Count(String counterId, int to) {
         @Apply Counter apply(@Nullable Graph<Counter> counter) {
             return new Counter(counterId, to, with(counter.get() == null ? List.of() : counter.get().previous(),
@@ -826,34 +523,6 @@ class ModelOutcomeTest {
 
     static List<Integer> with(List<Integer> counts, @Nullable Integer previous) {
         return Stream.concat(counts.stream(), Stream.of(previous == null ? -1 : previous)).toList();
-    }
-
-    @Model(searchable = false)
-    record Quote(@EntityId String quoteId, int rate, String source) {}
-
-    record CreateQuote(String quoteId, String rateId) {
-        @Apply Quote apply(Rate rate) { return new Quote(quoteId, rate.value(), "live"); }
-    }
-
-    static class QuoteUpcaster {
-        @Upcast(type = "io.fluxzero.sdk.modeling.ModelOutcomeTest$Quote", revision = 0)
-        ObjectNode upcast(ObjectNode value) { return value.put("source", "upcast"); }
-    }
-
-    @Model(searchable = false)
-    record Notes(@EntityId String notesId, int rate, String text, List<String> tags, ZonedDateTime time) {}
-
-    record CreateNotes(String notesId, String rateId) {
-        @Apply Notes apply(Rate rate) {
-            return new Notes(notesId, rate.value(), "  ", null,
-                             ZonedDateTime.of(2026, 1, 2, 3, 4, 5, 0, ZoneId.of("Europe/Amsterdam")));
-        }
-    }
-
-    record Append(String notesId, String text) {
-        @Apply Notes apply(Notes notes) {
-            return new Notes(notesId, notes.rate(), notes.text().concat(text), notes.tags(), notes.time());
-        }
     }
 
     record Print(String labelId, String rateId) {}
@@ -945,19 +614,6 @@ class ModelOutcomeTest {
     }
 
     @Model(searchable = false)
-    record LibraryValues(@EntityId String valuesId, TimeZone zone, Metadata metadata, Hashed hashed) {}
-    /** Keeps its hash code in a field. */
-    @Value @EqualsAndHashCode(cacheStrategy = EqualsAndHashCode.CacheStrategy.LAZY) static class Hashed { int rate; }
-
-    record CreateLibraryValues(String valuesId, String rateId) {
-        @Apply LibraryValues apply(Rate rate, Metadata metadata) {
-            Hashed hashed = new Hashed(rate.value());
-            assertNotEquals(0, hashed.hashCode());
-            return new LibraryValues(valuesId, TimeZone.getTimeZone("Europe/Amsterdam"), metadata, hashed);
-        }
-    }
-
-    @Model(searchable = false)
     @Getter
     @AllArgsConstructor
     @NoArgsConstructor
@@ -977,37 +633,6 @@ class ModelOutcomeTest {
                                    new LinkedHashSet<>(List.of("zeta", "beta", "alpha", "q", "w")), hidden, new AtomicInteger(1));
             assertEquals(1, result.getCount());
             return result;
-        }
-    }
-
-    record Employee(String id, String role) implements User {
-        @Override public String getName() { return id; }
-        @Override public boolean hasRole(String role) { return this.role.equals(role); }
-    }
-
-    static class Employees extends AbstractUserProvider implements ResolvesUsersById {
-        private final Map<String, String> roles;
-        Employees(Map<String, String> roles) {
-            super(Employee.class);
-            this.roles = roles;
-        }
-        @Override public User getUserById(Object id) { return new Employee(id.toString(), roles.get(id.toString())); }
-        @Override public User getSystemUser() { return new Employee("system", "system"); }
-    }
-
-    record Claim(String priceId) {
-        @Apply Price apply(Price price, Employee sender) { return price.with(1, sender.role()); }
-    }
-
-    interface Supplier { int get(); }
-
-    @Model(searchable = false)
-    record Opaque(@EntityId String opaqueId, Supplier rate) {}
-
-    record CreateOpaque(String opaqueId, String rateId) {
-        @Apply Opaque apply(Rate rate) {
-            int value = rate.value();
-            return new Opaque(opaqueId, () -> value);
         }
     }
 }

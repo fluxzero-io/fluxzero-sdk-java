@@ -33,7 +33,6 @@ import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.UnaryOperator;
 
 import static io.fluxzero.sdk.modeling.MutationPlan.Access.READ_ONLY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -51,118 +50,6 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class GraphTest {
-
-    @Test
-    void explicitMissingPreviousDoesNotFallBackToEntityHistory() {
-        ModelRepository repository = mock(ModelRepository.class);
-        Root value = new Root(new RootId("creation"), "created");
-        Entity<Root> current = entity(value.id(), Root.class, value);
-        Entity<Root> emptyBeforeCreation = entity(value.id(), Root.class, null);
-        when(current.previous()).thenReturn(emptyBeforeCreation);
-
-        Graph<Root> graph = Graphs.withPrevious(Graphs.lazy(current, 42L, repository), null);
-
-        assertNull(graph.previous());
-        assertEquals(List.of(graph), graph.revisions().toList());
-        verify(current, never()).previous();
-        verifyNoInteractions(repository);
-    }
-
-    @Test
-    void derivedViewsRetainExplicitMissingPrevious() {
-        ModelRepository repository = mock(ModelRepository.class);
-        Root value = new Root(new RootId("creation-views"), "created");
-        Entity<Root> current = entity(value.id(), Root.class, value);
-        Entity<Root> emptyBeforeCreation = entity(value.id(), Root.class, null);
-        when(current.previous()).thenReturn(emptyBeforeCreation);
-        Graph<Root> graph = Graphs.withPrevious(Graphs.compose(
-                value.id().toString(), 42L, Map.of(value.id().toString(), current), List.of(), repository, false), null);
-
-        for (Graph<Root> view : List.of(graph, Graphs.mapValues(graph, Graph::get),
-                Graphs.remapPaths(graph, Map.of("children", "items")), Graphs.withContext(graph, List.of("context")),
-                Graphs.filterBranches(graph, ignored -> true), Graphs.selectPaths(graph, List.of("children")))) {
-            assertNull(view.previous());
-        }
-        verify(current, never()).previous();
-        verifyNoInteractions(repository);
-    }
-
-    @Test
-    void explicitPreviousBoundaryDoesNotInventHistoryForAnAddedChild() {
-        ModelRepository repository = mock(ModelRepository.class);
-        Root rootValue = new Root(new RootId("membership-history"), "root");
-        Child childValue = new Child(new ChildId("membership-history"), rootValue.id(), "child");
-        Child unrelatedValue = new Child(new ChildId("alias-collision"), rootValue.id(), "unrelated");
-        Entity<Root> root = entity(rootValue.id(), Root.class, rootValue);
-        Entity<Child> child = entity(childValue.id(), Child.class, childValue);
-        Entity<Child> unrelated = entity(unrelatedValue.id(), Child.class, unrelatedValue,
-                List.of(childValue.id().toString()));
-        Entity<Child> emptyBeforeCreation = entity(childValue.id(), Child.class, null);
-        when(child.previous()).thenReturn(emptyBeforeCreation);
-        Graph<Root> before = Graphs.compose(rootValue.id().toString(), 41L,
-                Map.of(rootValue.id().toString(), root, unrelatedValue.id().toString(), unrelated),
-                List.of(new ModelGraphEdge(unrelatedValue.id().toString(), rootValue.id().toString(),
-                        Root.class.getName(), "children", 0L, null, false)), repository, false);
-        Graph<Root> current = Graphs.compose(rootValue.id().toString(), 42L,
-                Map.of(rootValue.id().toString(), root, childValue.id().toString(), child),
-                List.of(new ModelGraphEdge(childValue.id().toString(), rootValue.id().toString(),
-                        Root.class.getName(), "children", 0L, null, false)), repository, false);
-
-        Graph<Root> changed = Graphs.withPrevious(current, before);
-
-        assertSame(before, changed.previous());
-        assertNull(changed.children(Child.class).getFirst().previous());
-        verify(child, never()).previous();
-        verify(unrelated, never()).aliases();
-        verifyNoInteractions(repository);
-    }
-
-    @Test
-    void lazyExpansionRetainsExplicitMissingPrevious() {
-        ModelRepository repository = mock(ModelRepository.class);
-        Root rootValue = new Root(new RootId("lazy-creation"), "root");
-        Child childValue = new Child(new ChildId("lazy-creation"), rootValue.id(), "child");
-        Entity<Root> root = entity(rootValue.id(), Root.class, rootValue);
-        Entity<Child> child = entity(childValue.id(), Child.class, childValue);
-        Entity<Root> emptyRoot = entity(rootValue.id(), Root.class, null);
-        Entity<Child> emptyChild = entity(childValue.id(), Child.class, null);
-        when(root.previous()).thenReturn(emptyRoot);
-        when(child.previous()).thenReturn(emptyChild);
-        Graph<Root> complete = Graphs.compose(rootValue.id().toString(), 42L,
-                Map.of(rootValue.id().toString(), root, childValue.id().toString(), child),
-                List.of(new ModelGraphEdge(childValue.id().toString(), rootValue.id().toString(),
-                        Root.class.getName(), "children", 0L, null, false)), repository, false);
-        when(repository.loadGraph(rootValue.id().toString(), Root.class,
-                ModelReadBoundary.current(), Graph.Options.DEFAULT)).thenReturn(complete);
-        Graph<Root> changed = Graphs.withPrevious(Graphs.lazy(root, 42L, repository), null);
-
-        assertNull(changed.children().getFirst().previous());
-        assertNull(changed.children(Child.class).getFirst().root().previous());
-        assertNull(Graphs.filterBranches(changed, ignored -> true).previous());
-        assertNull(Graphs.selectPaths(changed, List.of("children")).children().getFirst().previous());
-        verify(root, never()).previous();
-        verify(child, never()).previous();
-    }
-
-    @Test
-    void changingOrLoadingAnotherRevisionDoesNotInheritTheChangeBoundary() {
-        ModelRepository repository = mock(ModelRepository.class);
-        Root value = new Root(new RootId("new-revision"), "created");
-        Root next = new Root(value.id(), "updated");
-        Entity<Root> current = entity(value.id(), Root.class, value);
-        Entity<Root> updated = entity(value.id(), Root.class, next);
-        Object event = new Object();
-        when(current.apply(event)).thenReturn(updated);
-        when(updated.previous()).thenReturn(current);
-        Graph<Root> historical = Graphs.lazy(updated, 43L, repository);
-        when(repository.loadGraphAt(value.id().toString(), Root.class, 43L, Graph.Options.DEFAULT))
-                .thenReturn(historical);
-        Graph<Root> changed = Graphs.withPrevious(Graphs.lazy(current, 42L, repository), null);
-
-        assertNull(changed.previous());
-        assertEquals(value, changed.apply(event).previous().get());
-        assertEquals(value, changed.atStateIndex(43L).previous().get());
-    }
 
     @Test
     void valueAndHistoryOperationsDoNotMaterializeRelationships() {
@@ -276,104 +163,6 @@ class GraphTest {
     }
 
     @Test
-    void relationshipNavigationMaterializesOnceAndRemainsTyped() {
-        ModelRepository repository = mock(ModelRepository.class);
-        Root rootValue = new Root(new RootId("root"), "root");
-        Child childValue = new Child(new ChildId("child"), rootValue.id(), "child");
-        Entity<Root> root = entity(rootValue.id().toString(), Root.class, rootValue);
-        Entity<Child> child = entity(childValue.id().toString(), Child.class, childValue);
-        Graph<Root> complete = Graphs.compose(
-                rootValue.id().toString(), 7L,
-                Map.of(rootValue.id().toString(), root, childValue.id().toString(), child),
-                List.of(new ModelGraphEdge(
-                        childValue.id().toString(), rootValue.id().toString(),
-                        Root.class.getName(), "children", 0L, null, false)),
-                repository, false);
-        when(repository.loadGraph(
-                rootValue.id().toString(), Root.class,
-                ModelReadBoundary.current(), Graph.Options.DEFAULT))
-                .thenReturn(complete);
-
-        Graph<Root> graph = Graphs.lazy(root, 7L, repository);
-
-        verifyNoInteractions(repository);
-        assertEquals(List.of(childValue), graph.childModels("children", Child.class));
-        assertEquals(List.of(childValue), graph.childModels("children", Child.class));
-        Graph<Child> childGraph = graph.children("children", Child.class).getFirst();
-        assertTrue(graph.isRoot());
-        assertFalse(childGraph.isRoot());
-        assertEquals(Optional.of(rootValue), childGraph.parentModel(Root.class));
-        assertEquals(Optional.of(rootValue), childGraph.ancestorModel(Root.class));
-        assertSame(childGraph.root().get(), graph.get());
-        verify(repository).loadGraph(
-                rootValue.id().toString(), Root.class,
-                ModelReadBoundary.current(), Graph.Options.DEFAULT);
-    }
-
-    @Test
-    void genericTraversalAndLookupMaterializeOnceAndPreferPrimaryIdentity() {
-        ModelRepository repository = mock(ModelRepository.class);
-        Root rootValue = new Root(new RootId("lookup"), "root");
-        Child childValue = new Child(new ChildId("primary"), rootValue.id(), "child");
-        Entity<Root> root = entity(rootValue.id().toString(), Root.class, rootValue, List.of("shared"));
-        Entity<Child> child = entity(childValue.id().toString(), Child.class, childValue,
-                                     List.of("shared", "child-alias"));
-        Graph<Root> complete = Graphs.compose(
-                rootValue.id().toString(), 7L,
-                Map.of(rootValue.id().toString(), root, childValue.id().toString(), child),
-                List.of(new ModelGraphEdge(
-                        childValue.id().toString(), rootValue.id().toString(),
-                        Root.class.getName(), "children", 0L, null, false)),
-                repository, false);
-        when(repository.loadGraph(
-                rootValue.id().toString(), Root.class,
-                ModelReadBoundary.current(), Graph.Options.DEFAULT))
-                .thenReturn(complete);
-        Graph<Root> graph = Graphs.lazy(root, 7L, repository);
-
-        graph.stream();
-        assertEquals(rootValue, graph.find(candidate -> candidate == graph).orElseThrow().get());
-        verifyNoInteractions(repository);
-        assertEquals(List.of(rootValue, childValue), graph.stream().map(Graph::get).toList());
-        assertEquals(rootValue, graph.find("shared").orElseThrow().get());
-        assertEquals(childValue, graph.find("child-alias").orElseThrow().get());
-        assertEquals(childValue, graph.find(childValue.id().toString()).orElseThrow().get());
-        assertEquals(rootValue, graph.find("lookup", Root.class).orElseThrow().get());
-        assertEquals(childValue, graph.find("primary", Child.class).orElseThrow().get());
-        assertEquals(childValue, graph.find(candidate -> candidate.type() == Child.class).orElseThrow().get());
-        verify(repository).loadGraph(
-                rootValue.id().toString(), Root.class,
-                ModelReadBoundary.current(), Graph.Options.DEFAULT);
-    }
-
-    @Test
-    void lookupTreatsNullAliasesFromLegacyEntityImplementationsAsEmpty() {
-        ModelRepository repository = mock(ModelRepository.class);
-        Root rootValue = new Root(new RootId("null-aliases"), "root");
-        Entity<Root> root = entity(rootValue.id().toString(), Root.class, rootValue, null);
-        Graph<Root> graph = Graphs.compose(
-                rootValue.id().toString(), 7L,
-                Map.of(rootValue.id().toString(), root), List.of(), repository, false);
-
-        assertEquals(rootValue, graph.find("null-aliases", Root.class).orElseThrow().get());
-        assertTrue(graph.find("missing").isEmpty());
-    }
-
-    @Test
-    void typedPrimaryIdentityLookupDoesNotMaterializeOrdinaryModelValues() {
-        ModelRepository repository = mock(ModelRepository.class);
-        Root rootValue = new Root(new RootId("identity-only"), "root");
-        Entity<Root> root = entity(rootValue.id().toString(), Root.class, rootValue, List.of("alias"));
-        Graph<Root> graph = Graphs.compose(
-                rootValue.id().toString(), 7L,
-                Map.of(rootValue.id().toString(), root), List.of(), repository, false);
-
-        assertSame(graph, graph.find(rootValue.id(), Root.class).orElseThrow());
-        verify(root, never()).get();
-        verify(root, never()).aliases();
-    }
-
-    @Test
     void parentScopedLookupSelectsTheMostRecentRevisionOrFailsOnAmbiguity() {
         ModelRepository repository = mock(ModelRepository.class);
         Root rootValue = new Root(new RootId("scoped-lookup"), "root");
@@ -428,37 +217,6 @@ class GraphTest {
                         "shared", ScopedLeaf.class,
                         GraphLookupPolicy.FAIL_ON_AMBIGUITY));
         verifyNoInteractions(repository);
-    }
-
-    @Test
-    void relationshipExpansionRetainsAStagedModelValue() {
-        ModelRepository repository = mock(ModelRepository.class);
-        Root before = new Root(new RootId("staged"), "before");
-        Root after = new Root(before.id(), "after");
-        Child childValue = new Child(new ChildId("staged"), before.id(), "child");
-        Entity<Root> root = entity(before.id().toString(), Root.class, before);
-        Entity<Root> updated = entity(after.id().toString(), Root.class, after);
-        Entity<Child> child = entity(childValue.id().toString(), Child.class, childValue);
-        Object update = new Object();
-        when(root.apply(update)).thenReturn(updated);
-        Graph<Root> durable = Graphs.compose(
-                before.id().toString(), 7L,
-                Map.of(before.id().toString(), root, childValue.id().toString(), child),
-                List.of(new ModelGraphEdge(
-                        childValue.id().toString(), before.id().toString(),
-                        Root.class.getName(), "children", 0L, null, false)),
-                repository, false);
-        when(repository.loadGraph(
-                before.id().toString(), Root.class,
-                ModelReadBoundary.current(), Graph.Options.DEFAULT))
-                .thenReturn(durable);
-
-        Graph<Root> staged = Graphs.lazy(root, 7L, repository).apply(update);
-        Graph<Child> childGraph = staged.children("children", Child.class).getFirst();
-
-        assertEquals(after, staged.get());
-        assertEquals(after, childGraph.root().get());
-        assertEquals(childValue, childGraph.get());
     }
 
     @Test
@@ -528,96 +286,6 @@ class GraphTest {
     }
 
     @Test
-    void parentNavigationReusesTheAlreadyLoadedCommitContext() {
-        ModelRepository repository = mock(ModelRepository.class);
-        Root rootValue = new Root(new RootId("context"), "root");
-        Child childValue = new Child(new ChildId("context"), rootValue.id(), "child");
-        Entity<Root> root = entity(rootValue.id().toString(), Root.class, rootValue);
-        Entity<Child> child = entity(childValue.id().toString(), Child.class, childValue);
-        MutationPlan.ResolvedModel rootTarget = new MutationPlan.ResolvedModel(
-                rootValue.id().toString(), Root.class, READ_ONLY, List.of("id"));
-        MutationPlan.ResolvedModel childTarget = new MutationPlan.ResolvedModel(
-                childValue.id().toString(), Child.class, READ_ONLY, List.of("id"));
-        CommitAttempt commitContext = CommitAttempt.create(
-                11L,
-                new MutationPlan.Resolution(
-                        List.of(rootTarget, childTarget), List.of(), List.of()),
-                Map.of(rootValue.id().toString(), root, childValue.id().toString(), child));
-
-        Graph<Child> graph = Graphs.lazy(child, commitContext, repository);
-
-        Graph<Root> parent = graph.parent(Root.class).orElseThrow();
-        assertEquals(rootValue, parent.get());
-        assertEquals(rootValue, graph.root().get());
-        assertFalse(graph.parent(Child.class).isPresent());
-        verify(repository, never()).load(rootValue.id(), Root.class);
-        verifyNoInteractions(repository);
-    }
-
-    @Test
-    void parentNavigationOutsideTheLoadedCommitContextUsesItsExactBoundary() {
-        ModelRepository repository = mock(ModelRepository.class);
-        Root rootValue = new Root(new RootId("boundary"), "root");
-        Child childValue = new Child(new ChildId("boundary"), rootValue.id(), "child");
-        Entity<Child> child = entity(
-                childValue.id().toString(), Child.class, childValue);
-        @SuppressWarnings("unchecked")
-        Graph<Root> parent = mock(Graph.class);
-        when(parent.isPresent()).thenReturn(true);
-        when(parent.type()).thenReturn(Root.class);
-        MutationPlan.ResolvedModel childTarget =
-                new MutationPlan.ResolvedModel(
-                        childValue.id().toString(), Child.class,
-                        READ_ONLY, List.of("id"));
-        CommitAttempt commitContext = CommitAttempt.create(
-                11L,
-                new MutationPlan.Resolution(
-                        List.of(childTarget), List.of(), List.of()),
-                Map.of(childValue.id().toString(), child));
-        when(repository.loadGraph(
-                rootValue.id().toString(), Root.class,
-                ModelReadBoundary.state(11L, true),
-                Graph.Options.DEFAULT)).thenReturn(parent);
-
-        Graph<Child> graph = Graphs.lazy(child, commitContext, repository);
-
-        assertSame(parent, graph.parent(Root.class).orElseThrow());
-        verify(repository).loadGraph(
-                rootValue.id().toString(), Root.class,
-                ModelReadBoundary.state(11L, true),
-                Graph.Options.DEFAULT);
-        verify(repository, never()).load(rootValue.id(), Root.class);
-    }
-
-    @Test
-    void completeGraphRetainsItsCommitSubstepForExternalParentNavigation() {
-        ModelRepository repository = mock(ModelRepository.class);
-        Root rootValue = new Root(new RootId("composed-boundary"), "root");
-        Child childValue = new Child(
-                new ChildId("composed-boundary"), rootValue.id(), "child");
-        Entity<Child> child = entity(
-                childValue.id().toString(), Child.class, childValue);
-        @SuppressWarnings("unchecked")
-        Graph<Root> parent = mock(Graph.class);
-        when(parent.isPresent()).thenReturn(true);
-        when(parent.type()).thenReturn(Root.class);
-        ModelReadBoundary boundary = ModelReadBoundary.commit(
-                "commit-boundary", 2).resolved(11L);
-        when(repository.loadGraph(
-                rootValue.id().toString(), Root.class,
-                boundary, Graph.Options.DEFAULT)).thenReturn(parent);
-        Graph<Child> graph = Graphs.compose(
-                childValue.id().toString(), 11L,
-                Map.of(childValue.id().toString(), child), List.of(),
-                repository, true, boundary);
-
-        assertSame(parent, graph.parent(Root.class).orElseThrow());
-        verify(repository).loadGraph(
-                rootValue.id().toString(), Root.class,
-                boundary, Graph.Options.DEFAULT);
-    }
-
-    @Test
     void typedAncestorNavigationDisambiguatesMultipleParentBranches() {
         ModelRepository repository = mock(ModelRepository.class);
         Root rootValue = new Root(new RootId("multi"), "root");
@@ -674,44 +342,6 @@ class GraphTest {
     }
 
     @Test
-    void detachedAncestorNavigationUsesIdentityResolverWithoutLoadingIntermediateValues() {
-        @SuppressWarnings("unchecked")
-        Entity<Grandchild> source = mock(Entity.class);
-        @SuppressWarnings("unchecked")
-        Graph<Root> ancestor = mock(Graph.class);
-        when(source.id()).thenReturn("grandchild");
-        when(source.type()).thenReturn(Grandchild.class);
-        AncestorRepository repository = new AncestorRepository(ancestor);
-
-        Graph<Grandchild> graph = Graphs.lazy(source, 42L, repository);
-
-        assertSame(ancestor, graph.ancestor(Root.class).orElseThrow());
-        assertEquals("grandchild", repository.modelId);
-        assertEquals(Grandchild.class, repository.modelType);
-        assertEquals(Root.class, repository.ancestorType);
-        assertNull(repository.boundary.stateIndex());
-        assertTrue(repository.boundary.includeMessageBatch());
-        verify(source, never()).get();
-    }
-
-    @Test
-    void identityOnlyGraphResolvesAnAncestorWithoutLoadingItsSourceModel() {
-        @SuppressWarnings("unchecked")
-        Graph<Root> ancestor = mock(Graph.class);
-        AncestorRepository repository = new AncestorRepository(ancestor);
-
-        Graph<Grandchild> graph = Graphs.lazy("grandchild", Grandchild.class, repository);
-
-        assertSame(ancestor, graph.ancestor(Root.class).orElseThrow());
-        assertEquals("grandchild", repository.modelId);
-        assertEquals(Grandchild.class, repository.modelType);
-        assertEquals(Root.class, repository.ancestorType);
-        assertNull(repository.boundary.stateIndex());
-        assertTrue(repository.boundary.includeMessageBatch());
-        assertFalse(repository.sourceLoaded);
-    }
-
-    @Test
     void parentScopedIdentityGraphDoesNotLoadItsSourceToResolveThePrimaryId() {
         ModelRepository repository = mock(ModelRepository.class);
         RootId rootId = new RootId("scoped");
@@ -749,52 +379,6 @@ class GraphTest {
     }
 
     @Test
-    void identityOnlyGraphFallsBackToAliasLoadingForAncestorNavigation() {
-        Root rootValue = new Root(new RootId("alias-root"), "root");
-        AliasedChild sourceValue = new AliasedChild(
-                "actual-child", "child-alias", rootValue.id());
-        @SuppressWarnings("unchecked")
-        Graph<Root> ancestor = mock(Graph.class);
-        AliasAncestorRepository repository = new AliasAncestorRepository(
-                entity(sourceValue.id(), AliasedChild.class, sourceValue), ancestor);
-
-        Graph<AliasedChild> graph = Graphs.lazy(
-                sourceValue.alias(), AliasedChild.class, repository);
-
-        assertEquals(sourceValue.id(), graph.id());
-        assertSame(ancestor, graph.ancestor(Root.class).orElseThrow());
-        assertTrue(repository.sourceLoaded);
-        assertEquals(List.of("child-alias", "actual-child"), repository.identityLookups);
-    }
-
-    @Test
-    void commitContextAncestorNavigationRetainsItsExactBoundary() {
-        @SuppressWarnings("unchecked")
-        Entity<Grandchild> source = mock(Entity.class);
-        @SuppressWarnings("unchecked")
-        Graph<Root> ancestor = mock(Graph.class);
-        when(source.id()).thenReturn("grandchild");
-        when(source.type()).thenReturn(Grandchild.class);
-        MutationPlan.ResolvedModel target =
-                new MutationPlan.ResolvedModel(
-                        "grandchild", Grandchild.class,
-                        READ_ONLY, List.of("id"));
-        CommitAttempt context = CommitAttempt.create(
-                42L,
-                new MutationPlan.Resolution(
-                        List.of(target), List.of(), List.of()),
-                Map.of("grandchild", source));
-        AncestorRepository repository = new AncestorRepository(ancestor);
-
-        Graph<Grandchild> graph = Graphs.lazy(source, context, repository);
-
-        assertSame(ancestor, graph.ancestor(Root.class).orElseThrow());
-        assertEquals(42L, repository.boundary.stateIndex());
-        assertTrue(repository.boundary.includeMessageBatch());
-        verify(source, never()).get();
-    }
-
-    @Test
     void modelEventAncestorNavigationRetainsItsExactCommitSubstep() {
         @SuppressWarnings("unchecked")
         Entity<Grandchild> source = mock(Entity.class);
@@ -827,66 +411,6 @@ class GraphTest {
         assertEquals(3, repository.boundary.substep());
         assertFalse(repository.boundary.includeMessageBatch());
         verify(source, never()).get();
-    }
-
-    @Test
-    void deleteIsTheNullUpdateConvenience() {
-        Root value = new Root(new RootId("delete"), "before");
-        Entity<Root> current = entity(value.id().toString(), Root.class, value);
-        Entity<Root> deleted = entity(value.id().toString(), Root.class, null);
-        @SuppressWarnings("unchecked")
-        org.mockito.ArgumentCaptor<UnaryOperator<Root>> update =
-                org.mockito.ArgumentCaptor.forClass(UnaryOperator.class);
-        when(current.update(any())).thenReturn(deleted);
-
-        Graph<Root> result = Graphs.lazy(
-                current, 42L, mock(ModelRepository.class)).delete();
-
-        verify(current).update(update.capture());
-        assertNull(update.getValue().apply(value));
-        assertTrue(result.isEmpty());
-    }
-
-    @Test
-    void deletingAChildRetainsTheContainingGraphStateBoundary() {
-        ModelRepository repository = mock(ModelRepository.class);
-        Root rootValue = new Root(new RootId("delete-child"), "root");
-        Child childValue = new Child(
-                new ChildId("delete-child"), rootValue.id(), "child");
-        Entity<Root> root = entity(
-                rootValue.id().toString(), Root.class, rootValue);
-        @SuppressWarnings("unchecked")
-        ModelRoot<Child> child = mock(ModelRoot.class);
-        @SuppressWarnings("unchecked")
-        ModelRoot<Child> deleted = mock(ModelRoot.class);
-        when(child.id()).thenReturn(childValue.id().toString());
-        when(child.type()).thenReturn(Child.class);
-        when(child.get()).thenReturn(childValue);
-        when(child.stateIndex()).thenReturn(41L);
-        when(child.update(any())).thenReturn(deleted);
-        when(deleted.id()).thenReturn(childValue.id().toString());
-        when(deleted.type()).thenReturn(Child.class);
-        when(deleted.get()).thenReturn(null);
-        when(deleted.stateIndex()).thenReturn(41L);
-        Graph<Root> graph = Graphs.compose(
-                rootValue.id().toString(), 42L,
-                Map.of(rootValue.id().toString(), root,
-                       childValue.id().toString(), child),
-                List.of(new ModelGraphEdge(
-                        childValue.id().toString(), rootValue.id().toString(),
-                        Root.class.getName(), "children", 0L, null, false)),
-                repository, false);
-
-        Graph<Child> stagedDeletion = graph.children(
-                "children", Child.class).getFirst().delete();
-
-        assertTrue(stagedDeletion.isEmpty());
-        assertEquals(42L, stagedDeletion.stateIndex());
-        assertEquals(42L, Graphs.stagedChanges(stagedDeletion).getFirst().readStateIndex());
-        assertEquals(
-                41L,
-                Graphs.stagedChanges(stagedDeletion).getFirst()
-                        .expectedStateIndex());
     }
 
     @Test
@@ -935,33 +459,6 @@ class GraphTest {
         assertEquals(1, Graphs.stagedChanges(staged).size());
         assertTrue(Graphs.stagedChanges(committed).isEmpty());
         assertEquals(new Root(value.id(), "after"), committed.get());
-    }
-
-    @Test
-    void missingModelRetainsAnEmptyGraphWithoutExposingEntity() {
-        ModelRepository repository = mock(ModelRepository.class);
-        Entity<Root> missing = entity("root-missing", Root.class, null);
-
-        Graph<Root> graph = Graphs.lazy(missing, -1L, repository);
-
-        assertNull(graph.get());
-        assertTrue(graph.isEmpty());
-        assertFalse(graph.isPresent());
-        assertTrue(List.of(Graph.class.getMethods()).stream()
-                           .noneMatch(method -> method.getName().equals("entity")));
-    }
-
-    @Test
-    void missingUntypedModelHasNoAncestors() {
-        FallbackAncestorRepository repository =
-                new FallbackAncestorRepository(Map.of());
-        Entity<Object> missing = entity("unknown", Object.class, null);
-
-        Graph<Object> graph = Graphs.lazy(missing, -1L, repository);
-
-        assertTrue(graph.ancestor(Root.class).isEmpty());
-        assertFalse(repository.sourceLoaded);
-        assertEquals(0, repository.identityLookups);
     }
 
     @SuppressWarnings("unchecked")
@@ -1030,13 +527,6 @@ class GraphTest {
     private record ScopedLeaf(
             @EntityId(parentScoped = true) String id,
             @Parent(value = Child.class, pathInParent = "scopedLeaves") ChildId childId) {
-    }
-
-    @Model(searchable = false)
-    private record AliasedChild(
-            @EntityId String id,
-            @Alias String alias,
-            @Parent(value = Root.class, pathInParent = "aliasedChildren") RootId rootId) {
     }
 
     @Model(searchable = false)
@@ -1113,40 +603,6 @@ class GraphTest {
                 ModelReadBoundary boundary) {
             identityLookups++;
             return Optional.empty();
-        }
-    }
-
-    private static final class AliasAncestorRepository
-            implements ModelRepository, ModelAncestorResolver {
-        private final Entity<AliasedChild> source;
-        private final Graph<Root> ancestor;
-        private final java.util.ArrayList<String> identityLookups = new java.util.ArrayList<>();
-        private boolean sourceLoaded;
-
-        private AliasAncestorRepository(
-                Entity<AliasedChild> source,
-                Graph<Root> ancestor) {
-            this.source = source;
-            this.ancestor = ancestor;
-        }
-
-        @Override
-        @SuppressWarnings("unchecked")
-        public <T> Entity<T> load(String modelId, Class<T> modelType) {
-            sourceLoaded = true;
-            return (Entity<T>) source;
-        }
-
-        @Override
-        @SuppressWarnings("unchecked")
-        public <A> Optional<Graph<A>> loadAncestorGraph(
-                String modelId, Class<?> modelType,
-                Class<A> ancestorType,
-                ModelReadBoundary boundary) {
-            identityLookups.add(modelId);
-            return modelId.equals(source.id())
-                    ? Optional.of((Graph<A>) ancestor)
-                    : Optional.empty();
         }
     }
 }

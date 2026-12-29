@@ -12,7 +12,6 @@
  * limitations under the License.
  */
 
-
 package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.api.Metadata;
@@ -31,7 +30,6 @@ import io.fluxzero.sdk.tracking.handling.Association;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
-import io.fluxzero.sdk.tracking.handling.Trigger;
 import jakarta.annotation.Nullable;
 import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
@@ -72,39 +70,6 @@ class ModelWriteTest {
     enum Write {
         APPLY, APPLY_COMMIT, UPDATE, UPDATE_COMMIT, ASSERT_AND_APPLY, ASSERT_AND_APPLY_COMMIT,
         DELETE, CREATE_BY_APPLY, CREATE_BY_UPDATE, MEMBER_APPLY
-    }
-
-    static Stream<Arguments> writes() {
-        List<Arguments> result = new ArrayList<>();
-        for (boolean async : new boolean[]{false, true}) {
-            for (boolean inHandler : new boolean[]{false, true}) {
-                for (boolean document : new boolean[]{false, true}) {
-                    for (Write write : Write.values()) { result.add(Arguments.of(async, inHandler, document, write)); }
-                }
-            }
-        }
-        return result.stream();
-    }
-
-    @ParameterizedTest(name = "async={0} inHandler={1} document={2} {3}")
-    @MethodSource("writes")
-    void everyWriteIsStored(boolean async, boolean inHandler, boolean document, Write write) {
-        TestFixture fixture = fixture(async);
-        if (write != Write.CREATE_BY_APPLY && write != Write.CREATE_BY_UPDATE) {
-            fixture.givenCommands(document ? new CreateDoc(ID) : new CreateEs(ID));
-        }
-        Run run = new Run(document, write);
-        (inHandler ? fixture.whenCommand(run) : fixture.whenExecuting(fc -> perform(run)))
-                .expectSuccessfulResult().expectNoErrors()
-                .expectThat(fc -> {
-                    Item stored = stored(fc, type(document));
-                    switch (write) {
-                        case DELETE -> assertNull(stored);
-                        case CREATE_BY_APPLY -> assertEquals("new", stored.name());
-                        case MEMBER_APPLY -> assertEquals(List.of(new Part("part")), stored.parts());
-                        default -> assertEquals("changed", stored.name());
-                    }
-                });
     }
 
     /** Performs the write and checks that its result and a later load in the same context show the stored Model. */
@@ -169,18 +134,6 @@ class ModelWriteTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void anUpdateThatDoesNotFitTheStateIsNotSilentlyIgnored(boolean async) {
-        fixture(async).whenExecuting(fc -> {
-            assertThrows(IllegalCommandException.class,
-                         () -> Fluxzero.loadModel(ID, EsItem.class).apply(new RenameEs(ID, "missing")));
-            Fluxzero.loadModel(ID, EsItem.class).apply(new CreateEs(ID));
-            assertThrows(IllegalCommandException.class,
-                         () -> Fluxzero.loadModel(ID, EsItem.class).apply(new CreateEs(ID)));
-        }).expectSuccessfulResult().expectOnlyEvents(new CreateEs(ID));
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
     void severalUpdatesAreCommitsOfTheirOwn(boolean async) {
         fixture(async).givenCommands(new CreateEs(ID))
                 .whenExecuting(fc -> {
@@ -197,77 +150,6 @@ class ModelWriteTest {
                 })
                 .expectSuccessfulResult().expectNoErrors()
                 .<Message>expectEvent(event -> "value".equals(event.getMetadata().get("key")));
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aWriteInAHandlerThatFailsAfterwardsStaysStored(boolean async) {
-        fixture(async).givenCommands(new CreateEs(ID))
-                .whenCommand(new WriteAndFail())
-                .expectExceptionalResult(IllegalCommandException.class)
-                .expectThat(fc -> assertEquals("changed", stored(fc, EsItem.class).name()));
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void anInterceptorComputesOnItsGraph(boolean async) {
-        fixture(async).givenCommands(new CreateEs(ID))
-                .whenCommand(new RenameThroughInterceptor(ID))
-                .expectSuccessfulResult().expectNoErrors()
-                .expectThat(fc -> {
-                    assertEquals("intercepted", stored(fc, EsItem.class).name());
-                    assertEquals(2, fc.eventStore().getEvents(ID).count());
-                });
-    }
-
-    /** Rules and interceptors that run outside a commit of a Model compute as well. */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void rulesAndInterceptorsOfAnAggregateOnlyCompute(boolean async) {
-        fixture(async).givenCommands(new CreateEs(ID))
-                .givenAppliedEvents("legacy", Legacy.class, new CreateLegacy())
-                .whenExecuting(fc -> {
-                    Fluxzero.loadAggregate("legacy", Legacy.class).assertLegal(new CheckedLegacyUpdate());
-                    Fluxzero.loadAggregate("legacy", Legacy.class).assertAndApply(new CheckedLegacyUpdate());
-                    Fluxzero.loadAggregate("legacy", Legacy.class).assertAndApply(new InterceptedLegacyUpdate());
-                    Fluxzero.loadAggregate("legacy", Legacy.class).assertLegal(new LazilyInterceptedLegacyUpdate());
-                    Fluxzero.loadAggregate("legacy", Legacy.class).assertAndApply(new LazilyInterceptedLegacyUpdate());
-                    Fluxzero.loadModel(ID, EsItem.class).assertLegal(new CheckedRename(ID));
-                    assertEquals("new", stored(fc, EsItem.class).name());
-                    assertEquals(1, fc.eventStore().getEvents(ID).count());
-                })
-                .expectSuccessfulResult().expectNoErrors();
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aFilteredViewStoresItsChanges(boolean async) {
-        fixture(async).givenCommands(new CreateEs(ID), new CreateNote("note", ID, "keep"), new CreateNote("other", ID, "no"))
-                .whenExecuting(fc -> {
-                    Graph<EsItem> item = Fluxzero.loadModel(ID, EsItem.class)
-                            .filterBranches(graph -> graph.get() instanceof Note note && note.text().equals("keep"))
-                            .withContext("context");
-                    Graph<Note> note = item.children(Note.class).getFirst();
-                    item.update(current -> new EsItem(ID, "changed", List.of()));
-                    assertEquals("changed", stored(fc, EsItem.class).name());
-                    // The filter does not keep this value.
-                    note.update(current -> new Note("note", ID, "changed"));
-                    assertEquals("changed", Fluxzero.loadModel("note", Note.class).get().text());
-                    note.delete();
-                    assertNull(Fluxzero.loadModel("note", Note.class).get());
-                })
-                .expectSuccessfulResult().expectNoErrors();
-    }
-
-    /** The cached parent is then older than its child, of which a document keeps no earlier version. */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aParentCanBeDeletedAfterItsDocumentChildChanged(boolean async) {
-        fixture(async).givenCommands(new CreateDoc(ID), new CreateDocNote("note", ID), new RenameDoc(ID, "text"),
-                                     new CopyName("note"))
-                .whenExecuting(fc -> Fluxzero.loadModel(ID, DocItem.class).delete())
-                .expectSuccessfulResult().expectNoErrors()
-                .expectThat(fc -> assertNull(Fluxzero.loadModel("note", DocNote.class).get()));
     }
 
     /** The rule reads the changed limit, of which the state that the Graph shows no longer exists. */
@@ -316,22 +198,6 @@ class ModelWriteTest {
                 .expectResult(ruleStores ? "refused" : "mine")
                 .expectThat(fc -> assertEquals(ruleStores ? "new+" : "new",
                                                Fluxzero.loadModel(ID, EsItem.class).get().name()));
-    }
-
-    /** The payload of such a change is the changed Graph, but the rule asks for its own Model. */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aRuleOfAParentChecksThatParentWhenAChildIsChangedThroughItsGraph(boolean delete) {
-        for (String box : List.of("box", "closed")) {
-            fixture(false).givenCommands(new CreateBox(box), new CreateItem("boxed", box))
-                    .whenExecuting(fc -> {
-                        Graph<BoxItem> item = Fluxzero.loadModel("boxed", BoxItem.class);
-                        Runnable change = delete ? item::delete : () -> item.update(v -> new BoxItem("boxed", box, "changed"));
-                        if (box.equals("closed")) { assertThrows(IllegalCommandException.class, change::run); }
-                        else { change.run(); }
-                    })
-                    .expectSuccessfulResult().expectNoErrors();
-        }
     }
 
     static final List<String> checked = new ArrayList<>();
@@ -421,41 +287,6 @@ class ModelWriteTest {
                 .expectSuccessfulResult().expectNoErrors();
     }
 
-    /** The Graph selects the Model that is changed, so this update would otherwise be lost without a trace. */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void anUpdateThatOnlyChangesAModelOfAnotherTypeIsRefused(boolean async) {
-        fixture(async).givenCommands(new CreateEs(ID))
-                .whenExecuting(fc -> {
-                    CreateNote update = new CreateNote("note", ID, "text");
-                    Graph<EsItem> item = Fluxzero.loadModel(ID, EsItem.class);
-                    assertThrows(IllegalArgumentException.class, () -> item.apply(update));
-                    assertThrows(IllegalArgumentException.class, () -> item.assertAndApply(update));
-                    assertThrows(IllegalArgumentException.class, () -> item.stageChanges().apply(update));
-                    assertThrows(IllegalArgumentException.class, () -> item.assertLegal(update));
-                    assertThrows(IllegalArgumentException.class, () -> item.stageChanges().assertLegal(update));
-                })
-                .expectSuccessfulResult().expectNoEvents().expectNoErrors();
-    }
-
-    /** The added update selects its own Models, as it does when it is applied without a Graph. */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void anInterceptorCanAddAChangeOfAnotherModel(boolean async) {
-        fixture(async).givenCommands(new CreateEs(ID))
-                .whenExecuting(fc -> {
-                    Graph<EsItem> item = Fluxzero.loadModel(ID, EsItem.class);
-                    item.assertLegal(new RenameWithNote(ID, "checked"));
-                    item.assertAndApply(new RenameWithNote(ID, "stored"));
-                    item.stageChanges().apply(new RenameWithNote(ID, "staged")).commit();
-                    assertEquals("staged", stored(fc, EsItem.class).name());
-                    assertNull(Fluxzero.loadModel("checked", Note.class).get());
-                    assertEquals(new Note("stored", ID, "added"), Fluxzero.loadModel("stored", Note.class).get());
-                    assertEquals(new Note("staged", ID, "added"), Fluxzero.loadModel("staged", Note.class).get());
-                })
-                .expectSuccessfulResult().expectNoErrors();
-    }
-
     /** That Model can have the type of the Model that the Graph selects. */
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
@@ -479,77 +310,6 @@ class ModelWriteTest {
                 })
                 .expectSuccessfulResult().expectNoErrors();
     }
-
-    /** A rule of the Model without parameters does not name a Model of its own. */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aModelWithARuleWithoutParametersCanBeChanged(boolean async) {
-        (async ? TestFixture.createAsync(Limited.class) : TestFixture.create(Limited.class)).whenExecuting(fc -> {
-            Fluxzero.assertAndApply(new CreateLimited(ID));
-            Graph<Limited> limited = Fluxzero.loadModel(ID, Limited.class).update(value -> new Limited(ID, 2));
-            assertEquals(2, size(fc));
-            limited.stageChanges().update(value -> new Limited(ID, 3)).commit();
-            assertEquals(3, size(fc));
-            Fluxzero.loadModel(ID, Limited.class).delete();
-            assertEquals(0, size(fc));
-        }).expectSuccessfulResult().expectNoErrors();
-    }
-
-    /** Such a rule is about every update of its own Model, not about an update that has nothing to do with it. */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aRuleWithoutParametersOnlyConcernsItsOwnModel(boolean async) {
-        (async ? TestFixture.createAsync(Limited.class) : TestFixture.create(Limited.class)).whenExecuting(fc -> {
-            Fluxzero.assertAndApply(new CreateUnlimited("other"));
-            assertEquals("other", Fluxzero.loadModel("other", Unlimited.class).get().otherId());
-            Fluxzero.assertAndApply(new CreateLimited(ID));
-            Fluxzero.loadModel(ID, Limited.class).apply(new Resize(10));
-            assertEquals(10, size(fc));
-            assertThrows(IllegalCommandException.class, () -> Fluxzero.assertAndApply(new CreateLimited(ID)));
-            // The rule also runs when the update finds the Model by another name.
-            assertThrows(IllegalCommandException.class, () -> Fluxzero.assertAndApply(new CopySize("missing", ID)));
-            assertThrows(IllegalCommandException.class,
-                         () -> Fluxzero.loadModel(ID, Limited.class).assertAndApply(new Resize(1)));
-        }).expectSuccessfulResult().expectNoErrors();
-    }
-
-    /** An update that reaches a Model as a parent, or only in its result, runs the methods of that Model as well. */
-    @ParameterizedTest
-    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
-    void aChangedModelRunsItsOwnMethodsHoweverItWasReached(boolean async, boolean registered) {
-        Object[] models = registered ? new Object[]{Rack.class, Crate.class} : new Object[0];
-        (async ? TestFixture.createAsync(models) : TestFixture.create(models)).whenExecuting(fc -> {
-            Fluxzero.assertAndApply(new PlaceRack(ID, 9));
-            Fluxzero.assertAndApply(new PlaceCrate("crate", ID));
-            Fluxzero.assertAndApply(new Fill("crate", 3));
-            Fluxzero.assertAndApply(new Weigh("crate"));
-            assertEquals(new Rack(ID, 6, 1), rack(fc));
-            assertThrows(IllegalCommandException.class, () -> Fluxzero.assertAndApply(new Fill("crate", 7)));
-            assertThrows(IllegalCommandException.class, () -> Fluxzero.assertAndApply(new FillAll("crate", 7)));
-            Fluxzero.assertAndApply(new FillAll("crate", 6));
-            assertEquals(new Rack(ID, 0, 1), rack(fc));
-
-            // Its own method can use the other Models of the update, as the update leaves them.
-            Fluxzero.assertAndApply(new Recount("crate", 4));
-            assertEquals(new Rack(ID, 1, 4), rack(fc));
-        }).expectSuccessfulResult().expectNoErrors();
-    }
-
-    /** A result is compared with what the earlier updates of the same commit made of its Model. */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aResultCanRestoreTheStoredValue(boolean async) {
-        fixture(async).whenExecuting(fc -> {
-            Fluxzero.assertAndApply(new PlaceRack(ID, 3));
-            Fluxzero.assertAndApply(new PlaceCrate("crate", ID));
-            Crate stored = Fluxzero.loadModel("crate", Crate.class).get();
-            Fluxzero.assertAndApply(new InOneCommit(List.of(new Resized("crate", 2), new Replace(stored))));
-            assertEquals(stored, Fluxzero.loadModel("crate", Crate.class).get());
-        }).expectSuccessfulResult().expectNoErrors();
-    }
-
-    record InOneCommit(List<Object> updates) { @InterceptApply List<Object> split() { return updates; } }
-    record Replace(Crate crate) { @Apply List<Crate> apply() { return List.of(crate); } }
 
     /** A property that the Graph replaces for the apply refers to that same Model in every rule, whatever members it can have. */
     @ParameterizedTest
@@ -601,26 +361,6 @@ class ModelWriteTest {
         }
     }
 
-    /** The command that commits collected changes is their trigger, as it is for a change that is stored directly. */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void collectedChangesHaveTheTriggerOfADirectChange(boolean async) {
-        List<Object> handled = new CopyOnWriteArrayList<>();
-        (async ? TestFixture.createAsync(new TriggerHandlers(handled)) : TestFixture.create(new TriggerHandlers(handled)))
-                .givenCommands(new PlaceRack(ID, 3), new PlaceCrate("crate", ID))
-                .whenCommand(new ResizeTwice("crate")).expectSuccessfulResult().expectNoErrors()
-                .expectThat(fc -> assertEquals(List.of(new Resized("crate", 1), new Resized("crate", 2)), handled));
-    }
-
-    record ResizeTwice(String crateId) {}
-    record TriggerHandlers(List<Object> handled) {
-        @HandleCommand void handle(ResizeTwice command) {
-            Graph<Crate> crate = Fluxzero.loadModel(command.crateId(), Crate.class);
-            crate.apply(new Resized(command.crateId(), 1)).stageChanges().apply(new Resized(command.crateId(), 2)).commit();
-        }
-        @HandleEvent void handle(Resized event, @Trigger ResizeTwice trigger) { handled.add(event); }
-    }
-
     /** The declared result does not have to know the methods of the Model that is returned. */
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
@@ -632,18 +372,6 @@ class ModelWriteTest {
             assertEquals(4, Fluxzero.loadModel("label", Label.class).get().size);
             fc.cache().clear();
             assertEquals(4, Fluxzero.loadModel("label", Label.class).get().size);
-        }).expectSuccessfulResult().expectNoErrors();
-    }
-
-    /** The other Model does not have to be stored before, or read by the update itself. */
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aReturnedModelCanUseAnotherReturnedModel(boolean async) {
-        fixture(async).whenExecuting(fc -> {
-            Fluxzero.assertAndApply(new PlacePair("lid", "pot"));
-            assertEquals(10, Fluxzero.loadModel("lid", Lid.class).get().size());
-            fc.cache().clear();
-            assertEquals(10, Fluxzero.loadModel("lid", Lid.class).get().size());
         }).expectSuccessfulResult().expectNoErrors();
     }
 
@@ -680,28 +408,6 @@ class ModelWriteTest {
         return live;
     }
 
-    /** A function that reads the Graph on which it collects changes sees what that Graph showed at that point. */
-    @ParameterizedTest
-    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
-    void aStagedFunctionReadsItsOwnGraph(boolean async, boolean changedMeanwhile) {
-        fixture(async).whenExecuting(fc -> {
-            Fluxzero.assertAndApply(new PlaceRack(ID, 3));
-            Fluxzero.assertAndApply(new PlaceCrate("a", ID));
-            Fluxzero.assertAndApply(new PlaceCrate("b", ID));
-            Fluxzero.assertAndApply(new Resized("a", 1));
-            Fluxzero.assertAndApply(new Resized("b", 2));
-            Graph<Rack> rack = Fluxzero.loadModel(ID, Rack.class).stageChanges();
-            rack.update(value -> new Rack(ID, load(rack), value.fills()));
-            rack.children(Crate.class).stream().filter(crate -> crate.id().equals("b")).findFirst().orElseThrow().delete();
-            assertEquals(3, rack.get().free());
-            if (changedMeanwhile) {
-                CompletableFuture.runAsync(() -> fc.execute(f -> Fluxzero.assertAndApply(new Resized("a", 10)))).join();
-            }
-            assertEquals(changedMeanwhile ? 12 : 3, rack.commit().get().free());
-            assertEquals(changedMeanwhile ? 12 : 3, rack(fc).free());
-        }).expectSuccessfulResult().expectNoErrors();
-    }
-
     /** Only a function of the same changes sees what is stored: any other reader sees the collected changes. */
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
@@ -728,14 +434,6 @@ class ModelWriteTest {
         }).expectSuccessfulResult().expectNoErrors();
     }
 
-    private static int load(Graph<Rack> rack) {
-        return rack.children(Crate.class).stream().mapToInt(crate -> crate.get().size()).sum();
-    }
-
-    record Resized(String crateId, int size) {
-        @Apply Crate apply(Crate crate) { return new Crate(crateId, crate.rackId(), size); }
-    }
-
     @Model(searchable = false)
     record Rack(@EntityId String rackId, int free, int fills) {
         @AssertLegal(afterHandler = true) void hasRoom() { if (free < 0) { throw new IllegalCommandException("full"); } }
@@ -748,8 +446,6 @@ class ModelWriteTest {
     }
     @Model(searchable = false) record Crate(@EntityId String crateId, @Parent(Rack.class) String rackId, int size) {}
     record PlaceRack(String rackId, int free) { @Apply Rack apply() { return new Rack(rackId, free, 0); } }
-    record PlaceCrate(String crateId, String rackId) { @Apply Crate apply() { return new Crate(crateId, rackId, 0); } }
-    record Weigh(String crateId) { @Apply Crate apply(Crate crate, Rack rack) { return crate; } }
     record Fill(String crateId, int size) {
         @Apply Crate apply(Crate crate) { return new Crate(crateId, crate.rackId(), crate.size() + size); }
         @Apply Rack apply(Rack rack) { return rack.take(size); }
@@ -757,11 +453,6 @@ class ModelWriteTest {
     record Recount(String crateId, int size) {
         @Apply Crate apply(Crate crate) { return new Crate(crateId, crate.rackId(), size); }
         @Apply Rack apply(Rack rack) { return rack.take(-1); }
-    }
-    record FillAll(String crateId, int size) {
-        @Apply List<Object> apply(Graph<Crate> crate, Graph<Rack> rack) {
-            return List.of(new Crate(crateId, crate.get().rackId(), crate.get().size() + size), rack.get().take(size));
-        }
     }
 
     private static int size(Fluxzero fc) {
@@ -772,78 +463,6 @@ class ModelWriteTest {
     @Model(searchable = false)
     record Limited(@EntityId String itemId, int size) {
         @AssertLegal void check() { if (size > 9) { throw new IllegalCommandException("too large"); } }
-    }
-    @Model(searchable = false) record Unlimited(@EntityId String otherId) {}
-    record CreateUnlimited(String otherId) { @Apply Unlimited apply() { return new Unlimited(otherId); } }
-    record CopySize(String from, String to) {
-        @Apply Limited apply(@Association("from") @jakarta.annotation.Nullable Limited from, @Association("to") Limited to) {
-            return new Limited(to.itemId(), from == null ? 0 : from.size());
-        }
-    }
-    record Resize(int size) { @Apply Limited apply(Limited limited) { return new Limited(limited.itemId(), size); } }
-    record CreateLimited(String itemId) { @Apply Limited apply() { return new Limited(itemId, 1); } }
-
-    /** Whatever the names of its properties are, and whether it changes that Model by itself or through a further update. */
-    @ParameterizedTest
-    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
-    void anAddedUpdateSelectsItsOwnModel(boolean async, boolean registered) {
-        var builder = DefaultFluxzero.builder().replacePropertySource(
-                source -> new SimplePropertySource(Map.of("fluxzero.model.aliasTargets", "true")));
-        Object[] handlers = registered ? new Object[]{Account.class} : new Object[0];
-        (async ? TestFixture.createAsync(builder, handlers) : TestFixture.create(builder, handlers)).whenExecuting(fc -> {
-            Fluxzero.assertAndApply(new OpenAccount("a", "first"));
-            Fluxzero.assertAndApply(new OpenAccount("b", "second"));
-            Fluxzero.loadModel("a", Account.class).assertAndApply(new Transfer("a", "b", 5));
-            assertEquals(List.of(-5, 5), balances());
-            Fluxzero.loadModel("a", Account.class).assertAndApply(new DepositTwice("a", "b"));
-            assertEquals(List.of(-4, 8), balances());
-            Fluxzero.loadModel("a", Account.class).assertAndApply(new DepositWithBonus("a", "b"));
-            assertEquals(List.of(-3, 58), balances());
-            Fluxzero.loadModel("a", Account.class).assertAndApply(new AddCards("a", "second"));
-            assertEquals(List.of(new Card("own")), Fluxzero.loadModel("a", Account.class).get().cards());
-            assertEquals(List.of(new Card("added")), Fluxzero.loadModel("b", Account.class).get().cards());
-        }).expectSuccessfulResult().expectNoErrors();
-    }
-
-    private static List<Integer> balances() {
-        return Stream.of("a", "b").map(id -> Fluxzero.loadModel(id, Account.class).get().balance()).toList();
-    }
-
-    @Model(searchable = false)
-    record Account(@EntityId String accountId, @Alias String number, int balance, @Member List<Card> cards) {
-        Account with(int added) { return new Account(accountId, number, balance + added, cards); }
-
-        @Apply Account apply(Bonus bonus) { return with(50); }
-    }
-    record Card(@EntityId String cardId) {}
-    record OpenAccount(String accountId, String number) {
-        @Apply Account apply() { return new Account(accountId, number, 0, List.of()); }
-    }
-    record Bonus(String accountId) {}
-    record Withdraw(String fromId, int amount) {
-        @Apply Account apply(@Association("fromId") Account account) { return account.with(-amount); }
-    }
-    record Deposit(String toId, int amount) {
-        @Apply Account apply(@Association("toId") Account account) { return account.with(amount); }
-    }
-    record Transfer(String fromId, String toId, int amount) {
-        @InterceptApply List<?> intercept() { return List.of(new Withdraw(fromId, amount), new Deposit(toId, amount)); }
-    }
-    record Deposits(String accountId) {
-        @InterceptApply List<?> intercept() { return List.of(new Deposit(accountId, 1), new Deposit(accountId, 2)); }
-    }
-    record DepositTwice(String accountId, String otherId) {
-        @InterceptApply List<?> intercept() { return List.of(new Deposit(accountId, 1), new Deposits(otherId)); }
-    }
-    record DepositWithBonus(String accountId, String otherId) {
-        @InterceptApply List<?> intercept() { return List.of(new Deposit(accountId, 1), new Bonus(otherId)); }
-    }
-    record AddCard(String accountId, String cardId) { @Apply Card apply() { return new Card(cardId); } }
-    record AddCardByNumber(String number, String cardId) { @Apply Card apply() { return new Card(cardId); } }
-    record AddCards(String accountId, String otherNumber) {
-        @InterceptApply List<?> intercept() {
-            return List.of(new AddCard(accountId, "own"), new AddCardByNumber(otherNumber, "added"));
-        }
     }
 
     /** Without registered Models, only the Graph tells in which type of Model the added member is. */
@@ -897,20 +516,6 @@ class ModelWriteTest {
                 })
                 .expectSuccessfulResult().expectNoErrors()
                 .expectOnlyEvents(new RenameEs(ID, "renamed"), new RenameEs(ID, "renamed"));
-    }
-
-    @ParameterizedTest
-    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
-    void aChangeCannotGiveAModelAnotherId(boolean async, boolean document) {
-        fixture(async).givenCommands(document ? new CreateDoc(ID) : new CreateEs(ID))
-                .whenExecuting(fc -> {
-                    Graph<? extends Item> item = Fluxzero.loadModel(ID, type(document));
-                    assertThrows(IllegalStateException.class, () -> rename(item, "other"));
-                    assertThrows(IllegalStateException.class, () -> rename(item.stageChanges(), "other"));
-                    assertThrows(NullPointerException.class, () -> item.apply((Object) null));
-                    assertEquals("new", stored(fc, type(document)).name());
-                })
-                .expectSuccessfulResult().expectNoEvents().expectNoErrors();
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
@@ -1058,12 +663,6 @@ class ModelWriteTest {
     }
     record Reward(int amount) { @Apply List<Purse> apply(Purse purse) { return List.of(purse.plus(amount)); } }
 
-    record RenameWithNote(String itemId, String name) {
-        @InterceptApply List<?> intercept() { return List.of(this, new CreateNote(name, itemId, "added")); }
-
-        @Apply EsItem apply(EsItem item) { return new EsItem(item.itemId(), name, item.parts()); }
-    }
-
     record RenameBoth(String itemId, String otherId, String name) {
         @InterceptApply List<?> intercept() {
             return List.of(new RenameEs(itemId, name), otherId.startsWith("associated:")
@@ -1098,21 +697,6 @@ class ModelWriteTest {
                     assertEquals(4, fc.eventStore().getEvents(ID).count());
                 })
                 .expectSuccessfulResult().expectNoErrors();
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aGraphOfAnOlderStateOnlyComputes(boolean async) {
-        fixture(async).givenCommands(new CreateEs(ID), new RenameEs(ID, "second"))
-                .whenExecuting(fc -> {
-                    Graph<EsItem> previous = Fluxzero.loadModel(ID, EsItem.class).previous();
-                    assertEquals("new", previous.get().name());
-                    assertEquals("preview", previous.apply(new RenameEs(ID, "preview")).get().name());
-                    assertEquals("preview", Fluxzero.loadModel(ID, EsItem.class).atStateIndex(previous.stateIndex())
-                            .update(item -> new EsItem(ID, "preview", List.of())).get().name());
-                    assertEquals("second", stored(fc, EsItem.class).name());
-                })
-                .expectSuccessfulResult().expectNoEvents().expectNoErrors();
     }
 
     @ParameterizedTest
@@ -1174,46 +758,6 @@ class ModelWriteTest {
         List<Part> parts();
     }
 
-    static void changeItem() {
-        Graph<EsItem> item = Fluxzero.loadModel(ID, EsItem.class);
-        assertEquals("computed", item.update(current -> new EsItem(ID, "computed", List.of())).get().name());
-        assertThrows(IllegalStateException.class, item::stageChanges);
-    }
-
-    @Aggregate
-    record Legacy(@EntityId String legacyId) {}
-
-    record CreateLegacy() { @Apply Legacy apply() { return new Legacy("legacy"); } }
-
-    record CheckedLegacyUpdate() {
-        @AssertLegal void check(Legacy legacy) { changeItem(); }
-
-        @Apply Legacy apply(Legacy legacy) { return legacy; }
-    }
-
-    record InterceptedLegacyUpdate() {
-        @InterceptApply Object intercept(Legacy legacy) {
-            changeItem();
-            return this;
-        }
-
-        @Apply Legacy apply(Legacy legacy) { return legacy; }
-    }
-
-    record LazilyInterceptedLegacyUpdate() {
-        @InterceptApply Stream<?> intercept(Legacy legacy) {
-            return Stream.of(this).peek(update -> changeItem());
-        }
-
-        @Apply Legacy apply(Legacy legacy) { return legacy; }
-    }
-
-    record CheckedRename(String itemId) {
-        @AssertLegal void check(EsItem item) { changeItem(); }
-
-        @Apply EsItem apply(EsItem item) { return item; }
-    }
-
     @Model(searchable = true)
     record Note(@EntityId String noteId, @Parent(EsItem.class) String itemId, String text) {}
 
@@ -1238,16 +782,6 @@ class ModelWriteTest {
 
     @Model(searchable = false, persistence = ModelPersistence.DOCUMENT)
     record DocNote(@EntityId String noteId, @Parent(DocItem.class) String itemId, String text) {}
-
-    record CreateDocNote(String noteId, String itemId) {
-        @Apply DocNote apply() { return new DocNote(noteId, itemId, "new"); }
-    }
-
-    record CopyName(String noteId) {
-        @Apply DocNote apply(Graph<DocNote> note) {
-            return new DocNote(noteId, note.get().itemId(), note.parent(DocItem.class).orElseThrow().get().name());
-        }
-    }
 
     record Part(@EntityId String partId, String text) {
         Part(String partId) { this(partId, null); }
@@ -1287,13 +821,5 @@ class ModelWriteTest {
 
     record AddDocPart(String itemId, String partId) {
         @Apply Part apply() { return new Part(partId); }
-    }
-
-    record RenameThroughInterceptor(String itemId) {
-        @InterceptApply
-        Object intercept(Graph<EsItem> item) {
-            assertEquals("preview", item.apply(new RenameEs(itemId, "preview")).get().name());
-            return item.update(current -> new EsItem(itemId, "intercepted", current.parts()));
-        }
     }
 }

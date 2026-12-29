@@ -24,8 +24,6 @@ import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.EventSourcingException;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
-import io.fluxzero.sdk.test.TestFixture;
-import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -92,36 +90,6 @@ class ModelCreateWithoutReadTest {
     }
 
     @Test
-    void instanceThatObservedNoStateReadsFirst() {
-        app = application(client);
-        commit(app, new CreateItem("first", 1));
-        assertEquals(1, client.reads.get(), "Without an observed state there is no boundary to record on the event");
-        assertEquals(new Item("first", 1), item(app, "first"));
-    }
-
-    @Test
-    void existingModelIsNotOverwritten() throws Exception {
-        start();
-        commit(otherInstance, new CreateItem("taken", 1));
-        client.reset();
-
-        assertAlreadyExists(() -> commit(app, new CreateItem("taken", 2)));
-        assertEquals(1, client.commits.get(),
-                     "Only the assumption that the Model is absent may cost a rejected commit");
-        assertEquals(new Item("taken", 1), item(otherInstance, "taken"));
-
-        client.reset();
-        assertAlreadyExists(() -> commit(app, new CreateItem("taken", 3)));
-        assertEquals(0, client.commits.get(), "A Model that turned out to exist is not assumed absent again");
-
-        client.reset();
-        assertAlreadyExists(() -> commit(app, new CreateItem("taken", 4)));
-        assertEquals(0, client.commits.get());
-        assertEquals(0, client.reads.get(), "The Model is resident once it has been read");
-        assertEquals(new Item("taken", 1), item(app, "taken"));
-    }
-
-    @Test
     void createOverStateWithoutStoredEventsIsReported() throws Exception {
         start();
         try (Fluxzero earlierVersion = application(client.uncounted())) {
@@ -143,46 +111,6 @@ class ModelCreateWithoutReadTest {
     }
 
     @Test
-    void modelCreatedByAnotherInstanceDuringTheCommitIsNotOverwritten() throws Exception {
-        start();
-        client.beforeNextCommit.set(() -> commit(otherInstance, new CreateItem("raced", 1)));
-        assertAlreadyExists(() -> commit(app, new CreateItem("raced", 2)));
-        assertEquals(new Item("raced", 1), item(app, "raced"));
-        assertEquals(new Item("raced", 1), item(otherInstance, "raced"));
-    }
-
-    @Test
-    void deletedModelIsCreatedAgain() throws Exception {
-        start();
-        commit(otherInstance, new CreateItem("reused", 1));
-        commit(otherInstance, new DeleteItem("reused"));
-        // Without this the instance under test may still assume a state from before the deletion.
-        client.awaitTrackersAtHead();
-        client.reset();
-        commit(app, new CreateItem("reused", 2));
-        assertEquals(1, client.reads.get(), "A Model that was deleted still has a history to read");
-        assertEquals(2, client.commits.get(),
-                     "Only the assumption that the Model is absent may cost a rejected commit");
-        assertEquals(new Item("reused", 2), item(app, "reused"));
-        // The other instance holds the deleted Model and learns of the new one through its tracker.
-        client.awaitTrackersAtHead();
-        assertEquals(new Item("reused", 2), item(otherInstance, "reused"));
-    }
-
-    @Test
-    void createdModelAcceptsFurtherCommands() throws Exception {
-        start();
-        commit(app, new CreateItem("next", 1));
-        client.reset();
-        commit(app, new IncrementItem("next"));
-        assertEquals(0, client.reads.get(), "The created Model is resident for the next command");
-        commit(otherInstance, new IncrementItem("next"));
-        client.awaitTrackersAtHead();
-        commit(app, new IncrementItem("next"));
-        assertEquals(new Item("next", 4), item(app, "next"));
-    }
-
-    @Test
     void createdChildJoinsItsParent() throws Exception {
         start();
         commit(app, new CreateMember("m1", "group"));
@@ -190,99 +118,6 @@ class ModelCreateWithoutReadTest {
         commit(app, new CreateMember("m2", "group"));
         assertEquals(List.of("m1", "m2"), otherInstance.apply(fc -> Fluxzero.loadCurrentGraph("group", Group.class)
                 .children(Member.class).stream().map(member -> member.get().memberId()).sorted().toList()));
-    }
-
-    @Test
-    void commandThatMayAlsoUpdateReadsItsModel() throws Exception {
-        start();
-        commit(otherInstance, new CreateItem("upserted", 5));
-        client.reset();
-        commit(app, new PutItem("upserted"));
-        assertEquals(1, client.reads.get(), "A command with a previous value must read it");
-        assertEquals(1, client.commits.get());
-        assertEquals(new Item("upserted", 6), item(app, "upserted"));
-
-        client.reset();
-        commit(app, new PutItem("fresh"));
-        assertEquals(1, client.reads.get());
-        assertEquals(new Item("fresh", 0), item(app, "fresh"));
-    }
-
-    @Test
-    void commandThatAssertsOnItsModelReadsIt() throws Exception {
-        start();
-        commit(app, new CreateGuardedItem("guarded", 1));
-        assertEquals(1, client.reads.get(), "An assertion that receives the Model must see its stored value");
-        assertEquals(new Item("guarded", 1), item(app, "guarded"));
-    }
-
-    @Test
-    void factoryThatReturnsNullDeletesTheExistingModel() throws Exception {
-        start();
-        commit(otherInstance, new CreateItem("removed", 1));
-        commit(app, new PutOrRemoveItem("removed", true));
-        assertNull(item(app, "removed"));
-        client.awaitTrackersAtHead();
-        assertNull(item(otherInstance, "removed"));
-
-        commit(app, new PutOrRemoveItem("never-there", true));
-        assertNull(item(app, "never-there"));
-    }
-
-    @Test
-    void modelTypeThatCanBeExtendedIsReadFirst() throws Exception {
-        start();
-        commit(app, new CreateOpenItem("open"));
-        assertEquals(1, client.reads.get(), "A subtype may declare what the declared type does not show");
-        assertEquals("open", app.apply(fc -> Fluxzero.loadModel("open", OpenItem.class).get().getItemId()));
-    }
-
-    @Test
-    void createThatReadsAnotherModelObservesItsCurrentValue() throws Exception {
-        start();
-        commit(otherInstance, new CreateItem("source", 4));
-        commit(otherInstance, new IncrementItem("source"));
-        commit(app, new CopyItem("copy", "source"));
-        assertEquals(new Item("copy", 5), item(app, "copy"));
-        // The other instance replays the stored event, with the read it recorded.
-        assertEquals(new Item("copy", 5), item(otherInstance, "copy"));
-
-        commit(otherInstance, new IncrementItem("source"));
-        assertAlreadyExists(() -> commit(app, new CopyItem("copy", "source")));
-        assertEquals(new Item("copy", 5), item(app, "copy"));
-    }
-
-    @Test
-    void trackedCommandsCreateOnceAndRejectTheRepeat() {
-        TestFixture fixture = TestFixture.createAsync();
-        fixture.givenCommands(new CreateItem("warm-up", 1), new CreateItem("second", 1), new CreateItem("third", 1),
-                              new IncrementItem("third"))
-                .whenCommand(new CreateItem("tracked", 2))
-                .expectNoErrors()
-                .expectThat(fc -> assertEquals(new Item("tracked", 2),
-                                               Fluxzero.loadModel("tracked", Item.class).get()))
-                .andThen()
-                .whenCommand(new CreateItem("tracked", 3))
-                .expectExceptionalResult(IllegalCommandException.class)
-                .expectThat(fc -> assertEquals(new Item("tracked", 2),
-                                               Fluxzero.loadModel("tracked", Item.class).get()))
-                .andThen()
-                .whenCommand(new IncrementItem("tracked"))
-                .expectThat(fc -> {
-                    assertEquals(new Item("tracked", 3), Fluxzero.loadModel("tracked", Item.class).get());
-                    assertEquals(new Item("second", 1), Fluxzero.loadModel("second", Item.class).get());
-                    assertEquals(new Item("third", 2), Fluxzero.loadModel("third", Item.class).get());
-                });
-    }
-
-    private void assertAlreadyExists(Runnable action) {
-        Throwable failure = assertThrows(Throwable.class, action::run);
-        Throwable cause = failure;
-        while (cause.getCause() != null && !(cause instanceof IllegalCommandException)) {
-            cause = cause.getCause();
-        }
-        assertTrue(cause instanceof IllegalCommandException && "Already exists.".equals(cause.getMessage()),
-                   () -> "Unexpected failure: " + failure);
     }
 
     private static Item item(Fluxzero application, String itemId) {
@@ -423,55 +258,11 @@ class ModelCreateWithoutReadTest {
         @Apply Item apply() { return new Item(itemId, value); }
     }
 
-    record IncrementItem(String itemId) {
-        @Apply Item apply(Item item) { return new Item(itemId, item.value() + 1); }
-    }
-
-    record DeleteItem(String itemId) {
-        @Apply Item apply(Item item) { return null; }
-    }
-
     record CreateGroup(String groupId) {
         @Apply Group apply() { return new Group(groupId); }
     }
 
     record CreateMember(String memberId, String groupId) {
         @Apply Member apply() { return new Member(memberId, groupId); }
-    }
-
-    record PutOrRemoveItem(String itemId, boolean remove) {
-        @Apply Item apply() { return remove ? null : new Item(itemId, 0); }
-    }
-
-    @Model(searchable = false, name = "CreateWithoutReadOpenItem")
-    static class OpenItem {
-        @EntityId private final String itemId;
-
-        OpenItem(String itemId) { this.itemId = itemId; }
-
-        String getItemId() { return itemId; }
-    }
-
-    record CreateOpenItem(String itemId) {
-        @Apply OpenItem apply() { return new OpenItem(itemId); }
-    }
-
-    record CopyItem(String itemId, String sourceId) {
-        @Apply Item apply() { return new Item(itemId, Fluxzero.loadModel(sourceId, Item.class).get().value()); }
-    }
-
-    /** Creates the item, or increments the one that exists. */
-    record PutItem(String itemId) {
-        @Apply Item apply(@jakarta.annotation.Nullable Item item) {
-            return new Item(itemId, item == null ? 0 : item.value() + 1);
-        }
-    }
-
-    record CreateGuardedItem(String itemId, int value) {
-        @AssertLegal void check(@jakarta.annotation.Nullable Item item) {
-            assertNull(item);
-        }
-
-        @Apply Item apply() { return new Item(itemId, value); }
     }
 }

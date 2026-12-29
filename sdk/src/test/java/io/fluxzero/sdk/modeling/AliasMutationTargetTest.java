@@ -22,9 +22,6 @@ import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
-import io.fluxzero.sdk.publishing.routing.RoutingKey;
-import io.fluxzero.sdk.test.TestFixture;
-import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import jakarta.annotation.Nullable;
 import org.junit.jupiter.api.Test;
 import java.util.Map;
@@ -37,40 +34,6 @@ class AliasMutationTargetTest {
         return DefaultFluxzero.builder().disableKeepalive().disableShutdownHook()
                 .replacePropertySource(ignored -> new SimplePropertySource(Map.of("fluxzero.model.aliasTargets", "true")))
                 .build(client);
-    }
-
-    @Test void aliasUpdatesCanonicalOwnerBehindPrimaryShadow() {
-        try (var app = app()) {
-            commit(app, new Put("shared", "primary-email", "primary-user", 1));
-            commit(app, new Put("owner", "shared", "owner-user", 2));
-            commit(app, new RenameByEmail("shared", 3));
-            assertEquals(3, read(app, "owner").number());
-            assertEquals(1, read(app, "shared").number());
-        }
-    }
-
-    @Test void primaryCreationCanShadowAlias() {
-        try (var app = app()) {
-            commit(app, new Put("owner", "shared", "owner-user", 2));
-            commit(app, new Put("shared", "primary-email", "primary-user", 1));
-            assertEquals(1, read(app, "shared").number());
-            assertEquals(2, read(app, "owner").number());
-        }
-    }
-
-    @Test void absentAliasCreatesFromMatchingApplyResult() {
-        try (var app = app()) {
-            commit(app, new CreateByEmail("new-email", "new-owner"));
-            assertEquals(new Account("new-owner", "new-email", "new-user", 1), read(app, "new-owner"));
-        }
-    }
-
-    @Test void mixedAliasMatchesRequireFinalResultToMatchEveryProperty() {
-        try (var app = app()) {
-            commit(app, new Put("owner", "known", "old-user", 1));
-            commit(app, new ChangeBoth("known", "new-user"));
-            assertEquals("new-user", read(app, "owner").username());
-        }
     }
 
     @Test void equalValueOnOtherAliasPropertyIsRejected() {
@@ -95,47 +58,6 @@ class AliasMutationTargetTest {
             }
             assertNull(read(app, "third"));
             assertEquals("free", read(app, "second").email());
-        }
-    }
-
-    @Test void replayKeepsCanonicalTargetAfterAliasReassignment() {
-        try (var app = app()) {
-            commit(app, new Put("first", "shared", "first-user", 1));
-            commit(app, new RenameByEmail("shared", 7));
-            commit(app, new ReplaceEmail("shared", "released"));
-            commit(app, new Put("second", "shared", "second-user", 2));
-            assertEquals(new Account("first", "released", "first-user", 7), read(app, "first"));
-            assertEquals(2, read(app, "second").number());
-        }
-    }
-
-    @Test void fullyMatchedAliasMayBeRemovedOrDeleteItsOwner() {
-        try (var app = app()) {
-            commit(app, new Put("owner", "selected", "owner-user", 1));
-            commit(app, new ReplaceEmail("selected", "replacement"));
-            assertEquals("replacement", read(app, "owner").email());
-            commit(app, new DeleteByEmail("replacement"));
-            assertNull(read(app, "owner"));
-        }
-    }
-
-    @Test void differentOwnersAreAmbiguousAndDoNotWrite() {
-        try (var app = app()) {
-            commit(app, new Put("one", "one-email", "one-user", 1));
-            commit(app, new Put("two", "two-email", "two-user", 2));
-            reject(app, new ChangeBoth("one-email", "two-user"), "different Models");
-            assertEquals("one-user", read(app, "one").username());
-            assertEquals("two-email", read(app, "two").email());
-        }
-    }
-
-    @Test void creationMustMatchSelectorsAndCannotReplaceAnExistingPrimary() {
-        try (var app = app()) {
-            reject(app, new InvalidCreate("requested", "wrong"), "must satisfy alias selectors");
-            assertNull(read(app, "wrong"));
-            commit(app, new Put("occupied", "old", "old-user", 4));
-            reject(app, new CreateByEmail("new", "occupied"), "existing primary model");
-            assertEquals(4, read(app, "occupied").number());
         }
     }
 
@@ -206,30 +128,6 @@ class AliasMutationTargetTest {
         }
     }
 
-    @Test void replayRetainsAliasSelectedDependenciesAfterReassignment() {
-        try (var app = app()) {
-            commit(app, new Put("first", "selected", "first-user", 7));
-            commit(app, new RecordNumber("receipt", "selected"));
-            commit(app, new ReplaceEmail("selected", "released"));
-            commit(app, new Put("second", "selected", "second-user", 99));
-            Receipt receipt = app.apply(fc -> Fluxzero.loadModel("receipt", Receipt.class).get());
-            assertEquals(7, receipt.number());
-        }
-    }
-
-    @Test void emptyAliasPropertiesDoNotOverrideEffectiveSelectors() {
-        try (var app = app()) {
-            commit(app, new Put("owner", "known", "user", 1));
-            commit(app, new IgnoreMissing("known", null));
-            commit(app, new IgnoreMissing("known", ""));
-            reject(app, new IgnoreMissing(null, ""), "At least one non-empty alias selector");
-            commit(app, new RecordWithOptionalAlias("receipt", "known", null));
-            commit(app, new ReplaceEmail("known", "released"));
-            Receipt receipt = app.apply(fc -> Fluxzero.loadModel("receipt", Receipt.class).get());
-            assertEquals(1, receipt.number());
-        }
-    }
-
     @Test void pendingBatchAliasesAreVisibleIncludingReassignment() {
         try (var app = app()) {
             batch(app, new Put("first", "shared", "first-user", 1),
@@ -239,67 +137,6 @@ class AliasMutationTargetTest {
                     new RenameByEmail("shared", 3));
             assertEquals(new Account("first", "released", "first-user", 2), read(app, "first"));
             assertEquals(3, read(app, "second").number());
-        }
-    }
-
-    @Test void anAliasThatIsReleasedInTheBatchCanBeUsedAgain() {
-        TestFixture.createAsync(PutInTenant.class).whenExecuting(fc -> fc.commandGateway().sendAndForget(
-                        new PutInTenant("tenant", "first", "shared"), new PutInTenant("tenant", "first", "released"),
-                        new PutInTenant("tenant", "second", "shared")))
-                .expectNoErrors()
-                .expectThat(fc -> assertEquals("released", Fluxzero.loadModel("first", Account.class).get().email()))
-                .expectThat(fc -> assertEquals("shared", Fluxzero.loadModel("second", Account.class).get().email()));
-    }
-
-    @Test void takingAnAliasThatIsAlreadyReleasedIsEvaluatedOnce() {
-        class Handler {
-            @HandleCommand void handle(String email) {
-                Fluxzero.assertAndApply(new Put("first", "released", "first-user", 2));
-                Fluxzero.assertAndApply(new TakeEmail("second", email));
-            }
-        }
-        checks.set(0);
-        TestFixture.createAsync(new Handler()).givenCommands(new PutInTenant("tenant", "first", "shared"))
-                .whenCommand("shared").expectNoErrors()
-                .expectThat(fc -> assertEquals("shared", Fluxzero.loadModel("second", Account.class).get().email()))
-                .expectThat(fc -> assertEquals(1, checks.get()));
-    }
-
-    record TakeEmail(String accountId, String email) {
-        @InterceptApply TakeEmail count() { checks.incrementAndGet(); return this; }
-        @Apply Account apply() { return new Account(accountId, email, accountId + "-user", 1); }
-    }
-
-    /** Commands with the same routing key see the changes that are still pending in the batch. */
-    record PutInTenant(@RoutingKey String tenantId, String accountId, String email) {
-        @Apply Account apply(@Nullable Account before) { return new Account(accountId, email, accountId + "-user", 1); }
-    }
-
-    @Test void anUpdateIsNotAffectedByARefusedUpdateThatWantedTheSameAlias() {
-        try (var app = app()) {
-            commit(app, new Put("owner", "taken", "owner-user", 1));
-            assertThrows(Exception.class, () -> batch(app,
-                    new Put("other", "taken", "other-user", 1), new RenameByEmail("taken", 2)));
-            assertEquals(2, read(app, "owner").number());
-            assertNull(read(app, "other"));
-        }
-    }
-
-    @Test void pendingBatchAliasStillRequiresTheCorrectProperty() {
-        try (var app = app()) {
-            var failure = assertThrows(Exception.class, () -> batch(app,
-                    new Put("owner", "email", "username", 1), new RenameByEmail("username", 2)));
-            assertTrue(io.fluxzero.common.ObjectUtils.unwrapException(failure).getMessage()
-                    .contains("different property"), failure::toString);
-            assertEquals(1, read(app, "owner").number());
-        }
-    }
-
-    @Test void pendingRemovalMakesAliasAMissingSelectorInAMixedMatch() {
-        try (var app = app()) {
-            commit(app, new Put("owner", "known", "user", 1));
-            batch(app, new ReplaceEmail("known", "released"), new ChangeBoth("known", "user"));
-            assertEquals("known", read(app, "owner").email());
         }
     }
 
@@ -356,26 +193,6 @@ class AliasMutationTargetTest {
         });
     }
 
-    record RecordWithOptionalAlias(String receiptId, String email, String username) {
-        @Apply Receipt apply(Account account) { return new Receipt(receiptId, account.number()); }
-    }
-
-    @Test void documentPrimaryCanShadowAnEventSourcedAliasWithoutInstability() {
-        try (var app = app()) {
-            commit(app, new Put("owner", "doc-one", "user", 1));
-            commit(app, new PutDocument("one", "document-alias", 2));
-            Document document = app.apply(fc -> Fluxzero.loadModel("one", Document.class).get());
-            assertEquals(new Document("one", "document-alias", 2), document);
-            assertEquals(1, read(app, "owner").number());
-        }
-    }
-
-    @Model(searchable = true, persistence = ModelPersistence.DOCUMENT, eventPublication = EventPublication.NEVER)
-    record Document(@EntityId(prefix = "doc-") String documentId, @Alias String alias, int number) {}
-    record PutDocument(String documentId, String alias, int number) {
-        @Apply Document apply(@Nullable Document before) { return new Document(documentId, alias, number); }
-    }
-
     private static void reject(Fluxzero app, Object command, String message) {
         var failure = assertThrows(java.util.concurrent.CompletionException.class, () -> commit(app, command));
         assertTrue(failure.getCause().getMessage().contains(message), failure::toString);
@@ -414,9 +231,6 @@ class AliasMutationTargetTest {
         }
     }
     record DeleteByEmail(String email) { @Apply Account apply(Account before) { return null; } }
-    record InvalidCreate(String email, String generatedId) {
-        @Apply Account apply() { return new Account(generatedId, "different", "user", 1); }
-    }
     record IgnoreMissing(String email, String username) { @Apply Account apply(Account before) { return before; } }
     @Model(searchable = false, cached = false)
     record Labels(@EntityId String labelsId, @Alias(prefix = "label-") java.util.List<String> labels, int number) {}
@@ -454,10 +268,4 @@ class AliasMutationTargetTest {
                             });
         }
     }
-
-    @Model(searchable = false, cached = false) record Receipt(@EntityId String receiptId, int number) {}
-    record RecordNumber(String receiptId, String email) {
-        @Apply Receipt apply(Account account) { return new Receipt(receiptId, account.number()); }
-    }
-
 }

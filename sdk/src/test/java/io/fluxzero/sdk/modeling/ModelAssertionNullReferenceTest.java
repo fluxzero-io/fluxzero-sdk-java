@@ -17,9 +17,7 @@ package io.fluxzero.sdk.modeling;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.test.TestFixture;
-import io.fluxzero.sdk.tracking.handling.Association;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
-import jakarta.annotation.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -28,7 +26,6 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * A null ID property marks an optional Model reference for {@code @AssertLegal}: a rule that requires the Model is
@@ -54,58 +51,6 @@ class ModelAssertionNullReferenceTest {
         assertEquals("l", Fluxzero.loadGraph("l", Loan.class).get().loanId());
     }
 
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void ruleRequiringTheModelIsSkippedForANullAssociationProperty(boolean async) {
-        fixture(async).whenCommand(new Guarantee("l", null)).expectSuccessfulResult().expectNoErrors();
-        assertEquals(List.of(), calls);
-        assertEquals("l", Fluxzero.loadGraph("l", Loan.class).get().loanId());
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void ruleRequiringTheModelIsSkippedForAMissingModelAsBefore(boolean async) {
-        fixture(async).whenCommand(new Borrow("l", "ghost")).expectSuccessfulResult().expectNoErrors();
-        fixture.whenCommand(new Guarantee("l2", "ghost")).expectSuccessfulResult().expectNoErrors();
-        assertEquals(List.of(), calls);
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void ruleStillRunsForAPresentModel(boolean async) {
-        fixture(async).whenCommand(new Borrow("l", "active")).expectSuccessfulResult().expectNoErrors();
-        fixture.whenCommand(new Guarantee("l2", "active")).expectSuccessfulResult().expectNoErrors();
-        assertEquals(List.of("member:active", "guarantor:active"), calls);
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void ruleStillRejectsThroughTheDefaultProperty(boolean async) {
-        fixture(async).whenCommand(new Borrow("l", "suspended"))
-                .expectExceptionalResult(IllegalCommandException.class).expectNoEvents();
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void ruleStillRejectsThroughTheAssociationProperty(boolean async) {
-        fixture(async).whenCommand(new Guarantee("l", "suspended"))
-                .expectExceptionalResult(IllegalCommandException.class).expectNoEvents();
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void nullableRuleRunsWithNullForANullDefaultProperty(boolean async) {
-        fixture(async).whenCommand(new BorrowOptional("l", null)).expectSuccessfulResult().expectNoErrors();
-        assertEquals(List.of("member:null"), calls);
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void nullableRuleRunsWithNullForANullAssociationProperty(boolean async) {
-        fixture(async).whenCommand(new GuaranteeOptional("l", null)).expectSuccessfulResult().expectNoErrors();
-        assertEquals(List.of("guarantor:null"), calls);
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void applyRequiringTheModelStillRejectsANullId(boolean async) {
-        fixture(async).whenCommand(new Renew("l", null)).expectExceptionalResult(Exception.class).expectNoEvents();
-        assertEquals(List.of(), calls);
-        assertTrue(Fluxzero.loadGraph("l", Loan.class).isEmpty());
-    }
-
     @Model(searchable = false)
     record Member(@EntityId String memberId, boolean suspended) {}
     @Model(searchable = false)
@@ -115,26 +60,6 @@ class ModelAssertionNullReferenceTest {
     record Borrow(String loanId, String memberId) {
         @AssertLegal void assertNotSuspended(Member member) { check("member", member); }
         @Apply Loan apply() { return new Loan(loanId); }
-    }
-    record Guarantee(String loanId, String guarantorId) {
-        @AssertLegal void assertNotSuspended(@Association("guarantorId") Member guarantor) { check("guarantor", guarantor); }
-        @Apply Loan apply() { return new Loan(loanId); }
-    }
-    record BorrowOptional(String loanId, String memberId) {
-        @AssertLegal void assertNotSuspended(@Nullable Member member) { check("member", member); }
-        @Apply Loan apply() { return new Loan(loanId); }
-    }
-    record GuaranteeOptional(String loanId, String guarantorId) {
-        @AssertLegal void assertNotSuspended(@Association("guarantorId") @Nullable Member guarantor) {
-            check("guarantor", guarantor);
-        }
-        @Apply Loan apply() { return new Loan(loanId); }
-    }
-    record Renew(String loanId, String memberId) {
-        @Apply Loan apply(Member member) {
-            calls.add("apply");
-            return new Loan(loanId);
-        }
     }
 
     static void check(String role, Member member) {

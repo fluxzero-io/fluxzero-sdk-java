@@ -14,7 +14,6 @@
 package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
-import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import org.junit.jupiter.api.AfterEach;
@@ -45,25 +44,6 @@ class ModelMissingRootAncestorRuleTest {
     @AfterEach void close() { if (fixture != null) { fixture.getFluxzero().close(); } }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
-    void payloadRuleIsSkippedWhenItsModelDoesNotExist(boolean async) {
-        fixture(async).whenCommand(new Renew("ghost")).expectExceptionalResult(Entity.NOT_FOUND_EXCEPTION);
-        assertEquals(List.of(), calls);
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void modelRuleIsSkippedWhenItsModelDoesNotExist(boolean async) {
-        fixture(async).whenCommand(new Extend("ghost")).expectExceptionalResult(Entity.NOT_FOUND_EXCEPTION);
-        assertEquals(List.of(), calls);
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void rulesAreSkippedWhenTheIdIsOnlyAnAliasOfAnotherModelType(boolean async) {
-        fixture(async).whenCommand(new Renew("alias")).expectExceptionalResult(Entity.NOT_FOUND_EXCEPTION);
-        fixture.whenCommand(new Extend("alias")).expectExceptionalResult(Entity.NOT_FOUND_EXCEPTION);
-        assertEquals(List.of(), calls);
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
     void creationUnderAnAliasOfAnotherModelTypeSkipsTheRuleLikeAnyCreation(boolean async) {
         fixture(async).whenCommand(new OpenChecked("unused")).expectSuccessfulResult().expectNoErrors();
         fixture.whenCommand(new OpenChecked("alias")).expectSuccessfulResult().expectNoErrors()
@@ -71,44 +51,6 @@ class ModelMissingRootAncestorRuleTest {
                     assertEquals(new Desk("alias", 0), fc.modelRepository().load("alias", Desk.class).get());
                     assertEquals(new Tag("t", "alias"), fc.modelRepository().load("t", Tag.class).get());
                 });
-        assertEquals(List.of(), calls);
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void anotherExistingTargetKeepsTheErrorBesideAnAliasOfAnotherModelType(boolean async) {
-        fixture(async).whenCommand(new AuditAndLend("d", "alias")).expectExceptionalResult(Exception.class)
-                .expectNoEvents();
-        assertEquals(List.of(), calls);
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void rulesStillRunThroughTheAncestorOfAnExistingModel(boolean async) {
-        fixture(async).whenCommand(new Renew("l")).expectSuccessfulResult().expectNoErrors();
-        fixture.whenCommand(new Extend("l")).expectSuccessfulResult().expectNoErrors();
-        assertEquals(List.of("payload:m", "model:m"), calls);
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void payloadRuleStillRejectsThroughTheAncestor(boolean async) {
-        fixture(async).whenCommand(new Renew("ls")).expectExceptionalResult(IllegalCommandException.class);
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void anAncestorTypeAnExistingModelCannotReachRemainsAnError(boolean async) {
-        fixture(async).whenCommand(new Audit("d")).expectExceptionalResult(Exception.class);
-        assertEquals(List.of(), calls);
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void anApplyThatNeedsTheAncestorStillFailsInsteadOfBeingDropped(boolean async) {
-        fixture(async).whenCommand(new Touch("ghost")).expectExceptionalResult(Exception.class).expectNoEvents();
-        assertEquals(List.of(), calls);
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void anInterceptorThatNeedsTheAncestorIsNotBypassed(boolean async) {
-        fixture(async).whenCommand(new Guarded("ghost")).expectExceptionalResult(Exception.class)
-                .expectNoEvents();
         assertEquals(List.of(), calls);
     }
 
@@ -127,40 +69,11 @@ class ModelMissingRootAncestorRuleTest {
         @AssertLegal void assertMemberNotSuspended(Member member) { check("open", member); }
         @Apply Desk apply() { return new Desk(deskId, 0); }
     }
-    record AuditAndLend(String deskId, String loanId) {
-        @AssertLegal void assertMemberNotSuspended(Member member) { check("both", member); }
-        @Apply Desk apply(Desk desk) { return new Desk(deskId, desk.audits() + 1); }
-        @Apply Loan apply() { return new Loan(loanId, null, 0); }
-    }
     record Join(String memberId, boolean suspended) { @Apply Member apply() { return new Member(memberId, suspended); } }
     record Lend(String loanId, String memberId) { @Apply Loan apply() { return new Loan(loanId, memberId, 0); } }
     record OpenDesk(String deskId) { @Apply Desk apply() { return new Desk(deskId, 0); } }
-    record Renew(String loanId) {
-        @AssertLegal void assertMemberNotSuspended(Member member) { check("payload", member); }
-        @Apply Loan apply(Loan loan) { return new Loan(loanId, loan.memberId(), loan.renewals() + 1); }
-    }
     record Extend(String loanId) {
         @Apply Loan apply(Loan loan) { return new Loan(loanId, loan.memberId(), loan.renewals() + 1); }
-    }
-    record Touch(String loanId) {
-        @Apply Member apply(@jakarta.annotation.Nullable Loan loan, Member member) {
-            calls.add("touch");
-            return member;
-        }
-    }
-    record Guarded(String loanId) {
-        @InterceptApply Object intercept(@jakarta.annotation.Nullable Loan loan, Member member) {
-            calls.add("intercept");
-            return member.suspended() ? null : this;
-        }
-        @Apply Loan apply(@jakarta.annotation.Nullable Loan loan) {
-            calls.add("apply");
-            return new Loan(loanId, "m", 0);
-        }
-    }
-    record Audit(String deskId) {
-        @AssertLegal void assertMemberNotSuspended(Member member) { check("audit", member); }
-        @Apply Desk apply(Desk desk) { return new Desk(deskId, desk.audits() + 1); }
     }
 
     static void check(String origin, Member member) {

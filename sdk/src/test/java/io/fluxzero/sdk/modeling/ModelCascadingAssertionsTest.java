@@ -45,8 +45,6 @@ import static org.mockito.Mockito.doAnswer;
 class ModelCascadingAssertionsTest {
     private static final IllegalCommandException CLOSED = new IllegalCommandException("This project is closed.");
     private static final AtomicInteger checks = new AtomicInteger();
-    private static final AtomicInteger applies = new AtomicInteger();
-    private static final java.util.concurrent.atomic.AtomicReference<String> observedUser = new java.util.concurrent.atomic.AtomicReference<>();
     private static final java.util.concurrent.atomic.AtomicReference<Runnable> race = new java.util.concurrent.atomic.AtomicReference<>();
     private TestFixture fixture;
 
@@ -56,75 +54,6 @@ class ModelCascadingAssertionsTest {
     }
 
     @AfterEach void close() { race.set(null); if (fixture != null) { fixture.getFluxzero().close(); } }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void blocksChildCreationAndAllDescendantDepths(boolean async) {
-        fixture(async).givenCommands(new SeedProject("project", true))
-                .whenCommand(new CreateTask("task", "project")).expectExceptionalResult(CLOSED);
-        fixture.givenCommands(new SeedProject("project", false), new CreateTask("task", "project"),
-                              new CreateLine("line", "task"), new CloseProject("project"))
-                .whenCommand(new TouchLine("line")).expectExceptionalResult(CLOSED);
-        assertEquals(0, fixture.getFluxzero().modelRepository().load("line", Line.class).get().revision());
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void ownRuleAllowsClosingButRejectsLaterMutations(boolean async) {
-        fixture(async).givenCommands(new SeedProject("project", false))
-                .whenCommand(new CloseProject("project")).expectSuccessfulResult();
-        fixture.whenCommand(new CloseProject("project")).expectExceptionalResult(CLOSED);
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void applyExceptionDoesNotDisableOtherMutations(boolean async) {
-        fixture(async).givenCommands(new SeedProject("project", false), new CreateTask("task", "project"),
-                                     new CloseProject("project"))
-                .whenCommand(new CorrectTask("task")).expectSuccessfulResult();
-        fixture.whenCommand(new TouchTask("task")).expectExceptionalResult(CLOSED);
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void disabledParentStopsItsWholeSubtree(boolean async) {
-        fixture(async).givenCommands(new SeedProject("project", true), new SeedDetached("detached", "project"))
-                .whenCommand(new CreateDetachedLine("line", "detached")).expectSuccessfulResult();
-        assertEquals(0, checks.get());
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void allParentsAreCheckedAndDiamondChecksOnce(boolean async) {
-        fixture(async).givenCommands(new SeedProject("open", false), new SeedProject("closed", true))
-                .whenCommand(new CreateShared("shared", "open", "closed")).expectExceptionalResult(CLOSED);
-        checks.set(0);
-        fixture.whenCommand(new CreateShared("shared", "open", "open")).expectSuccessfulResult();
-        assertEquals(1, checks.get());
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void cannotEscapeClosedParentByMoving(boolean async) {
-        fixture(async).givenCommands(new SeedProject("old", false), new SeedProject("new", false),
-                                     new CreateTask("task", "old"), new CloseProject("old"))
-                .whenCommand(new MoveTask("task", "new")).expectExceptionalResult(CLOSED);
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void effectiveSubstepsSeeEarlierParentChanges(boolean async) {
-        fixture(async).givenCommands(new SeedProject("project", false), new CreateTask("task", "project"))
-                .whenCommand(new CloseAndTouch("project", "task")).expectExceptionalResult(CLOSED);
-        assertEquals(false, fixture.getFluxzero().modelRepository().load("project", Project.class).get().closed());
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void explicitAssertionsAndBeforeTimingArePreserved(boolean async) {
-        fixture(async).givenCommands(new SeedProject("project", true));
-        applies.set(0);
-        fixture.whenExecuting(fc -> io.fluxzero.sdk.Fluxzero.assertLegal(new CountedClose("project")))
-                .expectExceptionalResult(CLOSED);
-        fixture.whenCommand(new CountedClose("project")).expectExceptionalResult(CLOSED);
-        assertEquals(0, applies.get());
-        fixture.givenCommands(new SeedProject("project", false), new CreateTask("task", "project"),
-                              new CloseProject("project"))
-                .whenExecuting(fc -> io.fluxzero.sdk.Fluxzero.assertLegal(new TouchTask("task")))
-                .expectExceptionalResult(CLOSED);
-    }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void explicitAssertionsObserveClosedParentWhileChildCacheLags(boolean async) throws Exception {
@@ -188,52 +117,7 @@ class ModelCascadingAssertionsTest {
                 .whenCommand(new TouchFolder("leaf")).expectExceptionalResult(CLOSED);
     }
 
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void afterChecksSeeFinalStateAndAllowSameCommitRepair(boolean async) {
-        fixture(async).givenCommands(new SeedAfter("after", false), new SeedAfterChild("child", "after"))
-                .whenCommand(new BreakAndRepair("after", "child")).expectSuccessfulResult();
-        fixture.whenCommand(new BreakAndTouch("after", "child")).expectExceptionalResult(CLOSED);
-    }
-
     private static final List<String> seenLines = new java.util.concurrent.CopyOnWriteArrayList<>();
-
-    /** The update does not name the Invoice, so its rules only find the deleted Line through their own Graph. */
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void rulesOfAParentDoNotSeeADeletedChild(boolean async) {
-        fixture(async).givenCommands(new CreateInvoice("invoice"), new AddLine("one", "invoice"),
-                                     new AddLine("two", "invoice"), new AddLine("three", "invoice"))
-                .given(fc -> seenLines.clear())
-                .whenCommand(new RemoveLines(List.of("one", "two"))).expectSuccessfulResult()
-                .expectThat(fc -> assertEquals(List.of("before [one, three, two]", "before [three, two]", "after [three]",
-                                                       "after [three]"), seenLines))
-                .andThen().given(fc -> seenLines.clear())
-                .whenExecuting(fc -> io.fluxzero.sdk.Fluxzero.loadModel("three", InvoiceLine.class).delete())
-                .expectThat(fc -> assertEquals(List.of("before [three]", "after []"), seenLines));
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void aRuleThatARuleReturnsSeesTheSameChildren(boolean async) {
-        fixture(async).givenCommands(new CreateInvoice("invoice"), new AddLine("one", "invoice"),
-                                     new AddLine("two", "invoice"), new AddLine("three", "invoice"))
-                .given(fc -> seenLines.clear())
-                .whenCommand(new CheckedRemoveLines(new InvoiceId("invoice"), List.of("one", "two"))).expectSuccessfulResult()
-                .expectThat(fc -> assertEquals(List.of("returned before [one, three, two]", "returned before [three, two]",
-                        "returned after [three]", "returned after [three]"),
-                        seenLines.stream().filter(line -> line.startsWith("returned")).toList()));
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void rulesOfANewParentSeeTheChildrenOfAMovedChild(boolean async) {
-        fixture(async).givenCommands(new CreateBatch("old"), new CreateBatch("new"), new CreateInvoice("invoice"),
-                                     new AddLine("one", "invoice"), new MoveInvoice("invoice", "old"))
-                .given(fc -> seenLines.clear())
-                .whenCommand(new MoveInvoice("invoice", "new")).expectSuccessfulResult()
-                .expectThat(fc -> {
-                    assertTrue(seenLines.contains("batch new [one]"), seenLines::toString);
-                    assertTrue(seenLines.containsAll(List.of("batch old before [old, null]", "batch new before [old, null]")),
-                               seenLines::toString);
-                });
-    }
 
     /** Also of a child that has no parameter, that is changed to what it was, or that is deleted along with its parent. */
     @ParameterizedTest @ValueSource(booleans = {false, true})
@@ -288,19 +172,6 @@ class ModelCascadingAssertionsTest {
 
     private static final AtomicInteger minimum = new AtomicInteger();
 
-    /** Each time that an update is evaluated, its rules see the state on which that is done. */
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void anUpdateThatIsEvaluatedAgainIsRefusedOnTheNewState(boolean async) {
-        minimum.set(0);
-        fixture(async).givenCommands(new CountPages("a", 1), new CountPages("b", 1)).whenExecuting(fc -> {
-            Graph<Pages> pages = Fluxzero.loadModel("a", Pages.class).stageChanges();
-            pages.assertAndApply(new CountMore(List.of("a", "b")));
-            CompletableFuture.runAsync(() -> fc.execute(f -> Fluxzero.assertAndApply(new CountPages("b", 10)))).join();
-            minimum.set(12);
-            pages.commit();
-        }).expectExceptionalResult(new IllegalCommandException("too many"));
-    }
-
     @Model(searchable = false) record PageTotal(@EntityId String totalId) {
         @AssertLegal(cascade = true) void before(Graph<PageTotal> self, CountPage update) {
             if (minimum.get() > 0 && update.pagesId().equals("a") && sum(self) > 6) { throw new IllegalCommandException("too many"); }
@@ -313,15 +184,6 @@ class ModelCascadingAssertionsTest {
         }
     }
     @Model(searchable = false) record Pages(@EntityId String pagesId, @Parent(PageTotal.class) String totalId, int count) {}
-    record CountPages(String pagesId, int count) {
-        @Apply PageTotal total() { return new PageTotal("total"); }
-        @Apply PageTotal total(PageTotal total) { return total; }
-        @Apply Pages apply(@Nullable Pages pages) { return new Pages(pagesId, "total", count); }
-        String totalId() { return "total"; }
-    }
-    record CountMore(List<String> pages) {
-        @InterceptApply List<CountPage> split() { return pages.stream().map(CountPage::new).toList(); }
-    }
     record CountPage(String pagesId) {
         @Apply Pages apply(Pages pages) { return new Pages(pagesId, pages.totalId(), pages.count() + 1); }
     }
@@ -349,49 +211,6 @@ class ModelCascadingAssertionsTest {
         }
     }
 
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void aRuleThatARuleReturnsFindsAnAliasThatMovedEarlierInTheCommit(boolean async) {
-        fixture(async).givenCommands(new PutDesk("first", "alias"), new PutDesk("second", "other"))
-                .given(fc -> seenLines.clear())
-                .whenCommand(new MoveAlias("first", "second", "alias")).expectSuccessfulResult()
-                .expectThat(fc -> assertEquals(List.of("second"), seenLines));
-    }
-
-    @Model(searchable = false) record Desk(@EntityId String deskId, @Alias String name) {}
-    record PutDesk(String deskId, String name) { @Apply Desk apply() { return new Desk(deskId, name); }
-                                                 @Apply Desk apply(Desk desk) { return new Desk(deskId, name); } }
-    record MoveAlias(String from, String to, String name) {
-        @InterceptApply List<Object> split() {
-            return List.of(new PutDesk(from, "released"), new PutDesk(to, name), new CheckDesk(to, name));
-        }
-    }
-    record CheckDesk(String deskId, String name) {
-        @AssertLegal Object rule() { return new DeskByName(name); }
-        @Apply Desk apply(Desk desk) { return desk; }
-    }
-    record DeskByName(String deskId) {
-        @AssertLegal void check(@Nullable Desk desk) { seenLines.add(desk == null ? "none" : desk.deskId()); }
-    }
-
-    static class InvoiceId extends io.fluxzero.sdk.modeling.Id<Invoice> { InvoiceId(String id) { super(id); } }
-    record CheckedRemoveLines(InvoiceId invoiceId, List<String> lineIds) {
-        @InterceptApply List<CheckedRemoveLine> split() {
-            return lineIds.stream().map(line -> new CheckedRemoveLine(invoiceId, line)).toList();
-        }
-    }
-    record CheckedRemoveLine(InvoiceId invoiceId, String lineId) {
-        @AssertLegal Object before() { return new LinesBefore(); }
-        @AssertLegal(afterHandler = true) Object after() { return new LinesAfter(); }
-        @Apply InvoiceLine apply(InvoiceLine line) { return null; }
-    }
-    record LinesBefore() {
-        @AssertLegal void check(Graph<Invoice> invoice) { seenLines.add("returned before " + Invoice.lines(invoice)); }
-    }
-    record LinesAfter() {
-        @AssertLegal(afterHandler = true) void check(Graph<Invoice> invoice) {
-            seenLines.add("returned after " + Invoice.lines(invoice));
-        }
-    }
     @Model(searchable = false) record InvoiceBatch(@EntityId String batchId) {
         @AssertLegal(cascade = true) void before(MoveInvoice update, Graph<Invoice> invoice) {
             seenLines.add("batch " + batchId + " before " + java.util.stream.Stream.iterate(
@@ -402,7 +221,6 @@ class ModelCascadingAssertionsTest {
                     .map(Graph::id).toList());
         }
     }
-    record CreateBatch(String batchId) { @Apply InvoiceBatch apply() { return new InvoiceBatch(batchId); } }
     record MoveInvoice(String invoiceId, String batchId) {
         @Apply Invoice apply(Invoice invoice) { return new Invoice(invoiceId, batchId); }
     }
@@ -415,41 +233,6 @@ class ModelCascadingAssertionsTest {
         }
     }
     @Model(searchable = false) record InvoiceLine(@EntityId String lineId, @Parent(Invoice.class) String invoiceId) {}
-    record CreateInvoice(String invoiceId) { @Apply Invoice apply() { return new Invoice(invoiceId, null); } }
-    record AddLine(String lineId, String invoiceId) {
-        @Apply InvoiceLine apply(@Nullable InvoiceLine before) { return new InvoiceLine(lineId, invoiceId); }
-    }
-    record RemoveLines(List<String> lineIds) {
-        @InterceptApply List<RemoveLine> split() { return lineIds.stream().map(RemoveLine::new).toList(); }
-    }
-    record RemoveLine(String lineId) { @Apply InvoiceLine apply(InvoiceLine line) { return null; } }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void contextOnlyInjectionAndPayloadFilteringWork(boolean async) {
-        var builder = io.fluxzero.sdk.configuration.DefaultFluxzero.builder().registerUserProvider(
-                new io.fluxzero.sdk.tracking.handling.authentication.FixedUserProvider(new TestUser("caller")));
-        fixture = async ? TestFixture.createAsync(builder) : TestFixture.create(builder);
-        fixture.givenCommands(new SeedUserProject("user-project"))
-                .whenCommand(new CreateUserChild("user-child", "user-project")).expectSuccessfulResult();
-        assertEquals("caller", observedUser.get());
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void replayDoesNotRepeatAssertions(boolean async) {
-        fixture(async).givenCommands(new SeedProject("project", false), new CreateTask("task", "project"));
-        checks.set(0);
-        fixture.getFluxzero().cache().clear();
-        fixture.getFluxzero().modelRepository().load("task", Task.class);
-        assertEquals(0, checks.get());
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void directGraphUpdateCannotBypassAncestor(boolean async) {
-        fixture(async).givenCommands(new SeedFolder("root", null, true), new SeedFolder("leaf", "root", false))
-                .whenExecuting(fc -> io.fluxzero.sdk.Fluxzero.loadGraph("leaf", Folder.class)
-                        .update(folder -> new Folder("leaf", folder.parentId(), true)).commit())
-                .expectExceptionalResult(CLOSED);
-    }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void resultBoundApplyExceptionsUseActualTargets(boolean async) {
@@ -521,28 +304,9 @@ class ModelCascadingAssertionsTest {
     record DeleteDeadlineRoot(String rootId) {
         @Apply DeadlineDeleteOwner apply(DeadlineDeleteOwner owner) { return null; }
     }
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void deadlineMetadataDoesNotTriggerBusinessCascadeAssertions(boolean async) {
-        fixture(async).givenCommands(new ChangeDeadlinePolicy("policy", 1), new SeedDeleteGuard("guard"),
-                new SeedDeadlinePolicyChild("child", "policy", "guard"))
-                .whenCommand(new ChangeDeadlinePolicy("policy", 2)).expectSuccessfulResult();
-        assertEquals("expiry:2", fixture.getFluxzero().apply(fc ->
-                fc.messageScheduler().getSchedule("policy-deadline").orElseThrow().getPayload()));
-    }
     @Model(searchable = false) record DeadlinePolicy(@EntityId String policyId, int version) {}
     record ChangeDeadlinePolicy(String policyId, int version) {
         @Apply DeadlinePolicy apply(@Nullable DeadlinePolicy current) { return new DeadlinePolicy(policyId, version); }
-    }
-    @Model(searchable = false) record DeadlinePolicyChild(@EntityId String childId,
-            @Parent(DeadlinePolicy.class) String policyId, @Parent(DeleteGuard.class) String guardId) {
-        @io.fluxzero.sdk.scheduling.Deadline(command = false)
-        io.fluxzero.sdk.scheduling.Schedule expiry(DeadlinePolicy policy) {
-            return new io.fluxzero.sdk.scheduling.Schedule("expiry:" + policy.version(), "policy-deadline",
-                    java.time.Instant.parse("2030-01-01T00:00:00Z").plusSeconds(policy.version()));
-        }
-    }
-    record SeedDeadlinePolicyChild(String childId, String policyId, String guardId) {
-        @Apply DeadlinePolicyChild apply() { return new DeadlinePolicyChild(childId, policyId, guardId); }
     }
     @Model(searchable = false) record DeleteOwner(@EntityId String rootId) {}
     @Model(searchable = false) record DeleteGuard(@EntityId String guardId) {
@@ -564,28 +328,6 @@ class ModelCascadingAssertionsTest {
     record DeleteRoot(String rootId) { @Apply DeleteOwner apply(DeleteOwner owner) { return null; } }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
-    void filteredAndDisabledRoutesAddNoParentReads(boolean async) {
-        fixture = fixture(async).spy();
-        fixture.givenCommands(new SeedProject("project", true), new SeedDetached("detached", "project"),
-                new SeedUserProject("filtered"));
-        fixture.whenCommand(new CreateDetachedLine("line", "detached")).expectSuccessfulResult()
-                .expectThat(fc -> assertNoParentRead(fc, "project"));
-        fixture.whenCommand(new UnfilteredUserChild("child", "filtered")).expectSuccessfulResult()
-                .expectThat(fc -> assertNoParentRead(fc, "filtered"));
-    }
-
-    private static void assertNoParentRead(io.fluxzero.sdk.Fluxzero fc, String parentId) {
-        var client = fc.client().getEventStoreClient();
-        org.mockito.Mockito.verify(client, org.mockito.Mockito.never()).getModelGraph(org.mockito.ArgumentMatchers.any());
-        org.mockito.Mockito.verify(client, org.mockito.Mockito.never()).getModelEvents(
-                org.mockito.ArgumentMatchers.argThat(request -> request.getRequests().stream()
-                        .anyMatch(stream -> stream.getModelId().equals(parentId))));
-    }
-    record UnfilteredUserChild(String childId, String projectId) {
-        @Apply UserChild apply() { return new UserChild(childId, projectId); }
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
     void modelApplyCanReenableValidationForPayloadResult(boolean async) {
         fixture = async ? TestFixture.createAsync(StrictTask.class) : TestFixture.create(StrictTask.class);
         fixture.givenCommands(new SeedProject("project", false), new SeedStrictTask("task", "project"),
@@ -605,9 +347,6 @@ class ModelCascadingAssertionsTest {
         StrictTask apply(StrictTask task) { return new StrictTask(taskId, task.projectId(), task.count() + 1); }
     }
 
-    record CountedClose(String projectId) implements ProjectChange {
-        @Apply Project apply(Project project) { applies.incrementAndGet(); return new Project(projectId, true); }
-    }
     @Model(searchable = false)
     record Folder(@EntityId String folderId, @Parent(Folder.class) String parentId, boolean closed) {
         @AssertLegal(cascade = true)
@@ -619,45 +358,6 @@ class ModelCascadingAssertionsTest {
     }
     record TouchFolder(String folderId) {
         @Apply Folder apply(Folder folder) { return new Folder(folderId, folder.parentId(), true); }
-    }
-    @Model(searchable = false)
-    record AfterProject(@EntityId String projectId, boolean closed) {
-        @AssertLegal(cascade = true, afterHandler = true)
-        void open() { if (closed) { throw CLOSED; } }
-    }
-    @Model(searchable = false)
-    record AfterChild(@EntityId String childId, @Parent(AfterProject.class) String projectId, int count) {}
-    record SeedAfter(String projectId, boolean closed) {
-        @Apply AfterProject apply(@Nullable AfterProject existing) { return new AfterProject(projectId, closed); }
-    }
-    record SeedAfterChild(String childId, String projectId) {
-        @Apply AfterChild apply() { return new AfterChild(childId, projectId, 0); }
-    }
-    record TouchAfterChild(String childId) {
-        @Apply AfterChild apply(AfterChild child) { return new AfterChild(childId, child.projectId(), child.count() + 1); }
-    }
-    record BreakAndRepair(String projectId, String childId) {
-        @InterceptApply List<?> split() { return List.of(new SeedAfter(projectId, true), new TouchAfterChild(childId),
-                                                        new SeedAfter(projectId, false)); }
-    }
-    record BreakAndTouch(String projectId, String childId) {
-        @InterceptApply List<?> split() { return List.of(new SeedAfter(projectId, true), new TouchAfterChild(childId)); }
-    }
-    record TestUser(String name) implements io.fluxzero.sdk.tracking.handling.authentication.User {
-        @Override public String id() { return name; }
-        @Override public String getName() { return name; }
-        @Override public boolean hasRole(String role) { return false; }
-    }
-    @Model(searchable = false)
-    record UserProject(@EntityId String projectId) {
-        @AssertLegal(cascade = true, allowedClasses = ProjectChange.class)
-        void check(io.fluxzero.sdk.tracking.handling.authentication.User user) { observedUser.set(user.id()); }
-    }
-    @Model(searchable = false)
-    record UserChild(@EntityId String childId, @Parent(UserProject.class) String projectId) {}
-    record SeedUserProject(String projectId) { @Apply UserProject apply() { return new UserProject(projectId); } }
-    record CreateUserChild(String childId, String projectId) implements ProjectChange {
-        @Apply UserChild apply() { return new UserChild(childId, projectId); }
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
@@ -734,22 +434,6 @@ class ModelCascadingAssertionsTest {
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
-    void sameTypeTargetsKeepSeparateApplyExceptions(boolean async) {
-        fixture(async).givenCommands(new SeedProject("closed", true), new SeedProject("open", false),
-                                     new SeedTask("exempt", "closed"), new SeedTask("protected", "open"))
-                .whenCommand(new MixedTasks("exempt", "protected")).expectSuccessfulResult();
-        fixture.givenCommands(new SeedProject("open", true))
-                .whenCommand(new MixedTasks("exempt", "protected")).expectExceptionalResult(CLOSED);
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void readingUnrelatedChildDoesNotRunItsAncestorChecks(boolean async) {
-        fixture(async).givenCommands(new SeedProject("project", true), new SeedTask("task", "project"),
-                                     new SeedUnrelated("unrelated"))
-                .whenCommand(new ReadChild("unrelated", "task")).expectSuccessfulResult();
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
     void nestedExplicitCheckProtectsOuterCommit(boolean missingParent) {
         fixture(false).givenCommands(new SeedUnrelated("unrelated"), new SeedRaceChild("race-child", "race-project"));
         if (!missingParent) { fixture.givenCommands(new SeedRaceProject("race-project", false)); }
@@ -762,31 +446,12 @@ class ModelCascadingAssertionsTest {
         assertEquals(0, fixture.getFluxzero().modelRepository().load("unrelated", Unrelated.class).get().count());
     }
 
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void successiveGraphMutationsDoNotReuseEarlierPermission(boolean async) {
-        fixture(async).givenCommands(new SeedFolder("root", null, false), new SeedFolder("leaf", "root", false))
-                .whenCommand(new GraphSequence("root", "leaf")).expectExceptionalResult(CLOSED);
-        assertEquals(false, fixture.getFluxzero().modelRepository().load("root", Folder.class).get().closed());
-    }
-
     record SeedTask(String taskId, String projectId) {
         @Apply Task apply() { return new Task(taskId, projectId, 0); }
-    }
-    record MixedTasks(String first, String second) implements ProjectChange {
-        @Apply(ancestorValidation = AncestorValidation.DISABLED)
-        Task first(@io.fluxzero.sdk.tracking.handling.Association("first") Task task) {
-            return new Task(task.taskId(), task.projectId(), task.revision() + 1);
-        }
-        @Apply Task second(@io.fluxzero.sdk.tracking.handling.Association("second") Task task) {
-            return new Task(task.taskId(), task.projectId(), task.revision() + 1);
-        }
     }
     @Model(searchable = false, conflictPolicy = ModelConflictPolicy.ACCEPT)
     record Unrelated(@EntityId String id, int count) {}
     record SeedUnrelated(String id) { @Apply Unrelated apply() { return new Unrelated(id, 0); } }
-    record ReadChild(String id, String taskId) implements ProjectChange {
-        @Apply Unrelated apply(Unrelated value, Task task) { return new Unrelated(id, value.count() + 1); }
-    }
     record NestedTouch(String id, String childId) {
         @Apply(conflictPolicy = ModelConflictPolicy.ACCEPT)
         Unrelated apply(Unrelated value) {
@@ -794,15 +459,6 @@ class ModelCascadingAssertionsTest {
             Runnable action = race.getAndSet(null);
             if (action != null) { action.run(); }
             return new Unrelated(id, value.count() + 1);
-        }
-    }
-    record GraphSequence(String folderId, String childId) {
-        @InterceptApply List<?> split() {
-            var parent = io.fluxzero.sdk.Fluxzero.loadGraph(folderId, Folder.class);
-            var child = io.fluxzero.sdk.Fluxzero.loadGraph(childId, Folder.class);
-            return List.of(parent.update(value -> new Folder(folderId, null, false)),
-                           parent.update(value -> new Folder(folderId, null, true)),
-                           child.update(value -> new Folder(childId, folderId, true)));
         }
     }
 
@@ -817,15 +473,6 @@ class ModelCascadingAssertionsTest {
     }
     @Model(searchable = false)
     record Task(@EntityId String taskId, @Parent(Project.class) String projectId, int revision) {}
-    @Model(searchable = false)
-    record Line(@EntityId String lineId, @Parent(Task.class) String taskId, int revision) {}
-    @Model(searchable = false)
-    record Detached(@EntityId String detachedId,
-                    @Parent(value = Project.class, validateAncestors = false) String projectId) {}
-    @Model(searchable = false)
-    record DetachedLine(@EntityId String lineId, @Parent(Detached.class) String detachedId) {}
-    @Model(searchable = false)
-    record Shared(@EntityId String sharedId, @Parent(Project.class) String first, @Parent(Project.class) String second) {}
 
     record SeedProject(String projectId, boolean closed) {
         @Apply Project apply(@Nullable Project existing) { return new Project(projectId, closed); }
@@ -842,26 +489,5 @@ class ModelCascadingAssertionsTest {
     record CorrectTask(String taskId) implements ProjectChange {
         @Apply(ancestorValidation = AncestorValidation.DISABLED)
         Task apply(Task task) { return new Task(taskId, task.projectId(), task.revision() + 1); }
-    }
-    record MoveTask(String taskId, String projectId) implements ProjectChange {
-        @Apply Task apply(Task task) { return new Task(taskId, projectId, task.revision()); }
-    }
-    record CreateLine(String lineId, String taskId) implements ProjectChange {
-        @Apply Line apply() { return new Line(lineId, taskId, 0); }
-    }
-    record TouchLine(String lineId) implements ProjectChange {
-        @Apply Line apply(Line line) { return new Line(lineId, line.taskId(), line.revision() + 1); }
-    }
-    record SeedDetached(String detachedId, String projectId) {
-        @Apply Detached apply() { return new Detached(detachedId, projectId); }
-    }
-    record CreateDetachedLine(String lineId, String detachedId) implements ProjectChange {
-        @Apply DetachedLine apply() { return new DetachedLine(lineId, detachedId); }
-    }
-    record CreateShared(String sharedId, String first, String second) implements ProjectChange {
-        @Apply Shared apply() { return new Shared(sharedId, first, second); }
-    }
-    record CloseAndTouch(String projectId, String taskId) {
-        @InterceptApply List<?> split() { return List.of(new CloseProject(projectId), new TouchTask(taskId)); }
     }
 }

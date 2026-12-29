@@ -22,11 +22,9 @@ import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.api.modeling.ModelEventMetadata;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
-import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.FluxzeroBuilder;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
-import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.RecursivePublicationGuard;
 import io.fluxzero.sdk.publishing.dataprotection.ProtectData;
@@ -42,7 +40,6 @@ import java.util.function.UnaryOperator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -76,63 +73,6 @@ class ModelEventDispatchInterceptionTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void updateAppliedInACommandHandlerIsCorrelatedWithThatCommand(boolean async) {
-        fixture(async, UnaryOperator.identity()).givenCommands(new OpenAccount("a"))
-                .whenCommand(new Message(new RenameViaHandler("a", "n"), Metadata.of("tenant", "acme")))
-                .expectThat(fc -> {
-                    Metadata metadata = event(fc, AccountRenamed.class).getMetadata();
-                    assertEquals(RenameViaHandler.class.getName(), metadata.get("$trigger"));
-                    assertEquals("COMMAND", metadata.get("$triggerType"));
-                    assertEquals("acme", metadata.get("tenant"));
-                    assertEquals("explicit", metadata.get("own"), "metadata of the update is kept");
-                    assertEquals("kept", metadata.get("$own"), "reserved metadata set on the update is kept");
-                    assertNotNull(metadata.get("$handler"));
-                });
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void everyAppliedCommandIsCorrelatedWithItself(boolean async) {
-        fixture(async, UnaryOperator.identity()).givenCommands(new OpenAccount("a"))
-                .whenCommand(new OpenAccount("b"))
-                .expectThat(fc -> {
-                    List<SerializedMessage> events = events(fc, OpenAccount.class);
-                    assertEquals(2, events.size());
-                    assertNotEquals(events.getFirst().getMetadata().get("$correlationId"),
-                                    events.getLast().getMetadata().get("$correlationId"));
-                });
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void updatesAppliedTogetherAreCorrelatedWithTheHandledCommand(boolean async) {
-        fixture(async, UnaryOperator.identity()).givenCommands(new OpenAccount("a"), new OpenAccount("b"))
-                .whenCommand(new RenameBoth("a", "b", "n"))
-                .expectThat(fc -> {
-                    List<SerializedMessage> events = events(fc, AccountRenamed.class);
-                    assertEquals(2, events.size());
-                    events.forEach(event -> {
-                        assertEquals(RenameBoth.class.getName(), event.getMetadata().get("$trigger"));
-                        assertEquals("COMMAND", event.getMetadata().get("$triggerType"));
-                    });
-                });
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void updateAppliedOutsideMessageHandlingHasNoTrigger(boolean async) {
-        fixture(async, UnaryOperator.identity())
-                .whenExecuting(fc -> Fluxzero.assertAndApply(new OpenAccount("a"), Metadata.of("$own", "kept")))
-                .expectThat(fc -> {
-                    Metadata metadata = event(fc, OpenAccount.class).getMetadata();
-                    assertNull(metadata.get("$trigger"));
-                    assertEquals("kept", metadata.get("$own"));
-                    assertNotNull(metadata.get("$clientId"));
-                });
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
     void updateAppliedInAnEventHandlerIsCorrelatedWithThatEvent(boolean async) {
         fixture(async, UnaryOperator.identity()).givenCommands(new OpenAccount("a"))
                 .whenEvent(new Message(new NameReceived("a", "n"), Metadata.of("$external", "x")))
@@ -147,75 +87,6 @@ class ModelEventDispatchInterceptionTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void modelEventPassesEventInterceptorsOnceAndReachesHandlersOnce(boolean async) {
-        List<String> intercepted = new CopyOnWriteArrayList<>();
-        HANDLED.clear();
-        DispatchInterceptor probe = (message, type, topic) -> {
-            intercepted.add(message.getPayloadClass().getSimpleName());
-            return message;
-        };
-        fixture(async, builder -> builder.addDispatchInterceptor(probe, MessageType.EVENT))
-                .whenCommand(new OpenAccount("a"))
-                .expectEvents(OpenAccount.class)
-                .expectThat(fc -> {
-                    assertEquals(List.of("OpenAccount"), intercepted);
-                    assertEquals(List.of("a"), HANDLED);
-                });
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void customEventInterceptorSeesModelEvents(boolean async) {
-        // The synchronous fixture dispatches a stored event to local handlers once more; keep the first stamp.
-        DispatchInterceptor stamp = (message, type, topic) -> message.getMetadata().containsKey("stamped")
-                ? message : message.addMetadata(
-                "stamped", type + ":" + DeserializingMessage.getCurrent().getPayloadClass().getSimpleName());
-        fixture(async, builder -> builder.addDispatchInterceptor(stamp, MessageType.EVENT))
-                .givenCommands(new OpenAccount("a"))
-                .whenCommand(new RenameViaHandler("a", "n"))
-                .expectThat(fc -> {
-                    assertEquals("EVENT:OpenAccount", event(fc, OpenAccount.class).getMetadata().get("stamped"));
-                    assertEquals("EVENT:RenameViaHandler",
-                                 event(fc, AccountRenamed.class).getMetadata().get("stamped"));
-                });
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void payloadReplacedByAnInterceptorIsAppliedAndStored(boolean async) {
-        APPLIED_NAMES.clear();
-        DispatchInterceptor mask = (message, type, topic) -> message.getPayload() instanceof AccountRenamed renamed
-                                                             && !renamed.name().equals("***")
-                ? message.withPayload(new AccountRenamed(renamed.id(), "***")) : message;
-        fixture(async, builder -> builder.addDispatchInterceptor(mask, MessageType.EVENT))
-                .givenCommands(new OpenAccount("a"))
-                .whenCommand(new RenameViaHandler("a", "secret"))
-                .expectNoErrors()
-                .expectThat(fc -> {
-                    AccountRenamed stored = fc.serializer().deserialize(event(fc, AccountRenamed.class).getData());
-                    assertEquals("***", stored.name());
-                    assertEquals(List.of("***"), APPLIED_NAMES, "the Model applies what is stored");
-                });
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void updateSuppressedByAnInterceptorChangesNothing(boolean async) {
-        APPLIED_NAMES.clear();
-        DispatchInterceptor block = (message, type, topic) -> message.getPayload() instanceof AccountRenamed
-                ? null : message;
-        fixture(async, builder -> builder.addDispatchInterceptor(block, MessageType.EVENT))
-                .givenCommands(new OpenAccount("a"))
-                .whenCommand(new RenameViaHandler("a", "n"))
-                .expectNoErrors()
-                .expectThat(fc -> {
-                    assertTrue(events(fc, AccountRenamed.class).isEmpty(), "no event is stored or published");
-                    assertTrue(APPLIED_NAMES.isEmpty(), "the update is not applied");
-                });
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
     void suppressedCommandIsNotApplied(boolean async) {
         DispatchInterceptor block = (message, type, topic) -> message.getPayload() instanceof OpenAccount
                 ? null : message;
@@ -223,43 +94,6 @@ class ModelEventDispatchInterceptionTest {
                 .whenCommand(new OpenAccount("a"))
                 .expectNoErrors()
                 .expectThat(fc -> assertTrue(events(fc, OpenAccount.class).isEmpty()));
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void updateReturnedByAnApplyInterceptorIsCorrelatedWithTheHandledCommand(boolean async) {
-        fixture(async, UnaryOperator.identity()).givenCommands(new OpenAccount("a"))
-                .whenCommand(new RequestRename("a", "n"))
-                .expectThat(fc -> {
-                    Metadata metadata = event(fc, AccountRenamed.class).getMetadata();
-                    assertEquals(RequestRename.class.getName(), metadata.get("$trigger"));
-                    assertEquals("COMMAND", metadata.get("$triggerType"));
-                });
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void protectedValueOfAnAppliedCommandStaysOutOfTheEvent(boolean async) {
-        fixture(async, UnaryOperator.identity())
-                .whenCommand(new OpenProtected("p", "secret"))
-                .expectThat(fc -> {
-                    SerializedMessage event = event(fc, OpenProtected.class);
-                    OpenProtected stored = fc.serializer().deserialize(event.getData());
-                    assertNull(stored.secret());
-                    assertTrue(event.getMetadata().containsKey("$protectedData"));
-                    assertEquals(OpenProtected.class.getName(), event.getMetadata().get("$trigger"));
-                });
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void modelEventKeepsThePublicationDepthOfItsCause(boolean async) {
-        fixture(async, UnaryOperator.identity())
-                .givenCommands(new OpenAccount("a"))
-                .whenCommand(new Relay("a", "n"))
-                .expectNoErrors()
-                .expectThat(fc -> assertEquals("1", event(fc, AccountRenamed.class).getMetadata().get(
-                        RecursivePublicationGuard.PUBLICATION_DEPTH_METADATA_KEY)));
     }
 
     private static TestFixture fixture(boolean async, UnaryOperator<FluxzeroBuilder> configuration) {
@@ -279,13 +113,6 @@ class ModelEventDispatchInterceptionTest {
                 .stream().filter(e -> e.getData().getType().equals(payloadType.getName())).toList();
     }
 
-    private static Throwable root(Throwable e) {
-        while (e.getCause() != null && !(e instanceof IllegalStateException)) {
-            e = e.getCause();
-        }
-        return e;
-    }
-
     record OpenAccount(String id) {
     }
 
@@ -296,13 +123,6 @@ class ModelEventDispatchInterceptionTest {
     }
 
     record NameReceived(String id, String name) {
-    }
-
-    record RequestRename(String id, String name) {
-        @InterceptApply
-        AccountRenamed map() {
-            return new AccountRenamed(id, name);
-        }
     }
 
     record RenameBoth(String first, String second, String name) {

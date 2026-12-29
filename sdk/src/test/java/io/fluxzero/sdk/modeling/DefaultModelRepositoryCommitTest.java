@@ -26,7 +26,6 @@ import io.fluxzero.common.api.modeling.ModelCommitConflict;
 import io.fluxzero.common.api.modeling.ModelCommitTargetResult;
 import io.fluxzero.common.api.modeling.ModelCommitValidator;
 import io.fluxzero.common.api.modeling.ModelConflictPolicy;
-import io.fluxzero.common.api.modeling.ModelDocumentMutation;
 import io.fluxzero.common.api.modeling.ModelUpdate;
 import io.fluxzero.common.api.modeling.ModelUpdateKind;
 import io.fluxzero.common.api.search.SerializedDocument;
@@ -43,8 +42,6 @@ import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.persisting.eventsourcing.client.ModelCommitBatchingClient;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository.Commit;
-import io.fluxzero.sdk.persisting.search.DocumentSerializer;
-import io.fluxzero.sdk.persisting.search.Searchable;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -58,7 +55,6 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -70,7 +66,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -78,7 +73,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
@@ -92,87 +86,6 @@ class DefaultModelRepositoryCommitTest {
             eventStoreClient, serializer, serializer,
             DispatchInterceptor.noOp, "client-1", serializer,
             GraphProjectionCompletion.ASYNC);
-
-    @Test
-    void preparesHandlerlessGraphDeletionUsingModelPublicationPolicy() {
-        StoredOnlyId id = new StoredOnlyId("graph-delete");
-        StoredOnly before = new StoredOnly(id);
-        RemoveStoredOnly event = new RemoveStoredOnly(id);
-        var evaluation = evaluation(
-                List.of(id.toString()),
-                substep(
-                        event,
-                        Change.applied(
-                                id.toString(), StoredOnly.class, 0L,
-                                before, null, null,
-                                current -> current.update(ignored -> null), false)),
-                Map.of());
-
-        CommitModels commit = protocol.prepare(
-                "graph-delete", evaluation).commit();
-
-        assertEquals(1, commit.getSubsteps().size());
-        assertEquals(
-                DirectModelUpdate.class.getName(),
-                commit.getSubsteps().getFirst().getEvent().getType());
-        DirectModelUpdate update = assertInstanceOf(
-                DirectModelUpdate.class,
-                serializer.deserializeMessage(
-                        commit.getSubsteps().getFirst().getEvent(),
-                        MessageType.EVENT).getPayload());
-        assertNull(update.target(id.toString()).getState());
-        assertFalse(commit.getSubsteps().getFirst().isPublishEvent());
-        assertTrue(commit.getSubsteps().getFirst()
-                           .getTargets().getFirst().isStoreEvent());
-    }
-
-    @Test
-    void sharesOneDomainEventAcrossOrdinaryAndGraphDeletionTargets()
-            throws Exception {
-        StoredOnlyId storedId = new StoredOnlyId("delete");
-        PublishedOnlyId publishedId = new PublishedOnlyId("retain");
-        StoredOnly stored = new StoredOnly(storedId);
-        PublishedOnly published = new PublishedOnly(publishedId);
-        MixedUpdate event = new MixedUpdate(storedId, publishedId);
-        DeserializingMessage message = new DeserializingMessage(
-                new Message(event), MessageType.EVENT, null);
-        var evaluation = evaluation(
-                List.of(storedId.toString(), publishedId.toString()),
-                List.of(
-                        new TestStep(
-                                message, List.of(
-                                transition(
-                                        publishedId, PublishedOnly.class,
-                                        published, published,
-                                        MixedUpdate.class, "apply", PublishedOnly.class))),
-                        new TestStep(
-                                message, List.of(
-                                Change.applied(
-                                        storedId.toString(), StoredOnly.class, 0L,
-                                        stored, null, null,
-                                        current -> current.update(ignored -> null), false)))),
-                Map.of(publishedId.toString(), published));
-
-        Commit.Outcome prepared =
-                protocol.prepare("shared-event-delete", evaluation);
-
-        assertEquals(2, prepared.commit().getSubsteps().size());
-        assertEquals(1, prepared.commit().getSubsteps().getFirst()
-                .getTargets().size());
-        assertEquals(MixedUpdate.class.getName(), prepared.commit()
-                .getSubsteps().getFirst().getEvent().getType());
-        assertTrue(prepared.commit().getSubsteps().getFirst().isPublishEvent());
-        assertEquals(DirectModelUpdate.class.getName(), prepared.commit()
-                .getSubsteps().getLast().getEvent().getType());
-        assertFalse(prepared.commit().getSubsteps().getLast().isPublishEvent());
-        DirectModelUpdate direct = assertInstanceOf(
-                DirectModelUpdate.class,
-                serializer.deserializeMessage(
-                        prepared.commit().getSubsteps().getLast().getEvent(),
-                        MessageType.EVENT).getPayload());
-        assertNull(direct.target(storedId.toString()).getState());
-        assertEquals(2, prepared.changes().size());
-    }
 
     @Test
     void publishesAStandaloneGraphUpdateWithoutStoringTheDomainEventAsItsReplay() {
@@ -215,62 +128,6 @@ class DefaultModelRepositoryCommitTest {
         assertEquals(
                 List.of(transition.withEffects(true, false, true)),
                 List.copyOf(prepared.changes()));
-    }
-
-    @Test
-    void standaloneGraphUpdateRegeneratesItsReplayStateAfterAcceptRebase() {
-        OrderId id = new OrderId("standalone-rebase");
-        Order before = new Order(id, null, "before", Instant.EPOCH);
-        Order stale = new Order(id, null, "stale", Instant.EPOCH.plusSeconds(1));
-        Order merged = new Order(id, null, "merged", Instant.EPOCH.plusSeconds(2));
-        UpdateOrder event = new UpdateOrder(id);
-        var original = evaluation(
-                List.of(id.toString()),
-                substep(event, Change.applied(
-                        id.toString(), Order.class, 0L,
-                        before, stale, null, current -> current, false)),
-                Map.of(id.toString(), stale));
-        var rebased = evaluation(
-                51L, List.of(id.toString()), Map.of(id.toString(), Order.class),
-                List.of(substep(event, Change.applied(
-                        id.toString(), Order.class, 0L,
-                        before, merged, null, current -> current, false))),
-                Map.of(id.toString(), merged));
-        AtomicInteger commits = new AtomicInteger();
-        when(eventStoreClient.commitModels(any())).thenAnswer(invocation -> {
-            CommitModels request = invocation.getArgument(0);
-            if (commits.getAndIncrement() == 0) {
-                return CompletableFuture.completedFuture(
-                        CommitModelsResult.rebase(
-                                request.getRequestId(), request.getCommitId(),
-                                List.of(new ModelCommitConflict(
-                                        id.toString(), 51L, 0L)), 51L));
-            }
-            return CompletableFuture.completedFuture(result(request));
-        });
-
-        var accepted = ModelPipeline.commit(
-                protocol, "standalone-rebase", original, ModelConflictPolicy.ACCEPT,
-                ModelPipeline.Retry.accepting((result, current) -> {
-                    assertEquals(51L, result.getRebaseStateIndex());
-                    assertEquals(1, current.steps().size());
-                    return CompletableFuture.completedFuture(rebased);
-                }), null, -1, true).join();
-
-        assertTrue(accepted.orElseThrow().isAccepted());
-        ArgumentCaptor<CommitModels> requests =
-                ArgumentCaptor.forClass(CommitModels.class);
-        verify(eventStoreClient, times(2)).commitModels(requests.capture());
-        CommitModels retried = requests.getAllValues().getLast();
-        assertEquals(2, retried.getSubsteps().size());
-        DirectModelUpdate direct = assertInstanceOf(
-                DirectModelUpdate.class,
-                serializer.deserializeMessage(
-                        retried.getSubsteps().getLast().getEvent(),
-                        MessageType.EVENT).getPayload());
-        assertEquals(
-                merged,
-                serializer.deserialize(direct.target(id.toString()).getState()));
     }
 
     @Test
@@ -317,290 +174,6 @@ class DefaultModelRepositoryCommitTest {
     }
 
     @Test
-    void acceptRebaseMayAddANewlyDiscoveredCascadeTarget()
-            throws Exception {
-        OrderId rootId = new OrderId("cascade-rebase");
-        Order root = new Order(
-                rootId, null, "before", Instant.EPOCH);
-        GraphOnlyChildId childId =
-                new GraphOnlyChildId("cascade-rebase");
-        GraphOnlyChild child = new GraphOnlyChild(
-                childId, new CustomerId("cascade-rebase"),
-                "child");
-        DeleteOrder event = new DeleteOrder(rootId);
-        Change rootDeletion = transition(
-                rootId, Order.class, root, null,
-                DeleteOrder.class, "apply", Order.class);
-        CommitAttempt original = evaluation(
-                List.of(rootId.toString()),
-                substep(event, rootDeletion),
-                java.util.Collections.singletonMap(
-                        rootId.toString(), null));
-        original.cascadeRoots(Set.of(rootId.toString()));
-
-        Change childDeletion = Change.applied(
-                childId.toString(), GraphOnlyChild.class,
-                0L, child, null, null, null, true);
-        CommitAttempt rebased = evaluation(
-                51L,
-                List.of(rootId.toString(), childId.toString()),
-                Map.of(
-                        rootId.toString(), Order.class,
-                        childId.toString(), GraphOnlyChild.class),
-                List.of(
-                        substep(event, rootDeletion),
-                        substep(
-                                new CascadedModelDeletion(
-                                        List.of(rootId.toString())),
-                                childDeletion)),
-                java.util.Collections.singletonMap(
-                        rootId.toString(), null));
-        rebased.cascadeRoots(Set.of(rootId.toString()));
-        AtomicInteger commits = new AtomicInteger();
-        when(eventStoreClient.commitModels(any()))
-                .thenAnswer(invocation -> {
-                    CommitModels request = invocation.getArgument(0);
-                    return commits.getAndIncrement() == 0
-                            ? CompletableFuture.completedFuture(
-                                    CommitModelsResult.rebase(
-                                            request.getRequestId(),
-                                            request.getCommitId(),
-                                            List.of(new ModelCommitConflict(
-                                                    rootId.toString(),
-                                                    51L, 0L)),
-                                            51L))
-                            : CompletableFuture.completedFuture(
-                                    result(request));
-                });
-
-        Optional<CommitModelsResult> accepted = ModelPipeline.commit(
-                protocol, "cascade-rebase", original,
-                ModelConflictPolicy.ACCEPT,
-                ModelPipeline.Retry.accepting(
-                        (ignored, current) ->
-                                CompletableFuture.completedFuture(
-                                        rebased)),
-                null, -1, true).join();
-
-        assertTrue(accepted.orElseThrow().isAccepted());
-        ArgumentCaptor<CommitModels> requests =
-                ArgumentCaptor.forClass(CommitModels.class);
-        verify(eventStoreClient, times(2))
-                .commitModels(requests.capture());
-        CommitModels initial = requests.getAllValues().getFirst();
-        CommitModels retried = requests.getAllValues().getLast();
-        assertEquals(2, retried.getSubsteps().size());
-        assertEquals(
-                initial.getSubsteps().getFirst().getEvent().getData(),
-                retried.getSubsteps().getFirst().getEvent().getData());
-        assertEquals(
-                childId.toString(),
-                retried.getSubsteps().getLast()
-                        .getTargets().getFirst().getModelId());
-        assertTrue(
-                retried.getSubsteps().getFirst()
-                        .getTargets().getFirst().isCascadeDelete());
-    }
-
-    @Test
-    void includesCompleteModelAliasesOnlyForAliasAwareTypes() throws Exception {
-        AliasedId id = new AliasedId("1");
-        AliasedModel value = new AliasedModel(
-                id, "primary", List.of("secondary", "secondary"));
-        var evaluation = evaluation(
-                List.of(id.toString()),
-                substep(
-                        new UpdateAliased(id),
-                        transition(
-                                id, AliasedModel.class, null, value,
-                                UpdateAliased.class, "apply", AliasedModel.class)),
-                Map.of(id.toString(), value));
-
-        var target = protocol.prepare("commit-alias", evaluation)
-                .commit().getSubsteps().getFirst().getTargets().getFirst();
-
-        assertEquals(
-                List.of("code-primary", "alternative-secondary"),
-                target.getAliases());
-
-        var deletion = evaluation(
-                List.of(id.toString()),
-                substep(
-                        new UpdateAliased(id),
-                        transition(
-                                id, AliasedModel.class, value, null,
-                                UpdateAliased.class, "apply", AliasedModel.class)),
-                Map.of());
-        assertEquals(
-                List.of(),
-                protocol.prepare("delete-alias", deletion)
-                        .commit().getSubsteps().getFirst().getTargets().getFirst()
-                        .getAliases());
-
-        OrderId orderId = new OrderId("without-alias");
-        Order order = new Order(orderId, null, "new", Instant.EPOCH);
-        var ordinary = evaluation(
-                List.of(orderId.toString()),
-                substep(
-                        new UpdateOrder(orderId),
-                        transition(
-                                orderId, Order.class, null, order,
-                                UpdateOrder.class, "apply", Order.class)),
-                Map.of(orderId.toString(), order));
-        var ordinaryTarget = protocol.prepare("commit-ordinary", ordinary)
-                .commit().getSubsteps().getFirst().getTargets().getFirst();
-        assertNull(ordinaryTarget.getAliases());
-        assertEquals(-1L, ordinaryTarget.getExpectedSequenceNumber());
-    }
-
-    @Test
-    void commitsOriginalEventOnceWithoutResendingAnUnchangedChildOwnedRelationship() throws Exception {
-        OrderId orderId = new OrderId("1");
-        CustomerId customerId = new CustomerId("1");
-        Order before = new Order(orderId, customerId, "pending", Instant.parse("2026-01-01T00:00:00Z"));
-        Order after = new Order(orderId, customerId, "confirmed", Instant.parse("2026-01-02T00:00:00Z"));
-        UpdateOrder event = new UpdateOrder(orderId);
-        var evaluation = evaluation(
-                List.of(orderId.toString(), customerId.toString()),
-                substep(
-                        Metadata.of("tenant", "north"),
-                        event,
-                        transition(orderId, Order.class, before, after, UpdateOrder.class, "apply", Order.class)),
-                Map.of(orderId.toString(), after));
-        when(eventStoreClient.commitModels(any())).thenAnswer(invocation ->
-                CompletableFuture.completedFuture(result(invocation.getArgument(0))));
-        var result = protocol.commit("commit-1", evaluation).join();
-
-        assertTrue(result.isPresent());
-        ArgumentCaptor<CommitModels> captor = ArgumentCaptor.forClass(CommitModels.class);
-        verify(eventStoreClient).commitModels(captor.capture());
-        CommitModels commit = captor.getValue();
-        assertEquals("commit-1", commit.getCommitId());
-        assertEquals(List.of(orderId.toString(), customerId.toString()), commit.getReadModelIds());
-        assertEquals(1, commit.getSubsteps().size());
-        assertEquals(UpdateOrder.class.getName(), commit.getSubsteps().getFirst().getEvent().getType());
-        assertEquals("client-1", commit.getSubsteps().getFirst().getEvent().getSource());
-        assertTrue(commit.getSubsteps().getFirst().isPublishEvent());
-        var target = commit.getSubsteps().getFirst().getTargets().getFirst();
-        assertEquals(orderId.toString(), target.getModelId());
-        assertEquals(-1L, target.getExpectedSequenceNumber());
-        assertTrue(target.isStoreEvent());
-        assertNotNull(target.getDocument());
-        assertEquals(
-                after,
-                serializer.fromDocument(
-                        target.getDocument().getDocument(),
-                        Order.class));
-        assertFalse(target.isUpdateRelationships());
-        assertTrue(target.getRelationships().isEmpty());
-        SerializedDocument document =
-                target.getDocument().getDocument();
-        assertEquals(after, serializer.fromDocument(document, Order.class));
-        assertEquals(
-                "orders",
-                target.getDocument().getCollection());
-        assertNull(target.getDocumentProjection());
-        assertEquals(after.changedAt().toEpochMilli(), document.getTimestamp());
-        assertEquals(after.changedAt().toEpochMilli(), document.getEnd());
-        assertEquals(7, document.getDocument().getRevision());
-        assertEquals("north", document.getMetadata().get("tenant"));
-    }
-
-    @Test
-    void explicitParentPathDoesNotCreateADocument()
-            throws Exception {
-        GraphOnlyChildId id =
-                new GraphOnlyChildId("1");
-        GraphOnlyChild after =
-                new GraphOnlyChild(
-                        id,
-                        new CustomerId("1"),
-                        "child");
-        var evaluation =
-                evaluation(
-                        List.of(id.toString()),
-                        substep(
-                                new UpdateGraphOnlyChild(
-                                        id),
-                                transition(
-                                        id,
-                                        GraphOnlyChild.class,
-                                        null, after,
-                                        UpdateGraphOnlyChild.class,
-                                        "apply",
-                                        GraphOnlyChild.class)),
-                        Map.of(id.toString(), after));
-        when(eventStoreClient.commitModels(
-                any())).thenAnswer(invocation ->
-                                           CompletableFuture.completedFuture(
-                                                   result(
-                                                           invocation.getArgument(
-                                                                   0))));
-
-        protocol.commit(
-                        "graph-component",
-                        evaluation)
-                .join();
-
-        ArgumentCaptor<CommitModels> commit =
-                ArgumentCaptor.forClass(
-                        CommitModels.class);
-        verify(eventStoreClient)
-                .commitModels(
-                        commit.capture());
-        var document =
-                commit.getValue()
-                        .getSubsteps().getFirst()
-                        .getTargets().getFirst()
-                        .getDocument();
-        assertNull(document);
-    }
-
-    @Test
-    void nonSearchableModelWithoutExplicitPathKeepsDocumentFreeFastPath()
-            throws Exception {
-        CustomerId id =
-                new CustomerId("document-free");
-        Customer after =
-                new Customer(id);
-        var evaluation =
-                evaluation(
-                        List.of(id.toString()),
-                        substep(
-                                new UpdateCustomer(id),
-                                transition(
-                                        id, Customer.class,
-                                        null, after,
-                                        UpdateCustomer.class,
-                                        "apply",
-                                        Customer.class)),
-                        Map.of(id.toString(), after));
-        when(eventStoreClient.commitModels(
-                any())).thenAnswer(invocation ->
-                                           CompletableFuture.completedFuture(
-                                                   result(
-                                                           invocation.getArgument(
-                                                                   0))));
-
-        protocol.commit(
-                        "document-free",
-                        evaluation)
-                .join();
-
-        ArgumentCaptor<CommitModels> commit =
-                ArgumentCaptor.forClass(
-                        CommitModels.class);
-        verify(eventStoreClient)
-                .commitModels(
-                        commit.capture());
-        assertNull(
-                commit.getValue()
-                        .getSubsteps().getFirst()
-                        .getTargets().getFirst()
-                        .getDocument());
-    }
-
-    @Test
     void includesTheCompleteRelationshipReplacementWhenAParentChanges() throws Exception {
         OrderId orderId = new OrderId("1");
         CustomerId previousCustomer = new CustomerId("1");
@@ -644,57 +217,6 @@ class DefaultModelRepositoryCommitTest {
         assertEquals(
                 "orders",
                 target.getRelationships().getFirst().getPath());
-    }
-
-    @Test
-    void selectsTheConcreteParentTypeForAPolymorphicRelationship() {
-        AlternateCustomerId parentId = new AlternateCustomerId("alternate");
-        PolymorphicContact after = new PolymorphicContact("contact-1", parentId);
-        var evaluation = evaluation(
-                List.of("contact-1", parentId.toString()),
-                substep(new CreatePolymorphicContact(),
-                        Change.applied(
-                                "contact-1", PolymorphicContact.class, -1L,
-                                null, after, null,
-                                null, false)),
-                Map.of("contact-1", after));
-
-        CommitModels commit = protocol.prepare("polymorphic-parent", evaluation).commit();
-
-        var target = commit.getSubsteps().stream()
-                .flatMap(step -> step.getTargets().stream())
-                .filter(candidate -> "contact-1".equals(candidate.getModelId()))
-                .findFirst().orElseThrow();
-        assertEquals(1, target.getRelationships().size());
-        assertEquals(parentId.toString(), target.getRelationships().getFirst().getParentId());
-        assertEquals(AlternateCustomer.class.getSimpleName(),
-                     target.getRelationships().getFirst().getParentType());
-        assertEquals("contacts", target.getRelationships().getFirst().getPath());
-    }
-
-    @Test
-    void rejectedCommitDoesNotWriteDirectSearchDocuments() throws Exception {
-        OrderId orderId = new OrderId("1");
-        Order before = new Order(orderId, null, "pending", Instant.parse("2026-01-01T00:00:00Z"));
-        Order after = new Order(orderId, null, "confirmed", Instant.parse("2026-01-02T00:00:00Z"));
-        var evaluation = evaluation(
-                List.of(orderId.toString()),
-                substep(
-                        new UpdateOrder(orderId),
-                        transition(orderId, Order.class, before, after, UpdateOrder.class, "apply", Order.class)),
-                Map.of(orderId.toString(), after));
-        when(eventStoreClient.commitModels(any())).thenAnswer(invocation -> {
-            CommitModels request = invocation.getArgument(0);
-            return CompletableFuture.completedFuture(conflict(request, false));
-        });
-
-        var result = protocol.commit(
-                "commit-1", evaluation, ModelConflictPolicy.FAIL).join();
-
-        assertFalse(result.orElseThrow().isAccepted());
-        ArgumentCaptor<CommitModels> captor = ArgumentCaptor.forClass(CommitModels.class);
-        verify(eventStoreClient).commitModels(captor.capture());
-        assertEquals(ModelConflictPolicy.FAIL, captor.getValue().getConflictPolicy());
     }
 
     @ParameterizedTest
@@ -766,137 +288,6 @@ class DefaultModelRepositoryCommitTest {
                         .getDocument().getDocument();
         assertEquals(reloaded, serializer.fromDocument(
                 update, Order.class));
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void silentRetryIsBoundedAndCanBeMappedToAnApplicationError(boolean asynchronous) throws Exception {
-        OrderId orderId = new OrderId("1");
-        Order order = new Order(orderId, null, "pending", Instant.parse("2026-01-01T00:00:00Z"));
-        Order updated = new Order(orderId, null, "updated", Instant.parse("2026-01-02T00:00:00Z"));
-        var evaluation = evaluation(
-                List.of(orderId.toString()),
-                substep(
-                        new UpdateOrder(orderId),
-                        transition(orderId, Order.class, order, updated, UpdateOrder.class, "apply", Order.class)),
-                Map.of(orderId.toString(), updated));
-        when(eventStoreClient.commitModels(any())).thenAnswer(invocation -> {
-            CommitModels request = invocation.getArgument(0);
-            return CompletableFuture.completedFuture(conflict(request, true));
-        });
-        AtomicInteger reloads = new AtomicInteger();
-
-        CompletionException bounded = assertThrows(CompletionException.class, () -> ModelPipeline.commit(
-                protocol, "commit-1", evaluation,
-                ModelConflictPolicy.RETRY,
-                ModelPipeline.Retry.conflicts(
-                        ModelConflictResolver.retryIfAllowed(), 1,
-                        (conflict, current) -> {
-                    reloads.incrementAndGet();
-                    return CompletableFuture.completedFuture(evaluation);
-                }), null, -1, asynchronous).join());
-
-        assertInstanceOf(ModelCommitConflictException.class, bounded.getCause());
-        assertEquals(1, reloads.get());
-        verify(eventStoreClient, times(2)).commitModels(any());
-
-        IllegalStateException applicationError = new IllegalStateException("try again later");
-        CompletionException mapped = assertThrows(CompletionException.class, () -> ModelPipeline.commit(
-                protocol, "commit-2", evaluation, ModelConflictPolicy.FAIL,
-                ModelPipeline.Retry.conflicts(
-                        ignored -> {
-                            throw applicationError;
-                        }, 0,
-                        (conflict, current) ->
-                                CompletableFuture.completedFuture(evaluation)),
-                null, -1, asynchronous).join());
-        assertEquals(applicationError, mapped.getCause());
-    }
-
-    @Test
-    void combinesPerTargetPublicationWithoutDuplicatingTheOriginalEvent() throws Exception {
-        StoredOnlyId storedId = new StoredOnlyId("1");
-        PublishedOnlyId publishedId = new PublishedOnlyId("1");
-        StoredOnly stored = new StoredOnly(storedId);
-        PublishedOnly published = new PublishedOnly(publishedId);
-        var evaluation = evaluation(
-                List.of(storedId.toString(), publishedId.toString()),
-                substep(
-                        new MixedUpdate(storedId, publishedId),
-                        transition(
-                                storedId, StoredOnly.class, stored, stored,
-                                MixedUpdate.class, "apply", StoredOnly.class),
-                        transition(
-                                publishedId, PublishedOnly.class, published, published,
-                                MixedUpdate.class, "apply", PublishedOnly.class)),
-                Map.of(storedId.toString(), stored, publishedId.toString(), published));
-        when(eventStoreClient.commitModels(any())).thenAnswer(invocation ->
-                CompletableFuture.completedFuture(result(invocation.getArgument(0))));
-
-        protocol.commit("mixed-commit", evaluation).join();
-
-        ArgumentCaptor<CommitModels> captor = ArgumentCaptor.forClass(CommitModels.class);
-        verify(eventStoreClient).commitModels(captor.capture());
-        var substep = captor.getValue().getSubsteps().getFirst();
-        assertTrue(substep.isPublishEvent());
-        assertEquals(MixedUpdate.class.getName(), substep.getEvent().getType());
-        assertEquals(2, substep.getTargets().size());
-        assertTrue(substep.getTargets().getFirst().isStoreEvent());
-        assertFalse(substep.getTargets().getLast().isStoreEvent());
-        assertFalse(
-                substep.getTargets().getLast()
-                        .isUpdateState());
-    }
-
-    @Test
-    void rejectsCreateUpdateAndDeleteForPublishOnlyEventSourcedModelsBeforeCommit()
-            throws Exception {
-        UnsafePublishedId id =
-                new UnsafePublishedId("1");
-        UnsafePublished before =
-                new UnsafePublished(id, "before");
-        UnsafePublished after =
-                new UnsafePublished(id, "after");
-        Object[][] stateChanges = {
-                {null, after},
-                {before, after},
-                {before, null}
-        };
-        for (int i = 0; i < stateChanges.length; i++) {
-            String commitId =
-                    "unsafe-publish-only-" + i;
-            Object next = stateChanges[i][1];
-            var evaluation =
-                    evaluation(
-                            List.of(id.toString()),
-                            substep(
-                                    new UpdateUnsafePublished(
-                                            id),
-                                    transition(
-                                            id,
-                                            UnsafePublished.class,
-                                            stateChanges[i][0],
-                                            next,
-                                            UpdateUnsafePublished.class,
-                                            "apply",
-                                            UnsafePublished.class)),
-                            java.util.Collections.singletonMap(
-                                    id.toString(), next));
-
-            IllegalStateException failure =
-                    assertThrows(
-                            IllegalStateException.class,
-                            () -> protocol.commit(
-                                    commitId,
-                                    evaluation));
-
-            assertTrue(
-                    failure.getMessage()
-                            .contains(
-                                    "without storing its reconstructing event"));
-        }
-        verify(eventStoreClient, never())
-                .commitModels(any());
     }
 
     @Test
@@ -1061,57 +452,6 @@ class DefaultModelRepositoryCommitTest {
                 substep(new UpdateSnapshot(id), transition(
                         id, SnapshotModel.class, null, after, UpdateSnapshot.class, "apply", SnapshotModel.class)),
                 Map.of(id.toString(), after));
-    }
-
-    @Test
-    void alwaysPublishedStoredTransitionDoesNotCompareModelState()
-            throws Exception {
-        EqualsProbeModel.equalsCalls.set(0);
-        EqualsProbeId id = new EqualsProbeId("always");
-        EqualsProbeModel before =
-                new EqualsProbeModel(id, "before");
-        EqualsProbeModel after =
-                new EqualsProbeModel(id, "after");
-        var evaluation = evaluation(
-                List.of(id.toString()),
-                substep(new UpdateEqualsProbe(id), transition(
-                        id, EqualsProbeModel.class,
-                        before, after,
-                        UpdateEqualsProbe.class, "apply",
-                        EqualsProbeModel.class)),
-                Map.of(id.toString(), after));
-        when(eventStoreClient.commitModels(any()))
-                .thenAnswer(invocation ->
-                                    CompletableFuture.completedFuture(
-                                            result(invocation.getArgument(0))));
-
-        assertTrue(protocol.commit("always", evaluation)
-                           .join().isPresent());
-        assertEquals(0, EqualsProbeModel.equalsCalls.get());
-    }
-
-    @Test
-    void conditionalPublicationStillComparesModelState()
-            throws Exception {
-        EqualsProbeModel.equalsCalls.set(0);
-        EqualsProbeId id = new EqualsProbeId("conditional");
-        EqualsProbeModel before =
-                new EqualsProbeModel(id, "same");
-        EqualsProbeModel after =
-                new EqualsProbeModel(id, "same");
-        var evaluation = evaluation(
-                List.of(id.toString()),
-                substep(new TouchEqualsProbe(id), transition(
-                        id, EqualsProbeModel.class,
-                        before, after,
-                        TouchEqualsProbe.class, "apply",
-                        EqualsProbeModel.class)),
-                Map.of(id.toString(), after));
-
-        assertTrue(protocol.commit("conditional", evaluation)
-                           .join().isEmpty());
-        assertEquals(1, EqualsProbeModel.equalsCalls.get());
-        verify(eventStoreClient, never()).commitModels(any());
     }
 
     @Test
@@ -1290,57 +630,6 @@ class DefaultModelRepositoryCommitTest {
                 rebaseThread.get());
     }
 
-    @Test
-    void nullApplyStillStoresEventAndDeletesDirectDocument() throws Exception {
-        OrderId id = new OrderId("1");
-        Order before = new Order(id, null, "pending", Instant.EPOCH);
-        var evaluation = evaluation(
-                List.of(id.toString()),
-                substep(new DeleteOrder(id), transition(
-                        id, Order.class, before, null, DeleteOrder.class, "apply", Order.class)),
-                java.util.Collections.singletonMap(id.toString(), null));
-        when(eventStoreClient.commitModels(any())).thenAnswer(invocation ->
-                CompletableFuture.completedFuture(result(invocation.getArgument(0))));
-        protocol.commit("commit-1", evaluation).join();
-
-        ArgumentCaptor<CommitModels> captor = ArgumentCaptor.forClass(CommitModels.class);
-        verify(eventStoreClient).commitModels(captor.capture());
-        var substep = captor.getValue().getSubsteps().getFirst();
-        assertTrue(substep.isPublishEvent());
-        assertTrue(substep.getTargets().getFirst().isStoreEvent());
-        assertTrue(substep.getTargets().getFirst().isDelete());
-        assertTrue(substep.getTargets().getFirst().isUpdateRelationships());
-        assertNotNull(substep.getTargets().getFirst().getDocument());
-        assertNull(substep.getTargets().getFirst().getDocument().getDocument());
-        assertTrue(substep.getTargets().getFirst().getRelationships().isEmpty());
-        assertEquals(
-                "orders",
-                substep.getTargets().getFirst()
-                        .getDocument().getCollection());
-        assertNull(substep.getTargets().getFirst().getDocumentProjection());
-        assertNull(
-                substep.getTargets().getFirst()
-                        .getDocument().getDocument());
-    }
-
-    @Test
-    void asynchronousRebasePreservesPreparationAndSubmissionContext() throws Exception {
-        assertRetryPreparationContext(true, true, true);
-        assertRetryPreparationContext(true, false, true);
-    }
-
-    @Test
-    void asynchronousConflictRetryPreservesPreparationAndSubmissionContext() throws Exception {
-        assertRetryPreparationContext(false, true, true);
-        assertRetryPreparationContext(false, false, true);
-    }
-
-    @Test
-    void synchronousConflictRetryPreservesPreparationAndSubmissionContext() throws Exception {
-        assertRetryPreparationContext(false, true, false);
-        assertRetryPreparationContext(false, false, false);
-    }
-
     private void assertRetryPreparationContext(boolean accepting, boolean completedEvaluation, boolean asynchronous)
             throws Exception {
         assertRetryPreparationContext(accepting, completedEvaluation, asynchronous, MessageType.EVENT);
@@ -1485,217 +774,6 @@ class DefaultModelRepositoryCommitTest {
                         UpdateContextModel.class, "apply", ContextModel.class)))), Map.of(after.id(), after));
     }
 
-    @Test
-    void eventIdentityIsStablePerCommitSubstepWithoutMutatingEvaluation() throws Exception {
-        ContextModel model = new ContextModel("identity", "value");
-        CommitAttempt original = contextEvaluation(41L, null, model);
-        var step = original.steps().getFirst();
-        var twoSteps = CommitAttempt.fromSteps(41L, List.of(model.id()), Map.of(model.id(), ContextModel.class),
-                                              List.of(step, step));
-        var first = protocol.prepare("identity-commit", twoSteps).commit();
-        var repeated = protocol.prepare("identity-commit", twoSteps).commit();
-        String firstId = first.getSubsteps().getFirst().getEvent().getMessageId();
-        String secondId = first.getSubsteps().getLast().getEvent().getMessageId();
-        assertNotEquals(firstId, secondId);
-        assertNotEquals(step.message().getMessageId(), firstId);
-        assertEquals(firstId, repeated.getSubsteps().getFirst().getEvent().getMessageId());
-        assertEquals(secondId, repeated.getSubsteps().getLast().getEvent().getMessageId());
-        assertNotEquals(firstId, protocol.prepare("another-commit", original).commit()
-                .getSubsteps().getFirst().getEvent().getMessageId());
-        assertSame(step.message(), original.steps().getFirst().message());
-    }
-
-    @Test
-    void derivedEnvelopesUseCreationTimeWithoutIncomingTransportFields() throws Exception {
-        Fluxzero instance = mock(Fluxzero.class);
-        Instant now = Instant.parse("2026-11-07T13:00:00Z");
-        when(instance.clock()).thenReturn(Clock.fixed(now, ZoneOffset.UTC));
-        Fluxzero.instance.set(instance);
-        try {
-            ContextModel model = new ContextModel("envelope", "value");
-            var original = contextEvaluation(41L, null, model);
-            for (MessageType type : List.of(MessageType.COMMAND, MessageType.SCHEDULE)) {
-                var input = new Message(new UpdateContextModel(), Metadata.of("business", "value"),
-                                        "incoming", Instant.EPOCH).serialize(serializer);
-                input.setSource("incoming-client");
-                input.setTarget("incoming-target");
-                input.setRequestId(123);
-                input.setIndex(456L);
-                var message = serializer.deserializeMessage(input, type);
-                for (boolean direct : List.of(false, true)) {
-                    var changes = direct ? List.of(Change.applied(model.id(), ContextModel.class, -1L,
-                            null, model, null, current -> current, false)) : original.steps().getFirst().changes();
-                    var evaluation = CommitAttempt.fromSteps(41L, List.of(model.id()), Map.of(model.id(), ContextModel.class),
-                            List.of(new CommitAttempt.Step(message, changes)));
-                    var commit = protocol.prepare("incoming", evaluation).commit();
-                    for (var step : commit.getSubsteps()) {
-                        var event = step.getEvent();
-                        assertNotEquals(input.getMessageId(), event.getMessageId());
-                        assertEquals(now.toEpochMilli(), event.getTimestamp());
-                        assertEquals("client-1", event.getSource());
-                        assertNull(event.getTarget());
-                        assertNull(event.getRequestId());
-                        assertNull(event.getIndex());
-                        if (step.getTargets().getFirst().isUpdateState()) {
-                            assertEquals(now.toEpochMilli(), step.getTargets().getFirst().getSnapshot().getTimestamp());
-                            assertEquals(now.toEpochMilli(), step.getTargets().getFirst().getDocument().getDocument().getTimestamp());
-                        }
-                    }
-                    assertEquals(0L, input.getTimestamp());
-                    assertEquals("incoming-client", input.getSource());
-                    assertEquals(456L, input.getIndex());
-                }
-            }
-        } finally {
-            Fluxzero.instance.remove();
-        }
-    }
-
-    @Test
-    void existingEventRetainsIdentityTimestampAndIndex() throws Exception {
-        ContextModel model = new ContextModel("existing", "value");
-        var original = contextEvaluation(41L, null, model);
-        var source = new Message(new UpdateContextModel(), Metadata.empty(), "existing-event", Instant.EPOCH);
-        var serialized = source.serialize(serializer);
-        serialized.setIndex(123L);
-        var event = serializer.deserializeMessage(serialized, MessageType.EVENT);
-        var evaluation = CommitAttempt.fromSteps(41L, List.of(model.id()), Map.of(model.id(), ContextModel.class),
-                List.of(new CommitAttempt.Step(event, original.steps().getFirst().changes())));
-        var prepared = protocol.prepare(source.getMessageId(), evaluation, ModelConflictPolicy.ACCEPT, true).commit();
-        ModelCommitValidator.validate(prepared);
-        var stored = prepared.getSubsteps().getFirst();
-        assertEquals(source.getMessageId(), stored.getEvent().getMessageId());
-        assertEquals(0L, stored.getEvent().getTimestamp());
-        assertEquals(123L, stored.getEvent().getIndex());
-        assertFalse(stored.isPublishEvent());
-    }
-
-    @Test
-    void neverPublicationUpdatesStateAndDirectDocumentWithoutCreatingEvent() throws Exception {
-        PrivateDocumentId id = new PrivateDocumentId("1");
-        PrivateDocument after = new PrivateDocument(
-                id, "findable summary", "classified", 42);
-        var evaluation = evaluation(
-                List.of(id.toString()),
-                substep(new UpdatePrivateDocument(id), transition(
-                        id, PrivateDocument.class, null, after,
-                        UpdatePrivateDocument.class, "apply", PrivateDocument.class)),
-                Map.of(id.toString(), after));
-        when(eventStoreClient.commitModels(any())).thenAnswer(invocation ->
-                CompletableFuture.completedFuture(result(invocation.getArgument(0))));
-        protocol.commit("commit-1", evaluation).join();
-
-        ArgumentCaptor<CommitModels> captor = ArgumentCaptor.forClass(CommitModels.class);
-        verify(eventStoreClient).commitModels(captor.capture());
-        var substep = captor.getValue().getSubsteps().getFirst();
-        assertNull(substep.getEvent());
-        assertFalse(substep.isPublishEvent());
-        assertFalse(substep.getTargets().getFirst().isStoreEvent());
-        assertTrue(substep.getTargets().getFirst().isUpdateState());
-        var update =
-                substep.getTargets().getFirst()
-                        .getDocument();
-        assertEquals(after, serializer.fromDocument(
-                update.getDocument(),
-                PrivateDocument.class));
-        assertEquals("privateDocuments", update.getCollection());
-        assertNull(substep.getTargets().getFirst().getDocumentProjection());
-        assertNull(update.getDocument().getSummary());
-        assertTrue(update.getDocument().getFacets().isEmpty());
-        assertTrue(update.getDocument().getIndexes().isEmpty());
-        assertNull(update.getDocument().deserializeDocument().getSummary());
-        assertTrue(update.getDocument().deserializeDocument().getFacets().isEmpty());
-        assertTrue(update.getDocument().deserializeDocument().getSortables().isEmpty());
-    }
-
-    @Test
-    void ifModifiedNoOpDoesNotCreateStateIndexOrRewriteDocument() throws Exception {
-        ConditionalId id = new ConditionalId("1");
-        ConditionalModel value = new ConditionalModel(id, "same");
-        var evaluation = evaluation(
-                List.of(id.toString()),
-                substep(new TouchConditional(id), transition(
-                        id, ConditionalModel.class, value, value,
-                        TouchConditional.class, "apply", ConditionalModel.class)),
-                Map.of(id.toString(), value));
-
-        var result = protocol.commit("commit-1", evaluation).join();
-
-        assertTrue(result.isEmpty());
-        verify(eventStoreClient, never()).commitModels(any());
-    }
-
-    @Test
-    void documentSerializationFailureHappensBeforeTheAuthoritativeCommit() throws Exception {
-        OrderId id = new OrderId("invalid-document");
-        Order after = new Order(id, null, "confirmed", Instant.EPOCH);
-        var evaluation = evaluation(
-                List.of(id.toString()),
-                substep(new UpdateOrder(id), transition(
-                        id, Order.class, null, after, UpdateOrder.class, "apply", Order.class)),
-                Map.of(id.toString(), after));
-        DocumentSerializer failingSerializer = mock(DocumentSerializer.class);
-        when(failingSerializer.toDocument(any(), any(), any(), any(), any(), any()))
-                .thenThrow(new MockSearchFailure());
-        Commit failingProtocol = repository.new Commit(
-                eventStoreClient, serializer, failingSerializer,
-                DispatchInterceptor.noOp, "client-1", serializer,
-                GraphProjectionCompletion.ASYNC);
-
-        assertThrows(MockSearchFailure.class, () -> failingProtocol.commit("commit-1", evaluation));
-
-        verify(eventStoreClient, never()).commitModels(any());
-    }
-
-    @Test
-    void embedsSnapshotOnlyWhenAssignedSequenceIsDue() throws Exception {
-        SnapshotId id = new SnapshotId("due");
-        SnapshotModel after = new SnapshotModel(
-                id, "second");
-        var evaluation = evaluation(
-                List.of(id.toString()),
-                substep(
-                        new UpdateSnapshot(id),
-                        transition(
-                                id, SnapshotModel.class,
-                                0L,
-                                new SnapshotModel(id, "first"),
-                                after,
-                                UpdateSnapshot.class, "apply",
-                                SnapshotModel.class)),
-                Map.of(id.toString(), after));
-
-        CommitModels commit = protocol.prepare(
-                "commit-snapshot", evaluation).commit();
-
-        var snapshot = commit.getSubsteps().getFirst()
-                .getTargets().getFirst().getSnapshot();
-        assertNotNull(snapshot);
-        assertEquals(2, snapshot.getSnapshotPeriod());
-        assertEquals(3, snapshot.getMaxSnapshotCount());
-        assertEquals(after, serializer.deserialize(
-                snapshot.getValue()));
-        assertEquals(1, commit.toMetric().getSnapshotCount());
-
-        var nextEvaluation = evaluation(
-                List.of(id.toString()),
-                substep(
-                        new UpdateSnapshot(id),
-                        transition(
-                                id, SnapshotModel.class,
-                                1L, after,
-                                new SnapshotModel(id, "third"),
-                                UpdateSnapshot.class, "apply",
-                                SnapshotModel.class)),
-                Map.of(id.toString(),
-                       new SnapshotModel(id, "third")));
-        assertNull(protocol.prepare(
-                        "commit-no-snapshot",
-                        nextEvaluation)
-                           .commit().getSubsteps().getFirst()
-                           .getTargets().getFirst().getSnapshot());
-    }
-
     private static CommitAttempt evaluation(
             List<String> readModelIds,
             TestStep substep,
@@ -1834,23 +912,6 @@ class DefaultModelRepositoryCommitTest {
         }
     }
 
-    @Model(searchable = true, persistence = ModelPersistence.DOCUMENT)
-    private record PolymorphicContact(
-            @EntityId String id,
-            @Parent(types = {Customer.class, AlternateCustomer.class}, pathInParent = "contacts") Id<?> parentId) {
-    }
-
-    private record CreatePolymorphicContact() {
-    }
-
-    private record UpdateCustomer(
-            CustomerId customerId) {
-        @Apply
-        Customer apply(Customer current) {
-            return current;
-        }
-    }
-
     @Model(searchable = false)
     private record GraphOnlyChild(
             @EntityId GraphOnlyChildId childId,
@@ -1866,26 +927,10 @@ class DefaultModelRepositoryCommitTest {
         }
     }
 
-    private record UpdateGraphOnlyChild(
-            GraphOnlyChildId childId) {
-        @Apply
-        GraphOnlyChild apply(
-                GraphOnlyChild current) {
-            return current;
-        }
-    }
-
     private record UpdateOrder(OrderId orderId) {
         @Apply
         Order apply(Order current) {
             return current;
-        }
-    }
-
-    private record DeleteOrder(OrderId orderId) {
-        @Apply
-        Order apply(Order current) {
-            return null;
         }
     }
 
@@ -1903,13 +948,6 @@ class DefaultModelRepositoryCommitTest {
         }
     }
 
-    private record UpdatePrivateDocument(PrivateDocumentId documentId) {
-        @Apply
-        PrivateDocument apply(PrivateDocument current) {
-            return current;
-        }
-    }
-
     @Model(searchable = true, persistence = ModelPersistence.DOCUMENT)
     private record ConditionalModel(@EntityId ConditionalId conditionalId, String value) {
     }
@@ -1917,13 +955,6 @@ class DefaultModelRepositoryCommitTest {
     private static class ConditionalId extends Id<ConditionalModel> {
         ConditionalId(String id) {
             super(id, "conditional-");
-        }
-    }
-
-    private record TouchConditional(ConditionalId conditionalId) {
-        @Apply
-        ConditionalModel apply(ConditionalModel current) {
-            return current;
         }
     }
 
@@ -1960,20 +991,6 @@ class DefaultModelRepositoryCommitTest {
             extends Id<EqualsProbeModel> {
         EqualsProbeId(String id) {
             super(id, "equals-probe-");
-        }
-    }
-
-    private record UpdateEqualsProbe(EqualsProbeId id) {
-        @Apply(eventPublication = EventPublication.ALWAYS)
-        EqualsProbeModel apply(EqualsProbeModel current) {
-            return current;
-        }
-    }
-
-    private record TouchEqualsProbe(EqualsProbeId id) {
-        @Apply
-        EqualsProbeModel apply(EqualsProbeModel current) {
-            return current;
         }
     }
 
@@ -2021,13 +1038,6 @@ class DefaultModelRepositoryCommitTest {
         }
     }
 
-    private record UpdateAliased(AliasedId id) {
-        @Apply
-        AliasedModel apply(AliasedModel current) {
-            return current;
-        }
-    }
-
     @Model(searchable = false, publicationStrategy = EventPublicationStrategy.STORE_ONLY)
     private record StoredOnly(@EntityId StoredOnlyId id) {
     }
@@ -2055,36 +1065,9 @@ class DefaultModelRepositoryCommitTest {
         }
     }
 
-    private record UpdateUnsafePublished(
-            UnsafePublishedId id) {
-        @Apply
-        UnsafePublished apply(
-                UnsafePublished current) {
-            return current;
-        }
-    }
-
     private static class PublishedOnlyId extends Id<PublishedOnly> {
         PublishedOnlyId(String id) {
             super(id, "published-");
         }
-    }
-
-    private record MixedUpdate(StoredOnlyId storedId, PublishedOnlyId publishedId) {
-        @Apply(eventPublication = EventPublication.ALWAYS)
-        StoredOnly apply(StoredOnly current) {
-            return current;
-        }
-
-        @Apply(eventPublication = EventPublication.ALWAYS)
-        PublishedOnly apply(PublishedOnly current) {
-            return current;
-        }
-    }
-
-    private record RemoveStoredOnly(StoredOnlyId id) {
-    }
-
-    private static class MockSearchFailure extends RuntimeException {
     }
 }

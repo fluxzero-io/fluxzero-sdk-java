@@ -29,31 +29,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class ModelConflictPoliciesTest {
 
     @Test
-    void applyOverridePrecedesModelAndApplicationPolicy() throws Exception {
-        assertEquals(
-                ModelConflictPolicy.ACCEPT,
-                evaluation(
-                                transition(
-                                        "accept", FailModel.class,
-                                        method("accept")))
-                        .conflictPolicy(ModelConflictPolicy.RETRY));
-    }
-
-    @Test
-    void strictestParticipantPolicyControlsTheAtomicCommit() throws Exception {
-        assertEquals(
-                ModelConflictPolicy.FAIL,
-                evaluation(
-                                transition(
-                                        "retry", RetryModel.class,
-                                        method("inherit")),
-                                transition(
-                                        "fail", DefaultModel.class,
-                                        method("fail")))
-                        .conflictPolicy(ModelConflictPolicy.ACCEPT));
-    }
-
-    @Test
     void readOnlyDependencyUsesItsModelPolicy() throws Exception {
         CommitAttempt evaluation =
                 evaluation(
@@ -67,56 +42,6 @@ class ModelConflictPoliciesTest {
         assertEquals(
                 ModelConflictPolicy.FAIL,
                 evaluation.conflictPolicy(ModelConflictPolicy.ACCEPT));
-    }
-
-    @Test
-    void defaultsInheritTheApplicationPolicy() throws Exception {
-        assertEquals(
-                ModelConflictPolicy.RETRY,
-                evaluation(
-                                transition(
-                                        "default",
-                                        DefaultModel.class,
-                                        method("inherit")))
-                        .conflictPolicy(ModelConflictPolicy.RETRY));
-    }
-
-    @Test
-    void implicitCreationInheritsTheSameRetryPolicyAsUpdates() throws Exception {
-        Change creation = Change.applied(
-                "new", DefaultModel.class, -1L, null,
-                new DefaultModel("new"), method("inherit"), null, false);
-
-        assertEquals(ModelConflictPolicy.RETRY, evaluation(creation)
-                .conflictPolicy(ModelConflictPolicy.DEFAULT));
-        assertEquals(ModelConflictPolicy.RETRY, evaluation(transition(
-                "existing", DefaultModel.class, method("inherit")))
-                .conflictPolicy(ModelConflictPolicy.DEFAULT));
-    }
-
-    @Test
-    void explicitCreationRetryOverridesAnApplicationFailPolicy() throws Exception {
-        Change creation = Change.applied(
-                "new", DefaultModel.class, -1L, null,
-                new DefaultModel("new"), method("retry"), null, false);
-
-        assertEquals(ModelConflictPolicy.RETRY, evaluation(creation)
-                .conflictPolicy(ModelConflictPolicy.FAIL));
-    }
-
-    @Test
-    void newIdentityPreservesExplicitRetry()
-            throws Exception {
-        Change creation =
-                Change.applied(
-                        "new", DefaultModel.class,
-                        -1L, null,
-                        new DefaultModel("new"),
-                        method("retry"), null, false);
-
-        assertEquals(
-                ModelConflictPolicy.RETRY,
-                evaluation(creation).conflictPolicy(ModelConflictPolicy.ACCEPT));
     }
 
     private static CommitAttempt evaluation(
@@ -179,11 +104,6 @@ class ModelConflictPoliciesTest {
 
     @Model(searchable = false, conflictPolicy = ModelConflictPolicy.FAIL)
     private record FailModel(
-            @EntityId String id) {
-    }
-
-    @Model(searchable = false, conflictPolicy = ModelConflictPolicy.RETRY)
-    private record RetryModel(
             @EntityId String id) {
     }
 

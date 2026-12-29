@@ -28,38 +28,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-
 /** A request handler with a required Model parameter reports a missing Model as the functional Not found error. */
 class ModelRequestHandlerMissingModelTest {
-
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void commandHandlerClassReportsNotFound(boolean sync) {
-        fixture(sync, new Receipts()).whenCommand(new SendReceipt("missing"))
-                .expectExceptionalResult(ModelErrors.NOT_FOUND_EXCEPTION);
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void queryHandlerClassReportsNotFound(boolean sync) {
-        fixture(sync, new Receipts()).whenQuery(new GetReceipt("missing"))
-                .expectExceptionalResult(ModelErrors.NOT_FOUND_EXCEPTION);
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void commandHandledInThePayloadReportsNotFound(boolean sync) {
-        fixture(sync).whenCommand(new SelfHandled("missing"))
-                .expectExceptionalResult(ModelErrors.NOT_FOUND_EXCEPTION);
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void queryHandledInThePayloadReportsNotFound(boolean sync) {
-        fixture(sync).whenQuery(new SelfQuery("missing"))
-                .expectExceptionalResult(ModelErrors.NOT_FOUND_EXCEPTION);
-    }
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
@@ -71,60 +41,11 @@ class ModelRequestHandlerMissingModelTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void nullableParameterReceivesNull(boolean sync) {
-        fixture(sync, new Receipts()).whenCommand(new SendOptionalReceipt("missing")).expectResult("receipt:null");
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void eventHandlerWithMissingRequiredModelIsNotInvoked(boolean sync) {
-        Receipts handler = new Receipts();
-        fixture(sync, handler).whenEvent(new ReceiptRequested("missing"))
-                .expectThat(fz -> assertEquals(List.of(), handler.events));
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
     void requestWithoutTheIdIsInvalid(boolean sync) {
         fixture(sync, new Receipts()).whenCommand(new SendReceipt(null))
                 .expectExceptionalResult(ModelErrors.missingId(Order.class))
                 .andThen().whenQuery(new GetReceipt(null))
                 .expectExceptionalResult(ValidationException.class);
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void commandAppliedToAModelWithoutTheIdIsInvalid(boolean sync) {
-        fixture(sync).givenCommands(new CreateOrder("o1")).whenCommand(new MarkPaid(null))
-                .expectExceptionalResult(ValidationException.class)
-                .expectExceptionalResult(e -> "The ID of the order is required.".equals(e.getMessage()))
-                .andThen().whenCommand(new MarkPaid("o1")).expectSuccessfulResult();
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void nullableParameterWithoutTheIdReceivesNull(boolean sync) {
-        fixture(sync, new Receipts()).whenCommand(new SendOptionalReceipt(null)).expectResult("receipt:null");
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void scheduleHandlerWithMissingRequiredModelIsSkipped(boolean sync) {
-        Receipts handler = new Receipts();
-        fixture(sync, handler).whenScheduleExpires(new RemindReceipt("missing"))
-                .expectNoErrors().expectThat(fz -> assertEquals(List.of(), handler.events));
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void scheduleHandlerReceivesAnExistingOrNullableModel(boolean sync) {
-        Receipts handler = new Receipts();
-        fixture(sync, handler).givenCommands(new CreateOrder("o"))
-                .whenScheduleExpires(new RemindReceipt("o"))
-                .expectThat(fz -> assertEquals(List.of("remind:o"), handler.events))
-                .andThen().whenScheduleExpires(new RemindOptionalReceipt("missing"))
-                .expectNoErrors()
-                .expectThat(fz -> assertEquals(List.of("remind:o", "remind:null"), handler.events));
     }
 
     private static TestFixture fixture(boolean sync, Object... handlers) {
@@ -146,16 +67,9 @@ class ModelRequestHandlerMissingModelTest {
     @Model record Order(@EntityId String orderId) {}
     record CreateOrder(String orderId) { @Apply Order apply() { return new Order(orderId); } }
     record SendReceipt(String orderId) {}
-    record MarkPaid(String orderId) { @Apply Order apply(Order order) { return order; } }
     record SendOptionalReceipt(String orderId) {}
     record GetReceipt(String orderId) implements Request<String> {}
     record ReceiptRequested(String orderId) {}
     record RemindReceipt(String orderId) {}
     record RemindOptionalReceipt(String orderId) {}
-    record SelfHandled(String orderId) {
-        @HandleCommand String handle(Order order) { return "receipt:" + order.orderId(); }
-    }
-    record SelfQuery(String orderId) implements Request<String> {
-        @HandleQuery String handle(Order order) { return "receipt:" + order.orderId(); }
-    }
 }

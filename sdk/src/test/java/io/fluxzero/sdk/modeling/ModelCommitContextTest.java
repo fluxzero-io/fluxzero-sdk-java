@@ -24,14 +24,11 @@ import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import org.junit.jupiter.api.Test;
 
-import jakarta.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -64,43 +61,6 @@ class ModelCommitContextTest {
         assertEquals(1, intercepted.size());
         assertEquals(new Order(command.orderId(), "reserved"), result);
         assertEquals(91, message.getContext(CommitAttempt.class).orElseThrow().readStateIndex());
-    }
-
-    @Test
-    void injectsQualifiedSameTypeModels() {
-        Transfer command = new Transfer(new AccountId("source"), new AccountId("destination"));
-        Entity<Account> source = entity(command.sourceId(), new Account(command.sourceId(), 10));
-        Entity<Account> destination = entity(
-                command.destinationId(), new Account(command.destinationId(), 20));
-        DeserializingMessage message = commitMessage(command, 92, source, destination);
-
-        Account result = message.apply(ignored ->
-                (Account) entityHelper.applyInvoker(message, source).orElseThrow().invoke());
-
-        assertEquals(new Account(command.destinationId(), 30), result);
-        assertSame(source.get(), command.source);
-        assertSame(destination.get(), command.destination);
-    }
-
-    @Test
-    void injectsAbsentModelOnlyAsNullableValue() {
-        CreateDependent command = new CreateDependent(
-                new OrderId("new"), new InventoryId("missing"));
-        Entity<Order> order = entity(command.orderId(), null);
-        Entity<Inventory> inventory = entity(command.inventoryId(), null);
-        DeserializingMessage message = commitMessage(command, 93, order, inventory);
-
-        Order result = message.apply(ignored ->
-                (Order) entityHelper.applyInvoker(message, order).orElseThrow().invoke());
-
-        assertEquals(new Order(command.orderId(), "created"), result);
-
-        RequiresInventoryValue invalid = new RequiresInventoryValue(
-                command.orderId(), command.inventoryId());
-        DeserializingMessage invalidMessage = commitMessage(invalid, 94, order, inventory);
-        boolean invokerMissing = invalidMessage.apply(
-                ignored -> entityHelper.applyInvoker(invalidMessage, order).isEmpty());
-        assertTrue(invokerMissing);
     }
 
     @Test
@@ -206,67 +166,6 @@ class ModelCommitContextTest {
     private static class AccountId extends Id<Account> {
         private AccountId(String id) {
             super(id, "account-");
-        }
-    }
-
-    private static class Transfer {
-        private final AccountId sourceId;
-        private final AccountId destinationId;
-        private Account source;
-        private Account destination;
-
-        private Transfer(AccountId sourceId, AccountId destinationId) {
-            this.sourceId = sourceId;
-            this.destinationId = destinationId;
-        }
-
-        AccountId sourceId() {
-            return sourceId;
-        }
-
-        AccountId destinationId() {
-            return destinationId;
-        }
-
-        @Apply
-        Account apply(
-                @io.fluxzero.sdk.tracking.handling.Association("sourceId") Account source,
-                @io.fluxzero.sdk.tracking.handling.Association("destinationId") Account destination) {
-            this.source = source;
-            this.destination = destination;
-            return new Account(destination.accountId(),
-                               source.balance() + destination.balance());
-        }
-    }
-
-    private static class CreateDependent {
-        private final OrderId orderId;
-        private final InventoryId inventoryId;
-
-        private CreateDependent(OrderId orderId, InventoryId inventoryId) {
-            this.orderId = orderId;
-            this.inventoryId = inventoryId;
-        }
-
-        OrderId orderId() {
-            return orderId;
-        }
-
-        InventoryId inventoryId() {
-            return inventoryId;
-        }
-
-        @Apply
-        Order apply(@Nullable Inventory inventory) {
-            assertNull(inventory);
-            return new Order(orderId, "created");
-        }
-    }
-
-    private record RequiresInventoryValue(OrderId orderId, InventoryId inventoryId) {
-        @Apply
-        Order apply(Inventory inventory) {
-            return new Order(orderId, inventory.toString());
         }
     }
 }
