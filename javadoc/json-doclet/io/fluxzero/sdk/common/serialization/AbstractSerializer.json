@@ -397,6 +397,37 @@
     "varArgs" : false,
     "documentation" : " Deserializes a stream of {@link SerializedObject} values into deserialized objects. Applies upcasters, format\n detection, and lazy deserialization as needed.\n"
   }, {
+    "name" : "deserializeCasted",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer#deserializeCasted",
+    "returnType" : "java.util.stream.Stream<io.fluxzero.sdk.common.serialization.DeserializingObject<byte[],?>>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.SuppressWarnings",
+      "values" : {
+        "value" : "\"unchecked\",\"rawtypes\""
+      }
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "casted",
+      "type" : "io.fluxzero.common.api.SerializedObject<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "unknownTypeStrategy",
+      "type" : "io.fluxzero.sdk.common.serialization.UnknownTypeStrategy",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "converted",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "deserializeFirstMessage",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer#deserializeFirstMessage",
     "returnType" : "java.util.Optional<io.fluxzero.sdk.common.serialization.DeserializingMessage>",
@@ -763,6 +794,27 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "isConverted",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer#isConverted",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "input",
+      "type" : "io.fluxzero.common.api.SerializedObject<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "casted",
+      "type" : "io.fluxzero.common.api.SerializedObject<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether the upcaster chain may have replaced the bytes of its input by an intermediate form. "
+  }, {
     "name" : "isKnownType",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer#isKnownType",
     "returnType" : "boolean",
@@ -778,6 +830,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Checks whether a given serialized type is recognized on the classpath.\n"
+  }, {
+    "name" : "isUntouched",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer#isUntouched",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "prepared",
+      "type" : "io.fluxzero.common.api.SerializedObject<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Whether the given object, if no upcaster applies to it, needs no conversion from another format either. "
   }, {
     "name" : "matchesConsumerType",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer#matchesConsumerType",
@@ -799,6 +867,27 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "memoizeValue",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer#memoizeValue",
+    "returnType" : "io.fluxzero.common.api.SerializedObject<?>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.SuppressWarnings",
+      "values" : {
+        "value" : "\"unchecked\",\"rawtypes\""
+      }
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "upcast",
+      "type" : "io.fluxzero.common.api.SerializedObject<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Makes sure that the upcaster behind the given result runs once at most, as it may modify its input.\n"
   }, {
     "name" : "normalize",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer#normalize",
@@ -1170,6 +1259,43 @@
     }, {
       "name" : "parameterName",
       "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "withBytes",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer#withBytes",
+    "returnType" : "io.fluxzero.common.api.SerializedObject<byte[]>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.SuppressWarnings",
+      "values" : {
+        "value" : "\"unchecked\",\"rawtypes\""
+      }
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.common.api.SerializedObject<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Exposes the serialized data of an upcast object as bytes, like that of any other object.\n <p>\n An upcaster leaves the data in its intermediate form. The payload is read from that form directly, so the bytes\n are only made when they are first requested, for example to store a handled message as an event.\n"
+  }, {
+    "name" : "withBytes",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer#withBytes",
+    "returnType" : "io.fluxzero.sdk.common.serialization.DeserializingObject<byte[],?>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "upcast",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingObject<byte[],?>",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

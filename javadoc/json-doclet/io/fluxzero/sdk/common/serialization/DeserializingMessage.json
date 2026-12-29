@@ -32,6 +32,14 @@
     "documentation" : null,
     "constantValue" : 2
   }, {
+    "name" : "SPLIT_PART_METADATA_KEY",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage.SPLIT_PART_METADATA_KEY",
+    "type" : "java.lang.String",
+    "modifiers" : [ "final", "public", "static" ],
+    "annotations" : [ ],
+    "documentation" : " Metadata key with the position of a message among the results of a stored message that an upcaster split, for a\n result that is sent as a message of its own, like that of a scheduled command. It keeps the message ID of its\n source, as that also determines its segment.\n\n @hidden\n",
+    "constantValue" : "$splitPart"
+  }, {
     "name" : "activeMessageBatchIndex",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage.activeMessageBatchIndex",
     "type" : "int",
@@ -575,6 +583,22 @@
     "varArgs" : false,
     "documentation" : " Checks one metadata key without forcing an opaque serialized message to materialize its metadata wrapper.\n"
   }, {
+    "name" : "copySplitPart",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage#copySplitPart",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "source",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Takes over the position of the given message if this is the same message, for example a copy that a handler made.\n\n @hidden\n"
+  }, {
     "name" : "expectedSize",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage#expectedSize",
     "returnType" : "int",
@@ -868,6 +892,17 @@
     "varArgs" : false,
     "documentation" : " Returns the current {@link DeserializingMessage} being processed in this thread, if available.\n\n <p>This method is safe to call in any thread and will return {@link Optional#empty()} if no message is currently being handled.\n It is particularly useful for utility classes or exception handlers that want to conditionally access message metadata.\n\n <h4>Example</h4>\n <pre>{@code\n Optional<DeserializingMessage> message = DeserializingMessage.getOptionally();\n message.map(DeserializingMessage::getPayloadType)\n        .ifPresent(type -> log.debug(\"Handling message of type {}\", type));\n }</pre>\n\n @return an {@link Optional} containing the current message or empty if none is set\n @see #getCurrent()\n"
   }, {
+    "name" : "getPartId",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage#getPartId",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns an ID that this message does not share with the other results of the same stored message. An upcaster\n that splits a message leaves its message ID on every result. The first result keeps that ID here, and so does a\n message that was not split. The outcome is the same whenever the stored message is delivered again.\n\n @hidden\n"
+  }, {
     "name" : "getPayload",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage#getPayload",
     "returnType" : "V",
@@ -1030,7 +1065,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : "Whether this tracked command shares its position with another part after upcasting. "
+    "documentation" : "Whether this tracked command is one of several results of the same stored command after upcasting. "
   }, {
     "name" : "putContext",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage#putContext",
@@ -1124,6 +1159,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "setSplitPart",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage#setSplitPart",
+    "returnType" : "void",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "number",
+      "type" : "int",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Records the zero-based position of this message among the results of the stored message that an upcaster split.\n\n @hidden\n"
   }, {
     "name" : "toMessage",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage#toMessage",
@@ -1351,9 +1402,9 @@
     "modifiers" : [ "final", "private", "static" ],
     "annotations" : [ ]
   }, {
-    "name" : "SplitCommand",
-    "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage$SplitCommand",
-    "kind" : "enum",
+    "name" : "SplitPart",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingMessage$SplitPart",
+    "kind" : "record",
     "modifiers" : [ "final", "private", "static" ],
     "annotations" : [ ]
   }, {
