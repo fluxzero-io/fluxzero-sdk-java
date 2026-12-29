@@ -34,9 +34,11 @@ import org.jetbrains.annotations.Nullable;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.lang.reflect.GenericArrayType;
+import java.lang.reflect.Modifier;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.lang.reflect.WildcardType;
+import java.util.AbstractCollection;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -252,7 +254,7 @@ public abstract class AbstractSerializer<I> implements Serializer {
         return type;
     }
 
-    private static Type containerType(Object container) {
+    private Type containerType(Object container) {
         Class<?> type = container.getClass();
         int count = type.getTypeParameters().length;
         if (count == 0) {
@@ -260,27 +262,87 @@ public abstract class AbstractSerializer<I> implements Serializer {
         }
         var bindings = ReflectionUtils.getTypeMetadata(type)
                 .specializedMetadata(ContainerBindings.class, ContainerBindings::inspect);
-        Class<?>[] arguments = new Class<?>[count];
+        Type[] arguments = new Type[count];
         bindings.collect(container, arguments);
-        Arrays.setAll(arguments, i -> arguments[i] == null ? Object.class : arguments[i]);
+        Arrays.setAll(arguments, i -> switch (arguments[i]) {
+            case null -> Object.class;
+            case SharedType(Class<?> shared) -> readableArgument(shared);
+            default -> arguments[i];
+        });
         return parameterize(type, arguments);
+    }
+
+    // Only check inferred common types. An exact array component or a declared bound may have
+    // its own contextual reader (e.g. a map key deserializer).
+    private record SharedType(Class<?> type) implements Type {}
+
+    private Class<?> readableArgument(Class<?> type) {
+        if (type.isArray()) {
+            Class<?> component = readableArgument(type.componentType());
+            return component == type.componentType() ? type : component.arrayType();
+        }
+        return type.isInterface() && !supportsInferredInterface(type) ? Object.class : type;
+    }
+
+    /** Whether the reader can use an interface inferred from container values, e.g. an array component. */
+    protected boolean supportsInferredInterface(Class<?> type) {
+        return true;
     }
 
     // Trace declared parameters once, e.g. Index<V> -> Map<String, V>. Only inspect values in slots that
     // can supply one of those parameters. Nulls give no type information.
     private record ContainerBindings(List<Type> slots) {
         private record Parameter(int index, Class<?> bound) implements Type {
-            Class<?> merge(Class<?> previous, Class<?> observed) {
+            Type merge(Type previous, Class<?> observed) {
                 if (previous == null || previous == observed) {
                     return observed;
                 }
-                // Use the nearest shared superclass, irrespective of the order of the values.
-                while (previous != null && !previous.isAssignableFrom(observed)) {
-                    previous = previous.getSuperclass();
+                Class<?> current = previous instanceof SharedType s ? s.type : (Class<?>) previous;
+                Class<?> shared = commonClass(current, observed);
+                if (shared == bound || !bound.isAssignableFrom(shared)) {
+                    return bound;
                 }
-                return previous != null && previous != Enum.class && bound.isAssignableFrom(previous)
-                        ? previous : bound;
+                if (shared == current && previous instanceof SharedType) {
+                    return previous;
+                }
+                return shared.isInterface() || shared.isArray() ? new SharedType(shared) : shared;
             }
+
+            private static Class<?> commonClass(Class<?> first, Class<?> second) {
+                if (first == second) {
+                    return first;
+                }
+                if (first.isArray() && second.isArray() && !first.componentType().isPrimitive()
+                    && !second.componentType().isPrimitive()) {
+                    return commonClass(first.componentType(), second.componentType()).arrayType();
+                }
+                if (first.isInterface() && first.isAssignableFrom(second)) {
+                    return first;
+                }
+                if (second.isInterface() && second.isAssignableFrom(first)) {
+                    return second;
+                }
+                // Keep shared classes such as Number and AbstractSet. For internal JDK implementations
+                // (e.g. Map.of) use a public container contract instead of an inaccessible base class.
+                for (Class<?> c = first; c != null && c != Object.class && !c.isInterface(); c = c.getSuperclass()) {
+                    if (c == Enum.class || c == AbstractCollection.class
+                        || (c.getModule() == Object.class.getModule() && !Modifier.isPublic(c.getModifiers()))) {
+                        continue;
+                    }
+                    if (c.isAssignableFrom(second)) {
+                        return c;
+                    }
+                }
+                for (Class<?> contract : containerContracts) {
+                    if (contract.isAssignableFrom(first) && contract.isAssignableFrom(second)) {
+                        return contract;
+                    }
+                }
+                return Object.class;
+            }
+
+            private static final List<Class<?>> containerContracts = List.of(
+                    SortedSet.class, Set.class, List.class, Collection.class, SortedMap.class, Map.class);
         }
         private record ArraySlot(Type component) implements Type {}
         private record Nested(Supplier<ContainerBindings> bindings) implements Type {}
@@ -314,7 +376,7 @@ public abstract class AbstractSerializer<I> implements Serializer {
             return type;
         }
 
-        void collect(Object container, Class<?>[] arguments) {
+        void collect(Object container, Type[] arguments) {
             if (container instanceof Collection<?> collection && slots.size() == 1) {
                 collection.forEach(element -> bind(slots.getFirst(), element, arguments));
             } else if (container instanceof Map<?, ?> map && slots.size() == 2) {
@@ -325,7 +387,7 @@ public abstract class AbstractSerializer<I> implements Serializer {
             }
         }
 
-        private static void bind(Type slot, Object value, Class<?>[] arguments) {
+        private static void bind(Type slot, Object value, Type[] arguments) {
             if (value == null || slot instanceof Class<?>) {
                 return;
             }

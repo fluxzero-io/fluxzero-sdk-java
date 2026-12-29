@@ -59,6 +59,8 @@ import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -327,7 +329,7 @@ class JacksonSerializerTest {
         }
     }
 
-    static class Columns<V> extends HashMap<String, V[]> {
+    static class Columns<V> extends LinkedHashMap<String, V[]> {
     }
 
     static class Groups<V> extends HashMap<String, List<? extends V>[]> {
@@ -373,6 +375,74 @@ class JacksonSerializerTest {
         groups.put("key", new List[]{List.of(new Foo("one"))});
         Groups<Foo> decodedGroups = serializer.deserialize(serializer.serialize(groups));
         assertEquals(new Foo("one"), decodedGroups.get("key")[0].getFirst());
+    }
+
+    @Test
+    void retainsNumberAsTheCommonComponentOfNumericArrays() {
+        var columns = new Columns<Number>();
+        columns.put("one", new Integer[]{1});
+        columns.put("two", new Double[]{2.5});
+        Columns<Number> result = serializer.deserialize(serializer.serialize(columns));
+        assertEquals(Number[].class, result.get("one").getClass());
+        assertEquals(2.5, result.get("two")[0].doubleValue());
+    }
+
+    @Test
+    void preservesAnExplicitInterfaceComponentForEmptyArrays() {
+        var columns = new Columns<Comparable<?>>();
+        columns.put("empty", new Comparable<?>[0]);
+        Columns<Comparable<?>> result = serializer.deserialize(serializer.serialize(columns));
+        assertEquals(Comparable[].class, result.get("empty").getClass());
+    }
+
+    @Test
+    void avoidsInferringAnIncidentalInterfaceFromDifferentArrayComponents() {
+        var columns = new Columns<Object>();
+        columns.put("one", new Integer[]{1});
+        columns.put("two", new Comparable<?>[]{2});
+        Columns<Object> result = serializer.deserialize(serializer.serialize(columns));
+        assertEquals(2, result.get("two")[0]);
+    }
+
+    @Test
+    void retainsAnExplicitCharSequenceComponentForStringArrays() {
+        var columns = new Columns<CharSequence>();
+        columns.put("one", new CharSequence[]{"a"});
+        columns.put("two", new String[]{"b"});
+        Columns<CharSequence> result = serializer.deserialize(serializer.serialize(columns));
+        assertEquals("a", result.get("one")[0]);
+    }
+
+    @Test
+    void preservesTheSetContractAcrossImplementationsAndArrayComponents() {
+        var index = new Index<Set<Integer>>();
+        index.put("one", new HashSet<>(Set.of(1)));
+        index.put("two", new TreeSet<>(Set.of(2)));
+        assertEquals(index, serializer.deserialize(serializer.serialize(index)));
+
+        var columns = new Columns<Set<?>>();
+        columns.put("one", new Set<?>[]{Set.of(1)});
+        columns.put("two", new HashSet<?>[]{new HashSet<>(Set.of(2))});
+        Columns<Set<?>> result = serializer.deserialize(serializer.serialize(columns));
+        assertEquals(Set.of(1), result.get("one")[0]);
+    }
+
+    @Test
+    void doesNotSelectAnAbstractImplementationForDifferentMapValues() {
+        var index = new Index<Map<String, Integer>>();
+        index.put("one", Map.of("a", 1));
+        index.put("two", Map.of("b", 2, "c", 3));
+        assertEquals(index, serializer.deserialize(serializer.serialize(index)));
+    }
+
+    @Test
+    void keepsTheArrayShapeWhenComponentTypesDiffer() {
+        var index = new Index<Object[]>();
+        index.put("one", new String[]{"one"});
+        index.put("two", new Integer[]{2});
+        Index<Object[]> result = serializer.deserialize(serializer.serialize(index));
+        assertEquals("one", result.get("one")[0]);
+        assertEquals(2, result.get("two")[0]);
     }
 
     @Test
