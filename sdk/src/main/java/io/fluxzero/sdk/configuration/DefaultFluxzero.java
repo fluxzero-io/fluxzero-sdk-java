@@ -110,6 +110,7 @@ import io.fluxzero.sdk.tracking.handling.MetadataParameterResolver;
 import io.fluxzero.sdk.tracking.handling.PayloadParameterResolver;
 import io.fluxzero.sdk.tracking.handling.RepositoryProvider;
 import io.fluxzero.sdk.tracking.handling.RequestGraphResponseInterceptor;
+import io.fluxzero.sdk.tracking.handling.RequestResultInterceptor;
 import io.fluxzero.sdk.tracking.handling.ResponseMapper;
 import io.fluxzero.sdk.tracking.handling.TimestampParameterResolver;
 import io.fluxzero.sdk.tracking.handling.TriggerParameterResolver;
@@ -1176,8 +1177,9 @@ public class DefaultFluxzero implements Fluxzero {
             //enable content filtering
             {
                 ContentFilterInterceptor interceptor = new ContentFilterInterceptor(serializer);
+                RequestResultInterceptor results = new RequestResultInterceptor();
                 EnumSet.allOf(MessageType.class).stream().filter(MessageType::isRequest).forEach(
-                        type -> handlerChains.computeIfPresent(type, (t, i) -> i.andThen(interceptor)));
+                        type -> handlerChains.computeIfPresent(type, (t, i) -> i.andThen(interceptor).andThen(results)));
             }
 
             // Convert typed Graph handler results only after graph-aware content filtering.

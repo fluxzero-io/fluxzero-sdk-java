@@ -66,5 +66,11 @@ TestFixture.create().whenQuery(GetGreeting("Alice"))
 ## Handler compatibility
 
 The SDK's annotation processor checks the return types of annotated handlers against the request contract.
-`Request<R>` describes the response type; it does not register or create a handler.
+Declare the value the caller receives. For example, a handler for `Request<String>` can return a `String`,
+an `Optional<String>` or a `CompletableFuture<Optional<String>>`. An empty optional gives the caller `null`.
+The same rules apply to inherited request contracts and to subtypes of `Future` and `CompletionStage`.
+
+Prefer a `CompletionStage` for asynchronous work. A pending plain `Future` needs a virtual thread to wait for
+its result. The application remains responsible for starting and completing the task.
+
 See [message handling](/docs/guides/messaging/message-handling) for handler registration and asynchronous results.

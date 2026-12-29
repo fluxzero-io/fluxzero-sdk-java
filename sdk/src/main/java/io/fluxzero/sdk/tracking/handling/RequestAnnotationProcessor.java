@@ -23,18 +23,21 @@ import javax.annotation.processing.RoundEnvironment;
 import javax.annotation.processing.SupportedAnnotationTypes;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.Element;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeVariable;
+import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import javax.tools.Diagnostic;
 import java.util.Collection;
-import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Future;
 
 
@@ -51,7 +54,7 @@ import java.util.concurrent.Future;
  * <h2>Validation Rules</h2>
  * <ul>
  *     <li>If a handler method accepts a {@code Request<R>} as a parameter, its return type must match {@code R}</li>
- *     <li>Asynchronous handlers that return {@code Future<R>} are also supported</li>
+ *     <li>Handlers may wrap the value in {@code Optional}, then in {@code Future} or {@code CompletionStage}</li>
  *     <li>Handlers marked as {@code passive=true} are skipped</li>
  *     <li>Errors are reported at compile time with descriptive messages</li>
  * </ul>
@@ -79,12 +82,14 @@ import java.util.concurrent.Future;
         "io.fluxzero.sdk.tracking.handling.HandleCommand",
         "io.fluxzero.sdk.tracking.handling.HandleCustom"})
 public class RequestAnnotationProcessor extends AbstractProcessor {
-    private List<DeclaredType> responseWrappers;
+    private DeclaredType futureType, stageType, optionalType;
 
     @Override
     public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment roundEnv) {
         TypeMirror requestType = rawType(Request.class);
-        responseWrappers = List.of(rawType(Future.class), rawType(Optional.class));
+        futureType = rawType(Future.class);
+        stageType = rawType(CompletionStage.class);
+        optionalType = rawType(Optional.class);
         for (TypeElement annotation : annotations) {
             for (Element method : roundEnv.getElementsAnnotatedWith(annotation)) {
                 validateMethod(method, requestType);
@@ -117,25 +122,23 @@ public class RequestAnnotationProcessor extends AbstractProcessor {
 
         TypeMirror expectedReturnType = request.getTypeArguments().getFirst();
         TypeMirror declaredReturnType = ((ExecutableType) method.asType()).getReturnType();
-        TypeMirror handlerReturnType = declaredReturnType;
-        for (DeclaredType wrapper : responseWrappers) {
-            DeclaredType result = findSuperType(handlerReturnType, wrapper);
-            if (result == null) {
-                continue;
-            }
-            if (result.getTypeArguments().isEmpty()) {
-                processingEnv.getMessager().printMessage(
-                        Diagnostic.Kind.ERROR,
-                        "Return type of request handler is invalid. Should be assignable to "
-                        + wrapper.asElement().getSimpleName() + "<" + expectedReturnType + ">", method);
-                return;
-            }
-            handlerReturnType = result.getTypeArguments().getFirst();
+        DeclaredType async = findSuperType(declaredReturnType, futureType);
+        if (async == null) {
+            async = findSuperType(declaredReturnType, stageType);
+        }
+        TypeMirror handlerReturnType = unwrap(method, declaredReturnType, async, expectedReturnType);
+        if (handlerReturnType == null) {
+            return;
+        }
+        handlerReturnType = unwrap(method, handlerReturnType, findSuperType(handlerReturnType, optionalType),
+                                   expectedReturnType);
+        if (handlerReturnType == null) {
+            return;
         }
 
         if (!getTypeUtils().isAssignable(handlerReturnType, expectedReturnType)
             && !(isGraphJsonCompatible(handlerReturnType, expectedReturnType)
-                 && declaresGraph(declaredReturnType) && retainsResponseType(payloadType, request))) {
+                 && retainsResponseType(payloadType, request))) {
             processingEnv.getMessager().printMessage(
                     Diagnostic.Kind.ERROR,
                     "Return type of request handler is invalid. Should be " + expectedReturnType,
@@ -143,28 +146,41 @@ public class RequestAnnotationProcessor extends AbstractProcessor {
         }
     }
 
-    // Keep direct Request<R> conversions. For a nested result like List<T>, the request hierarchy must
-    // bind T itself: a handler's parameterization alone is erased before Request.responseType() runs.
+    // A concrete payload can't rely on a handler parameter to bind its erased type variables.
     private boolean retainsResponseType(TypeMirror payloadType, DeclaredType request) {
-        if (!(payloadType instanceof DeclaredType payload) || payload.getTypeArguments().isEmpty()) {
+        if (!(payloadType instanceof DeclaredType payload)) {
             return true;
         }
-        DeclaredType contract = findSuperType(payload.asElement().asType(), rawType(Request.class));
-        return contract != null && !contract.getTypeArguments().isEmpty()
-               && (contract.getTypeArguments().getFirst().getKind() == TypeKind.TYPEVAR
-                   || getTypeUtils().isSameType(contract, request));
-    }
-
-    // RequestGraphResponseInterceptor only prepares conversion for Graph types visible in the method signature.
-    private boolean declaresGraph(TypeMirror type) {
-        if (!(type instanceof DeclaredType declared)) {
+        TypeElement element = (TypeElement) payload.asElement();
+        DeclaredType contract = findSuperType(element.asType(), rawType(Request.class));
+        if (contract == null || contract.getTypeArguments().isEmpty()) {
             return false;
         }
-        Types types = getTypeUtils();
-        return types.isSubtype(type, rawType(Graph.class))
-               || (types.isSubtype(type, rawType(Collection.class))
-                   || responseWrappers.stream().anyMatch(wrapper -> types.isSubtype(type, wrapper)))
-                  && declared.getTypeArguments().stream().anyMatch(this::declaresGraph);
+        if (getTypeUtils().isSameType(contract, request)) {
+            return true;
+        }
+        if (contract.getTypeArguments().getFirst() instanceof TypeVariable variable
+            && (element.getModifiers().contains(Modifier.ABSTRACT)
+                || getTypeUtils().isSameType(variable.getUpperBound(), request.getTypeArguments().getFirst()))) {
+            return true;
+        }
+        // A request can explicitly supply the runtime type, including an instance-specific binding.
+        return ElementFilter.methodsIn(getElementUtils().getAllMembers(element)).stream()
+                .anyMatch(m -> m.getSimpleName().contentEquals("responseType") && m.getParameters().isEmpty()
+                               && !m.getEnclosingElement().equals(request.asElement()));
+    }
+
+    private TypeMirror unwrap(Element method, TypeMirror type, DeclaredType wrapper, TypeMirror expected) {
+        if (wrapper == null) {
+            return type;
+        }
+        if (wrapper.getTypeArguments().isEmpty()) {
+            processingEnv.getMessager().printMessage(
+                    Diagnostic.Kind.ERROR, "Return type of request handler is invalid. Should be assignable to "
+                                           + wrapper.asElement().getSimpleName() + "<" + expected + ">", method);
+            return null;
+        }
+        return wrapper.getTypeArguments().getFirst();
     }
 
     /**

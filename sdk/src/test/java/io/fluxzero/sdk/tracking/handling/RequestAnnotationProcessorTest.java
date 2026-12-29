@@ -21,11 +21,19 @@ import org.joor.Reflect;
 import org.joor.ReflectException;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.ParameterizedType;
 import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.FutureTask;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -115,6 +123,82 @@ public class RequestAnnotationProcessorTest {
                 .expectResult("foo");
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @Timeout(10)
+    void unwrapsFutureTaskWithoutBlockingTheCaller(boolean async) {
+        var task = new FutureTask<>(() -> "foo");
+        var handler = new Object() {
+            @HandleQuery
+            FutureTask<String> handle(MockQuery query) {
+                return task;
+            }
+        };
+        (async ? TestFixture.createAsync(handler) : TestFixture.create(handler))
+                .whenApplying(fc -> {
+                    var result = Fluxzero.query(new MockQuery());
+                    assertFalse(result.isDone());
+                    task.run();
+                    return result.join();
+                }).expectResult("foo");
+    }
+
+    record StageHandler<T extends Optional<String>>(T value) {
+        @HandleQuery
+        CompletionStage<T> handle(MockQuery query) {
+            return CompletableFuture.completedStage(value);
+        }
+    }
+
+    @Test
+    void acceptsAStageThatOnlySupportsCompletionStageOperations() {
+        var handler = new StageHandler<>(Optional.of("foo"));
+        TestFixture.create(handler).whenApplying(fc -> Fluxzero.queryAndWait(new MockQuery())).expectResult("foo");
+    }
+
+    @Test
+    void unwrapsOnlyTheOuterOptional() {
+        record NestedQuery() implements Request<Optional<String>> {}
+        var handler = new Object() {
+            @HandleQuery
+            Optional<Optional<String>> handle(NestedQuery query) {
+                return Optional.of(Optional.of("foo"));
+            }
+        };
+        TestFixture.create(handler).whenApplying(fc -> Fluxzero.queryAndWait(new NestedQuery()).orElseThrow())
+                .expectResult("foo");
+    }
+
+    @Test
+    void transportsAnEmptyOptionalAsAnAbsentResult() {
+        var handler = new Object() {
+            @HandleQuery
+            Optional<String> handle(MockQuery query) {
+                return Optional.empty();
+            }
+        };
+        TestFixture.createAsync(handler).whenApplying(fc -> Fluxzero.queryAndWait(new MockQuery())).expectNoResult();
+    }
+
+    static class Callback extends CompletableFuture<Optional<String>> implements java.io.Serializable {}
+
+    record CallbackHandler<T extends java.io.Serializable & CompletionStage<Optional<String>>>(T callback) {
+        @HandleQuery
+        T handle(MockQuery query) {
+            return callback;
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void unwrapsOptionalInsideFuture(boolean async) {
+        var callback = new Callback();
+        callback.complete(Optional.of("foo"));
+        var handler = new CallbackHandler<>(callback);
+        (async ? TestFixture.createAsync(handler) : TestFixture.create(handler))
+                .whenApplying(fc -> Fluxzero.queryAndWait(new MockQuery())).expectResult("foo");
+    }
+
     @Test
     void testRequestWithCorrectType() {
         RequestAnnotationProcessor p = new RequestAnnotationProcessor();
@@ -165,6 +249,12 @@ public class RequestAnnotationProcessorTest {
 
                     @HandleQuery CompletableFuture<Names> names(GetNames query) { return null; }
                     @HandleQuery BatchFuture<String> batch(Request<List<String>> query) { return null; }
+                    @HandleQuery java.util.concurrent.CompletionStage<java.util.Optional<String>> stage(
+                            Request<String> query) { return null; }
+                    static class HiddenGraph extends CompletableFuture<io.fluxzero.sdk.modeling.Graph<String>> {}
+                    @HandleQuery HiddenGraph graph(Request<com.fasterxml.jackson.databind.JsonNode> query) { return null; }
+                    record Typed<R>(Class<R> responseType) implements Request<R> {}
+                    @HandleQuery HiddenGraph custom(Typed<com.fasterxml.jackson.databind.JsonNode> query) { return null; }
                     @HandleQuery String raw(Unknown query) { return null; }
                     @HandleQuery List<String> any(Request<List<?>> query) { return null; }
 
@@ -211,7 +301,7 @@ public class RequestAnnotationProcessorTest {
     }
 
     @Test
-    void rejectsIncompatibleFutureAndHiddenGraphConversions() {
+    void rejectsIncompatibleFutureAndErasedGraphConversions() {
         var error = assertThrows(ReflectException.class, () -> Reflect.compile(
                 "io.fluxzero.sdk.tracking.handling.WrongFuture", """
                 package io.fluxzero.sdk.tracking.handling;
@@ -221,15 +311,23 @@ public class RequestAnnotationProcessorTest {
                 public class WrongFuture {
                     static class BatchFuture<T> extends CompletableFuture<List<T>> {}
                     @HandleQuery BatchFuture<String> handle(Request<String> query) { return null; }
-                    static class HiddenGraph extends CompletableFuture<io.fluxzero.sdk.modeling.Graph<String>> {}
-                    @HandleQuery HiddenGraph graph(Request<com.fasterxml.jackson.databind.JsonNode> query) { return null; }
+                    @HandleQuery java.util.concurrent.CompletionStage<Integer> stage(Request<String> query) { return null; }
+                    record Lookup<R>() implements Request<R> {}
+                    static class Hidden extends CompletableFuture<io.fluxzero.sdk.modeling.Graph<String>> {}
+                    @HandleQuery Hidden graph(Lookup<com.fasterxml.jackson.databind.JsonNode> query) { return null; }
+                    class Outer<R> { class Member implements Request<R> {} }
+                    @HandleQuery Hidden nested(Outer<com.fasterxml.jackson.databind.JsonNode>.Member query) {
+                        return null;
+                    }
                     static class Batch<T> implements Request<List<T>> {}
                     @HandleQuery List<io.fluxzero.sdk.modeling.Graph<String>> erased(
                             Batch<com.fasterxml.jackson.databind.JsonNode> query) { return null; }
                 }
                 """, new CompileOptions().processors(new RequestAnnotationProcessor())));
         assertTrue(error.getMessage().contains("Should be java.lang.String"), error::getMessage);
-        assertTrue(error.getMessage().contains("Should be com.fasterxml.jackson.databind.JsonNode"), error::getMessage);
+        assertTrue(error.getMessage().contains("stage(Request<String> query)"), error::getMessage);
+        assertTrue(error.getMessage().contains("graph(Lookup<"), error::getMessage);
+        assertTrue(error.getMessage().contains("nested(Outer<"), error::getMessage);
         assertTrue(error.getMessage().contains("Should be java.util.List<com.fasterxml.jackson.databind.JsonNode>"),
                    error::getMessage);
     }

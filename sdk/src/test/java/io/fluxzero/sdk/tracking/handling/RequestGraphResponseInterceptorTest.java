@@ -73,6 +73,25 @@ class RequestGraphResponseInterceptorTest {
         assertEquals("async", document.path("value").asText());
     }
 
+    static class Outer<T> {
+        class Result extends CompletableFuture<T> {}
+    }
+
+    @Test
+    void resolvesGraphDeclaredByTheFutureSuperclass() {
+        var handler = new Object() {
+            @HandleCommand
+            Outer<Graph<TestModel>>.Result handle(GraphRequest request) {
+                var result = new Outer<Graph<TestModel>>().new Result();
+                result.complete(graph("inherited"));
+                return result;
+            }
+        };
+        Object result = invoke(handler, new GraphRequest());
+        var document = assertInstanceOf(ObjectNode.class, assertInstanceOf(CompletableFuture.class, result).join());
+        assertEquals("inherited", document.path("value").asText());
+    }
+
     @Test
     void ordinaryHandlerResultUsesNoOpPreparedPath() {
         String value = new String("result");
