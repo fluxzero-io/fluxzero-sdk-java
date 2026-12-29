@@ -101,8 +101,6 @@ public class AnnotatedEntityHolder {
      */
     private static final ThreadLocal<Map<AnnotatedEntityHolder, IdentityHashMap<Object, ImmutableEntity<?>>>>
             loadingEntityCache = ThreadLocal.withInitial(IdentityHashMap::new);
-    private static final ThreadLocal<Map<AnnotatedEntityHolder, IdentityHashMap<Object, Collection<String>>>>
-            loadingRouteValuesCache = ThreadLocal.withInitial(IdentityHashMap::new);
     private static final Pattern getterPattern = Pattern.compile("(get|is)([A-Z].*)");
 
     private final AccessibleObject location;
@@ -173,35 +171,6 @@ public class AnnotatedEntityHolder {
      */
     public static void clearLoadingEntityCache() {
         loadingEntityCache.get().clear();
-    }
-
-    /**
-     * Copies the current thread's loading-route-value cache and its identity-keyed inner maps for later
-     * restoration.
-     */
-    public static Map<?, ?> snapshotLoadingRouteValuesCache() {
-        Map<AnnotatedEntityHolder, IdentityHashMap<Object, Collection<String>>> snapshot = new IdentityHashMap<>();
-        loadingRouteValuesCache.get().forEach((holder, routes) -> snapshot.put(holder, new IdentityHashMap<>(routes)));
-        return snapshot;
-    }
-
-    /**
-     * Replaces the current thread's loading-route-value cache from a snapshot obtained through {@link
-     * #snapshotLoadingRouteValuesCache()}.
-     */
-    @SuppressWarnings("unchecked")
-    public static void restoreLoadingRouteValuesCache(Map<?, ?> snapshot) {
-        Map<AnnotatedEntityHolder, IdentityHashMap<Object, Collection<String>>> target = loadingRouteValuesCache.get();
-        target.clear();
-        ((Map<AnnotatedEntityHolder, IdentityHashMap<Object, Collection<String>>>) snapshot)
-                .forEach((holder, routes) -> target.put(holder, new IdentityHashMap<>(routes)));
-    }
-
-    /**
-     * Clears the current thread's loading-route-value cache.
-     */
-    public static void clearLoadingRouteValuesCache() {
-        loadingRouteValuesCache.get().clear();
     }
 
     private AnnotatedEntityHolder(Class<?> ownerType, AccessibleObject location,
@@ -521,8 +490,9 @@ public class AnnotatedEntityHolder {
         if (collectionHolder) {
             Collection<?> collection = (Collection<?>) holderValue;
             List<ImmutableEntity<?>> result = new ArrayList<>(collection.size() + 1);
+            LoadedEntities loaded = loadedEntities(parent);
             for (Object value : collection) {
-                ImmutableEntity<?> entity = createEntity(value, idProvider, parent);
+                ImmutableEntity<?> entity = createEntity(value, idProvider, parent, loaded);
                 if (entity != null) {
                     result.add(entity);
                 }
@@ -535,7 +505,7 @@ public class AnnotatedEntityHolder {
             List<ImmutableEntity<?>> result = new ArrayList<>(map.size() + 1);
             for (Map.Entry<?, ?> entry : map.entrySet()) {
                 ImmutableEntity<?> entity = createEntity(
-                        entry.getValue(), v -> new Id(entry.getKey(), idProvider.apply(v).property()), parent);
+                        entry.getValue(), v -> new Id(entry.getKey(), idProvider.apply(v).property()), parent, loadedEntities(parent));
                 if (entity != null) {
                     result.add(entity);
                 }
@@ -543,7 +513,7 @@ public class AnnotatedEntityHolder {
             result.add(emptyEntity);
             return result;
         }
-        ImmutableEntity<?> entity = createEntity(holderValue, idProvider, parent);
+        ImmutableEntity<?> entity = createEntity(holderValue, idProvider, parent, loadedEntities(parent));
         return entity == null ? List.of(emptyEntity) : List.of(entity, emptyEntity);
     }
 
@@ -560,8 +530,9 @@ public class AnnotatedEntityHolder {
             return null;
         }
         if (collectionHolder) {
+            LoadedEntities loaded = loadedEntities(parent);
             for (Object value : (Collection<?>) holderValue) {
-                ImmutableEntity<?> entity = getEntityByRoute(value, idProvider, parent, routeValue);
+                ImmutableEntity<?> entity = getEntityByRoute(value, idProvider, parent, routeValue, loaded);
                 if (entity != null) {
                     return entity;
                 }
@@ -571,24 +542,29 @@ public class AnnotatedEntityHolder {
         if (mapHolder) {
             for (Map.Entry<?, ?> entry : ((Map<?, ?>) holderValue).entrySet()) {
                 ImmutableEntity<?> entity = getEntityByRoute(
-                        entry.getValue(), v -> new Id(entry.getKey(), idProvider.apply(v).property()), parent, routeValue);
+                        entry.getValue(), v -> new Id(entry.getKey(), idProvider.apply(v).property()), parent, routeValue, loadedEntities(parent));
                 if (entity != null) {
                     return entity;
                 }
             }
             return null;
         }
-        return getEntityByRoute(holderValue, idProvider, parent, routeValue);
+        return getEntityByRoute(holderValue, idProvider, parent, routeValue, loadedEntities(parent));
     }
 
     private ImmutableEntity<?> getEntityByRoute(Object member, Function<Object, Id> idProvider,
-                                                Entity<?> parent, String routeValue) {
+                                                Entity<?> parent, String routeValue,
+                                                LoadedEntities loaded) {
         if (member == null) {
             return null;
         }
+        if (loaded != null) {
+            ImmutableEntity<?> entity = createEntity(member, idProvider, parent, loaded);
+            return entity.matchesCurrentRoute(routeValue) ? entity : null;
+        }
         for (String candidate : routeValues(member, idProvider)) {
             if (routeValue.equals(candidate)) {
-                return createEntity(member, idProvider, parent);
+                return createNewEntity(member, idProvider, parent);
             }
         }
         return null;
@@ -598,21 +574,6 @@ public class AnnotatedEntityHolder {
         if (member == null) {
             return List.of();
         }
-        if (Entity.isLoading() && !mapHolder) {
-            IdentityHashMap<Object, Collection<String>> cache = loadingRouteValuesCache.get()
-                    .computeIfAbsent(this, ignored -> new IdentityHashMap<>());
-            Collection<String> cached = cache.get(member);
-            if (cached != null) {
-                return cached;
-            }
-            Collection<String> computed = computeRouteValues(member, idProvider);
-            cache.put(member, computed);
-            return computed;
-        }
-        return computeRouteValues(member, idProvider);
-    }
-
-    private Collection<String> computeRouteValues(Object member, Function<Object, Id> idProvider) {
         List<String> results = new ArrayList<>(4);
         Id id = idProvider.apply(member);
         if (id.value() != null) {
@@ -644,24 +605,56 @@ public class AnnotatedEntityHolder {
         }
     }
 
-    @SuppressWarnings({"unchecked"})
-    private ImmutableEntity<?> createEntity(Object member, Function<Object, Id> idProvider,
-                                            Entity<?> parent) {
+    private ImmutableEntity<?> createEntity(Object member, Function<Object, Id> idProvider, Entity<?> parent,
+                                            LoadedEntities loaded) {
         if (member == null) {
             return null;
         }
-        if (Entity.isLoading()) {
-            IdentityHashMap<Object, ImmutableEntity<?>> cache = loadingEntityCache.get()
-                    .computeIfAbsent(this, ignored -> new IdentityHashMap<>());
-            ImmutableEntity<?> cached = cache.get(member);
-            if (cached != null) {
-                return cached.replayParent(parent);
-            }
-            ImmutableEntity<?> created = createNewEntity(member, idProvider, parent);
-            cache.put(member, created);
-            return created;
+        ImmutableEntity<?> known = loaded == null ? null : loaded.find(member, idProvider);
+        if (known != null) {
+            return known;
         }
-        return createNewEntity(member, idProvider, parent);
+        ImmutableEntity<?> created = createNewEntity(member, idProvider, parent);
+        if (loaded != null) { loaded.entities.put(member, created); }
+        return created;
+    }
+
+    /** Returns the entities of members to use again while loading, or {@code null} if this is not loading. */
+    private LoadedEntities loadedEntities(Entity<?> owner) {
+        return Entity.isLoading() ? new LoadedEntities(
+                loadingEntityCache.get().computeIfAbsent(this, ignored -> new IdentityHashMap<>()), owner) : null;
+    }
+
+    /** The entities that were made for the members of an owner, until the value of the member changes. */
+    private final class LoadedEntities {
+        private final IdentityHashMap<Object, ImmutableEntity<?>> entities;
+        private final Entity<?> owner;
+        private Entity<?> previous;
+
+        private LoadedEntities(IdentityHashMap<Object, ImmutableEntity<?>> entities, Entity<?> owner) {
+            this.entities = entities;
+            this.owner = owner;
+            this.previous = owner;
+        }
+
+        /** Different owners, or keys of a map, can have the same object as a member. */
+        private ImmutableEntity<?> find(Object member, Function<Object, Id> idProvider) {
+            ImmutableEntity<?> result = entities.get(member);
+            if (result == null || mapHolder && !Objects.equals(result.id(), idProvider.apply(member).value())) {
+                return null;
+            }
+            if (result.parent() != previous) {
+                if (!isSame(result.parent(), owner)) { return null; }
+                previous = result.parent();
+            }
+            return result.replayParent(owner);
+        }
+
+        /** Whether these are versions of one entity. */
+        private static boolean isSame(Entity<?> first, Entity<?> second) {
+            return first == second || first != null && second != null && Objects.equals(first.id(), second.id())
+                                      && first.type() == second.type() && isSame(first.parent(), second.parent());
+        }
     }
 
     @SuppressWarnings({"unchecked"})

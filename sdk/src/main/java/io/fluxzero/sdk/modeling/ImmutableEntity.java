@@ -20,7 +20,6 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.common.reflection.ReflectionUtils;
-import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.Serializer;
@@ -39,7 +38,6 @@ import lombok.extern.slf4j.Slf4j;
 import java.lang.reflect.AccessibleObject;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -441,60 +439,6 @@ public class ImmutableEntity<T> implements Entity<T> {
         return possibleTargets(payload);
     }
 
-    @Override
-    public Iterable<Entity<?>> possibleTargets(Object update) {
-        if (!Entity.isLoading() || update == null) { return Entity.super.possibleTargets(update); }
-        NamedIds named = new NamedIds(update instanceof HasMessage message ? message.getPayload() : update);
-        // Finds the same member as an update of the current value does, but faster, as a rebuild can have many events.
-        for (Entity<?> entity : entities()) {
-            if (named.isIn(entity)) { return List.of(entity); }
-        }
-        return Entity.super.possibleTargets(update);
-    }
-
-    /** The IDs in an update, which are read once instead of again for each member. */
-    private static final class NamedIds {
-        private final Object payload;
-        private final Object routingKey;
-        private final Map<String, NamedId> ids = new HashMap<>();
-        private NamedId last;
-
-        private NamedIds(Object payload) {
-            this.payload = payload;
-            routingKey = getAnnotatedPropertyValue(payload, io.fluxzero.sdk.publishing.routing.RoutingKey.class).orElse(null);
-        }
-
-        /** Whether the update names the entity or a member of it. */
-        private boolean isIn(Entity<?> entity) {
-            if (entity.id() == null || entity.idProperty() == null) { return false; }
-            NamedId named = named(entity.idProperty());
-            if (entity.id().equals(named.value() == null ? routingKey : named.value())) { return true; }
-            if (entity.isEmpty() || getAnnotatedProperties(entity.type(), Member.class).isEmpty()) { return false; }
-            if (named.present() && !namesMemberOfSameType(entity, named)) { return false; }
-            for (Entity<?> member : entity.entities()) {
-                if (member.isPresent() && isIn(member)) { return true; }
-            }
-            return false;
-        }
-
-        /** An update that names another entity of this type is only meant for a member if that can have the same type. */
-        private static boolean namesMemberOfSameType(Entity<?> entity, NamedId named) {
-            return named.value() != null && EntityMetadata.of(entity.type()).hasSelfReferentialMember()
-                   && !((ImmutableEntity<?>) entity).matchesCurrentRoute(named.value().toString());
-        }
-
-        private NamedId named(String property) {
-            if (last == null || !property.equals(last.property())) {
-                last = ids.computeIfAbsent(property, name -> new NamedId(
-                        name, ReflectionUtils.hasProperty(name, payload),
-                        ReflectionUtils.readProperty(name, payload).orElse(null)));
-            }
-            return last;
-        }
-    }
-
-    private record NamedId(String property, boolean present, Object value) {}
-
     private Entity<?> resolveDirectTarget(Object payload) {
         Object routingKey = getRoutingKey(payload);
         if (routingKey != null) {
@@ -517,6 +461,13 @@ public class ImmutableEntity<T> implements Entity<T> {
     }
 
     private Entity<?> resolveDirectTarget(String routeValue) {
+        Collection<? extends Entity<?>> known = Entity.isLoading() ? lazyState().entities : null;
+        if (known != null) {
+            for (Entity<?> member : known) {
+                if (member.isPresent() && ((ImmutableEntity<?>) member).matchesCurrentRoute(routeValue)) { return member; }
+            }
+            return null;
+        }
         Class<?> type = type();
         for (AccessibleObject location : getAnnotatedProperties(type, Member.class)) {
             Entity<?> entity = getEntityHolder(type, location, entityHelper, serializer).getEntityByRoute(this, routeValue);
@@ -580,7 +531,7 @@ public class ImmutableEntity<T> implements Entity<T> {
         return false;
     }
 
-    private boolean matchesCurrentRoute(String routeValue) {
+    boolean matchesCurrentRoute(String routeValue) {
         return (id() != null && routeValue.equals(id().toString())) || matchesAliases(routeValue);
     }
 

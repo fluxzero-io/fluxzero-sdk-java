@@ -136,7 +136,6 @@ public abstract class ImmutableRoot<T> extends ImmutableEntity<T> implements Per
             ReplayFailure<S, E> failure) {
         boolean wasLoading = Entity.isLoading();
         var previousEntities = new LinkedHashMap<>(AnnotatedEntityHolder.snapshotLoadingEntityCache());
-        var previousRouteValues = new LinkedHashMap<>(AnnotatedEntityHolder.snapshotLoadingRouteValuesCache());
         boolean ownsReplayTrigger = replayTrigger.get() == null;
         Object replayToken = enterReplay(initial);
         try {
@@ -145,7 +144,6 @@ public abstract class ImmutableRoot<T> extends ImmutableEntity<T> implements Per
             }
             Entity.loading.set(true);
             AnnotatedEntityHolder.clearLoadingEntityCache();
-            AnnotatedEntityHolder.clearLoadingRouteValuesCache();
             S state = initial;
             while (events.hasNext()) {
                 E event = events.next();
@@ -160,7 +158,6 @@ public abstract class ImmutableRoot<T> extends ImmutableEntity<T> implements Per
             }
             return state;
         } finally {
-            AnnotatedEntityHolder.restoreLoadingRouteValuesCache(previousRouteValues);
             AnnotatedEntityHolder.restoreLoadingEntityCache(previousEntities);
             Entity.loading.set(wasLoading);
             exitReplay(replayToken);

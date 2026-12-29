@@ -307,6 +307,43 @@ class ModelMemberContractTest {
     record MoveToEven(String streetId, String moved) {}
     record AddDoor(String streetId, String sideId, String doorId) { @Apply Door add() { return new Door(doorId, 0); } }
 
+    /** An immutable value can be shared by several owners, so the value does not tell which member it is. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void theSameObjectCanBeAMemberOfDifferentOwners(boolean async) {
+        Depot expected = new Depot("depot", List.of(new Section("a", List.of(new Crate("c", "a"))), new Section("b", List.of(new Crate("c", null))),
+                                                    new Section("c", List.of(new Crate("d", "c")))),
+                                   Map.of("left", new Crate("c", null), "right", new Crate("c", "right")));
+        (async ? TestFixture.createAsync() : TestFixture.create()).registerHandlers(Depot.class)
+                .givenCommands(new OpenDepot("depot"), new LabelCrate("depot", "d"), new LabelInSection("depot", "a", "c"),
+                               new LabelSlot("depot", "right"))
+                .whenApplying(fc -> {
+                    Depot live = Fluxzero.loadModel("depot", Depot.class).get();
+                    ((DefaultModelRepository) fc.modelRepository()).invalidateModels(List.of("depot"));
+                    return List.of(live, Fluxzero.loadModel("depot", Depot.class).get());
+                }).expectResult(List.of(expected, expected));
+    }
+
+    @Model(searchable = false) record Depot(@EntityId String depotId, @Member List<Section> sections,
+                                            @Member(idProperty = "slot") Map<String, Crate> slots) {}
+    record Section(@EntityId String sectionId, @Member List<Crate> crates) {}
+    record Crate(@EntityId String crateId, String label) {
+        @Apply Crate label(LabelCrate update, Section section) { return new Crate(crateId, section.sectionId()); }
+        @Apply Crate label(LabelInSection update, Section section) { return new Crate(crateId, section.sectionId()); }
+        @Apply Crate label(LabelSlot update) { return new Crate(crateId, update.slot()); }
+    }
+    record OpenDepot(String depotId) {
+        @Apply Depot open() {
+            Crate crate = new Crate("c", null);
+            return new Depot(depotId, List.of(new Section("a", List.of(crate)), new Section("b", List.of(crate)),
+                                              new Section("c", List.of(new Crate("d", null)))),
+                             new java.util.LinkedHashMap<>(Map.of("left", crate, "right", crate)));
+        }
+    }
+    record LabelCrate(String depotId, String crateId) {}
+    record LabelInSection(String depotId, String sectionId, String crateId) {}
+    record LabelSlot(String depotId, String slot) {}
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void modelsThatInheritAMemberEachUpdateItTheirOwnWay(boolean async) {
@@ -355,6 +392,27 @@ class ModelMemberContractTest {
                     assertEquals(1, fc.eventStore().getEvents("owner").count());
                     assertEquals(1, fc.eventStore().getEvents("other").count());
                 }).expectSuccessfulResult().expectNoEvents().expectNoErrors();
+    }
+
+    /** The other Model is only read, although a member of it has methods for the update as well. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anUpdateThroughAGraphOnlyUsesTheMembersOfItsModel(boolean async) {
+        var update = new RenameBoth(new OwnerId("owner"), new OtherOwnerId("other"), "item", "after");
+        (async ? TestFixture.createAsync() : TestFixture.create())
+                .givenCommands(new CreateOwner("owner"), new CreateOtherOwner("other"))
+                .whenExecuting(fc -> Fluxzero.loadModel("owner", Owner.class).assertAndApply(update))
+                .expectSuccessfulResult().expectNoErrors()
+                .expectThat(fc -> {
+                    assertEquals("after!", Fluxzero.loadModel("owner", Owner.class).get().items().getFirst().name());
+                    assertEquals("before", Fluxzero.loadModel("other", OtherOwner.class).get().item().name());
+                });
+    }
+
+    record RenameBoth(OwnerId ownerId, OtherOwnerId otherOwnerId, String itemId, String name) {
+        @AssertLegal void check(OtherOwner other) { assertEquals("before", other.item().name()); }
+
+        @Apply Item apply(Item item) { return new Item(item.itemId(), name); }
     }
 
     @Model(searchable = false)
@@ -597,6 +655,10 @@ class ModelMemberContractTest {
         @Apply Item apply(RemoveItem event) { return null; }
         @InterceptApply RenameItem rewrite(Rewrite event) { return new RenameItem(itemId, "intercepted"); }
         @InterceptApply RenameItem rewrite(RewriteBoth event) { return new RenameItem(itemId, "intercepted"); }
+        @InterceptApply RenameBoth rewrite(RenameBoth event) {
+            return event.name().endsWith("!") ? event
+                    : new RenameBoth(event.ownerId(), event.otherOwnerId(), itemId, event.name() + "!");
+        }
         @AssertLegal static void createAllowed(AddItem event) {
             if (event.itemId().equals("blocked")) { throw new IllegalArgumentException("missing member guard"); }
         }

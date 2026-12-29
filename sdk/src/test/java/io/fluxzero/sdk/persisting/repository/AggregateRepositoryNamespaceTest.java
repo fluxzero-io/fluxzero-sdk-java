@@ -90,7 +90,6 @@ class AggregateRepositoryNamespaceTest {
             repository.handleEvents(List.of(event));
             assertEquals(new Lid("b", 2), repository.load("box", Box.class).get().lids().getLast());
             assertEquals(Map.of(), AnnotatedEntityHolder.snapshotLoadingEntityCache());
-            assertEquals(Map.of(), AnnotatedEntityHolder.snapshotLoadingRouteValuesCache());
             return null;
         });
     }

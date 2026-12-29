@@ -210,7 +210,6 @@ public class CachingAggregateRepository extends AbstractNamespaced<AggregateRepo
         } finally {
             // This thread handles all events, so it would keep the members of every version of an aggregate.
             AnnotatedEntityHolder.clearLoadingEntityCache();
-            AnnotatedEntityHolder.clearLoadingRouteValuesCache();
             messages.stream().reduce((a, b) -> b).map(SerializedMessage::getIndex).ifPresent(index -> {
                 lastEventIndex = index;
                 synchronized (cache) {
