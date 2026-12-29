@@ -33,6 +33,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -91,6 +92,7 @@ final class ModelCache implements Cache {
     private volatile Set<String> documentVersionTypes = Set.of();
     private volatile Epoch epoch = new Epoch(false);
     private int clearing;
+    private final AtomicLong removed = new AtomicLong();
     private volatile int sharedUsers;
     private boolean shared;
     private final AtomicInteger activeOperations = new AtomicInteger();
@@ -154,6 +156,11 @@ final class ModelCache implements Cache {
     private void exitOperation() {
         activeOperations.decrementAndGet();
         releaseUnusedView();
+    }
+
+    /** Identifies what was removed on request until now, for example after a deletion. Evictions do not count. */
+    Removals removals() {
+        return new Removals(epoch, removed.get());
     }
 
     ReadToken beginRead(Object id) {
@@ -632,6 +639,7 @@ final class ModelCache implements Cache {
 
     @Override
     public <T> T remove(Object id) {
+        removed.incrementAndGet();
         invalidate(id);
         if (activeOperations.get() > 0) {
             pendingRemovals.add(id);
@@ -878,7 +886,15 @@ final class ModelCache implements Cache {
         }
     }
 
-    private record Epoch(boolean blocked) {
+    private static final class Epoch {
+        private final boolean blocked;
+
+        private Epoch(boolean blocked) {
+            this.blocked = blocked;
+        }
+    }
+
+    record Removals(Epoch epoch, long removed) {
     }
 
     private record SharedView(WeakReference<Cache> source, Object owner, String namespace, WeakReference<ModelCache> cache) {

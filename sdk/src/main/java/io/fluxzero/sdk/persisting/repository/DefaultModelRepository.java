@@ -834,6 +834,11 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         return Optional.ofNullable(modelTypesByName.get(modelName));
     }
 
+    @Override
+    public Optional<Class<?>> knownLocalModelType(String localModelName, String modelId) {
+        return knownModelType(modelNamePrefix == null ? localModelName : modelNamePrefix + localModelName, modelId);
+    }
+
     /** Returns the application-resolved durable definition owned by this repository. */
     public ModelGraphProjectionConfiguration graphProjectionDefinition(
             @NonNull Class<?> modelType) {

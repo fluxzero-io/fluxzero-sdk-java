@@ -648,10 +648,17 @@ public interface Fluxzero extends AutoCloseable {
      * same. Payload validation can be turned off for the application with
      * {@link io.fluxzero.sdk.configuration.FluxzeroBuilder#disablePayloadValidation()}.
      * <p>
-     * Do not call this or another {@code assertAndApply} variant from an
-     * {@link io.fluxzero.sdk.persisting.eventsourcing.Apply @Apply} method: it is a separate commit, which stays when the
-     * update that is being applied fails and is repeated when that update is retried. The method runs again when its
-     * model is rebuilt from its events; these calls then commit nothing.
+     * When an {@link io.fluxzero.sdk.persisting.eventsourcing.Apply @Apply} method of a model calls this or another
+     * {@code assertAndApply} variant, the update becomes part of the commit of the update that is being applied. Its
+     * assertions and applies run once that apply is done, so the method does not see their result and cannot catch a
+     * refusal: a refusal refuses both updates. The call therefore returns, and asynchronous variants complete, before
+     * anything is stored. Inside {@link #assertLegal(Object)} the update is checked too, and nothing is stored. When a
+     * model is rebuilt from its events these calls do nothing, because each update has its own stored event.
+     * <p>
+     * An update that an {@link io.fluxzero.sdk.modeling.AssertLegal @AssertLegal} or
+     * {@link io.fluxzero.sdk.persisting.eventsourcing.InterceptApply @InterceptApply} method starts with these calls is a
+     * separate commit, which stays when the update being checked is refused. Return the updates from the
+     * {@code @InterceptApply} method to commit them together.
      *
      * @param update the update payload or message to assert and apply
      * @throws io.fluxzero.sdk.tracking.handling.validation.ValidationException if the payload violates a constraint
@@ -776,6 +783,9 @@ public interface Fluxzero extends AutoCloseable {
         }
         Fluxzero fluxzero = get();
         io.fluxzero.sdk.modeling.CommitAttempt.requireNoAtomicCallback(fluxzero.modelRepository());
+        if (io.fluxzero.sdk.modeling.CommitAttempt.ownsNestedUpdates(fluxzero.modelRepository())) {
+            return fluxzero.executeModelCommits(messages);
+        }
         ThreadLocalContext.Snapshot context = io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry.captureUpdateContext();
         CompletableFuture<Void> result = new CompletableFuture<>();
         Thread.ofVirtual().name("Fluxzero-model-commit-batch").start(context.wrap(() -> {
@@ -796,6 +806,9 @@ public interface Fluxzero extends AutoCloseable {
 
     private static CompletableFuture<Void> startModelCommit(Fluxzero fluxzero, Message message) {
         io.fluxzero.sdk.modeling.CommitAttempt.requireNoAtomicCallback(fluxzero.modelRepository());
+        if (io.fluxzero.sdk.modeling.CommitAttempt.ownsNestedUpdates(fluxzero.modelRepository())) {
+            return fluxzero.executeModelCommit(message);
+        }
         ThreadLocalContext.Snapshot context = io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry.captureUpdateContext();
         CompletableFuture<Void> result = new CompletableFuture<>();
         Thread.ofVirtual().name("Fluxzero-model-commit").start(context.wrap(() -> {

@@ -1723,6 +1723,13 @@ public final class EntityMetadata {
             emittedPayloadTypes = List.copyOf(emittedPayloadTypes);
         }
 
+        /** The Model type that declares this handler, or {@code null} if a payload or another type declares it. */
+        Class<?> ownerModelType() {
+            if (!modelHandler || receiverModelType != null) { return receiverModelType; }
+            Class<?> declaringType = executable.getDeclaringClass();
+            return EntityMetadata.of(declaringType).isModel() ? declaringType : null;
+        }
+
         /** Whether this handler has a statically or dynamically typed model return value. */
         public boolean hasApplyResult() {
             return !targetModelTypes.isEmpty()

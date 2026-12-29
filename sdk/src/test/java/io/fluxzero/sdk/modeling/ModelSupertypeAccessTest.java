@@ -13,19 +13,34 @@
  */
 package io.fluxzero.sdk.modeling;
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.configuration.DefaultFluxzero;
+import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
+import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.test.TestFixture;
 import lombok.AllArgsConstructor;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.ToString;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.beans.ConstructorProperties;
+import java.util.Comparator;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mockingDetails;
+import static org.mockito.Mockito.spy;
 
 /**
  * A command may declare the abstract supertype of a Model as its write target, and a Model may be loaded by that
@@ -229,6 +244,161 @@ class ModelSupertypeAccessTest {
         fixture.whenApplying(fz -> Fluxzero.loadModel("nr-1", DebitCard.class).get()).expectResult(used);
     }
 
+    /** An update may reach one stored Model by its supertype while it returns the others by their stored type. */
+    @ParameterizedTest @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void anUpdateThroughASupertypeMayAlsoReturnModelsOfTheStoredType(boolean byBox, boolean async) {
+        BoxId box = new BoxId("b1");
+        Object count = byBox ? new CountItemByBox(box, new ItemId("i1")) : new CountItemOfBox(box, new ItemId("i1"));
+        TestFixture fixture = fixture(async).registerHandlers(Box.class);
+        fixture.givenCommands(new OpenBox(box), new AddItem(new ItemId("i1"), box), new AddItem(new ItemId("i2"), box))
+                .whenExecuting(fz -> { Fluxzero.assertAndApply(count); Fluxzero.assertAndApply(count); })
+                .expectNoErrors();
+        BoxItem first = new BoxItem(new ItemId("i1"), box, 2), second = new BoxItem(new ItemId("i2"), box, 20);
+        for (Class<? extends Item> type : List.of(Item.class, BoxItem.class)) {
+            assertRebuilt(fixture, first, type);
+            assertRebuilt(fixture, second, type);
+        }
+        fixture.getFluxzero().cache().clear();
+        fixture.whenApplying(fz -> Fluxzero.loadGraph(box).childModels(Item.class).stream()
+                .sorted(Comparator.comparing(Item::count)).toList()).expectResult(List.of(first, second));
+        fixture.getFluxzero().cache().clear();
+        fixture.whenCommand(new CountItem(new ItemId("i2"))).expectSuccessfulResult().expectNoErrors();
+        assertRebuilt(fixture, new BoxItem(new ItemId("i2"), box, 21), Item.class);
+    }
+
+    /** The returned collection may declare another type of the hierarchy than the Graph that the apply receives. */
+    @ParameterizedTest @ValueSource(classes = {TouchDir.class, TouchDirByItself.class, TouchDirWithoutGraph.class, TouchDirs.class})
+    void anUpdateMayReturnACollectionOfAnotherTypeOfTheHierarchy(Class<?> type) throws Exception {
+        Object touch = type.getDeclaredConstructor(String.class).newInstance("d1");
+        TestFixture fixture = fixture(false).registerHandlers(Entry.class, Dir.class, Leaf.class);
+        fixture.givenCommands(new AddDir("d1", null), new AddDir("d2", "d1"), new AddLeaf("l1", "d1"))
+                .whenExecuting(fz -> { Fluxzero.assertAndApply(touch); Fluxzero.assertAndApply(touch); })
+                .expectNoErrors();
+        for (Entry expected : List.of(new Dir("d1", null, 2), new Dir("d2", "d1", 2),
+                                      new Leaf("l1", "d1", type == TouchDirs.class ? 0 : 2))) {
+            assertRebuilt(fixture, expected, expected.entryId(), Entry.class);
+            assertRebuilt(fixture, expected, expected.entryId(), expected.getClass());
+        }
+    }
+
+    /** Only the stored subtype of the Model that a later update of the commit reads declares its applies. */
+    @Test
+    void aLaterUpdateMayReadAModelThroughItsSupertype() {
+        TestFixture fixture = fixture(false).registerHandlers(Entry.class, Dir.class, Leaf.class);
+        fixture.givenCommands(new AddDir("d1", null), new AddLeaf("l1", "d1"), new TouchDirByItself("d1"))
+                .whenExecuting(fz -> Fluxzero.assertAndApply(new CopyLater("l1", "d1"))).expectNoErrors();
+        assertRebuilt(fixture, new Leaf("l1", "d1", 11), "l1", Leaf.class);
+    }
+
+    /** The supertype may also be an ordinary class, and a snapshot may lie between the events that change it. */
+    @ParameterizedTest @CsvSource({"1", "2", "3"})
+    void aSnapshotMayPrecedeAnUpdateThatAlsoReturnsModelsOfTheStoredType(int updates) {
+        BoxId box = new BoxId("b1");
+        TestFixture fixture = fixture(false).givenCommands(
+                new OpenBox(box), new AddCrate("c1", box), new AddCrate("c2", box));
+        for (int i = 0; i < updates; i++) { fixture.givenCommands(new FillCrate(box, "c1")); }
+        assertRebuilt(fixture, new SteelCrate("c1", box, updates), "c1", Crate.class);
+        assertRebuilt(fixture, new SteelCrate("c2", box, 10 * updates), "c2", Crate.class);
+    }
+
+    /** Only the stored subtype declares the member, so the supertype has no apply for its update. */
+    @ParameterizedTest @CsvSource({"false", "true"})
+    void anUpdateThroughASupertypeSeesMembersOfTheStoredType(boolean ignoreUnknownEvents) {
+        BoxId box = new BoxId("b1");
+        TestFixture fixture = fixture(false).registerHandlers(Folder.class, DraftFolder.class)
+                .givenCommands(new OpenBox(box));
+        Object rename = ignoreUnknownEvents ? new RenameDraft(box, "a") : new Rename(box, "a");
+        for (String id : List.of("a", "b")) {
+            fixture.givenCommands(ignoreUnknownEvents ? new CreateDraftFolder(id, box) : new CreateFolder(id, box));
+            fixture.given(fz -> Fluxzero.assertAndApply(ignoreUnknownEvents ? new AddNote(id, "p1") : new AddPage(id, "p1")));
+        }
+        fixture.givenCommands(rename);
+        fixture.given(fz -> Fluxzero.assertAndApply(ignoreUnknownEvents ? new AddNote("a", "p2") : new AddPage("a", "p2")));
+        fixture.givenCommands(rename);
+        String first = "-renamed-renamed", second = "-with1-with2"; // the second name counts the members of the first
+        if (ignoreUnknownEvents) {
+            DraftFolder a = new DraftFolder("a", box, first, List.of(new Note("p1"), new Note("p2")));
+            DraftFolder b = new DraftFolder("b", box, second, List.of(new Note("p1")));
+            for (var type : List.of(Draft.class, DraftFolder.class)) {
+                assertRebuilt(fixture, a, "a", type);
+                assertRebuilt(fixture, b, "b", type);
+            }
+        } else {
+            Folder a = new Folder("a", box, first, List.of(new Page("p1"), new Page("p2")));
+            Folder b = new Folder("b", box, second, List.of(new Page("p1")));
+            for (var type : List.of(Node.class, Folder.class)) {
+                assertRebuilt(fixture, a, "a", type);
+                assertRebuilt(fixture, b, "b", type);
+            }
+        }
+    }
+
+    /** A refused update may leave the deleted Model in the cache under the supertype that it was read by. */
+    @Test
+    void aModelDeletedByItsStoredTypeStaysReadableByItsSupertypeAfterRefusedUpdates() {
+        BoxId box = new BoxId("b1");
+        try (Fluxzero app = app(LocalClient.newInstance(null))) {
+            for (Object update : List.of(new OpenBox(box), new CreateContainer("a", box), new Rename(box, "a"),
+                                         new DeleteFolder("a"))) {
+                app.execute(fc -> Fluxzero.assertAndApply(update));
+            }
+            for (Object refused : List.of(new CreateLink("a", box), new ReadName("a"))) {
+                assertThrows(RuntimeException.class, () -> app.execute(fc -> Fluxzero.assertAndApply(refused)));
+            }
+            assertNull(app.<Object>apply(fc -> Fluxzero.loadGraph("a", Node.class).get()));
+            assertNull(app.<Object>apply(fc -> Fluxzero.loadModel("a", Node.class).get()));
+            assertNull(app.<Object>apply(fc -> Fluxzero.loadModel("a", Folder.class).get()));
+        }
+    }
+
+    /** Neither a member of the stored type nor an event that no type knows makes each update read the store again. */
+    @ParameterizedTest @CsvSource({"true", "false"})
+    void eventsThatTheSupertypeCannotApplyDoNotAddReadsPerUpdate(boolean known) {
+        assertEquals(eventReads(known, 10), eventReads(known, 40));
+    }
+
+    private static long eventReads(boolean known, int updates) {
+        BoxId box = new BoxId("b1");
+        LocalClient client = LocalClient.newInstance(null);
+        try (Fluxzero app = app(client)) {
+            app.registerHandlers(Archive.class);
+            app.execute(fc -> {
+                for (Object update : List.of(new OpenBox(box), new CreateArchive("archive"),
+                                             new CreateDraftFolder("a", box), new CreateDraftFolder("b", box))) {
+                    Fluxzero.assertAndApply(update);
+                }
+                for (int i = 0; i < updates; i++) {
+                    Fluxzero.assertAndApply(known ? new AddNote("a", "p" + i) : new MarkArchived("archive", "a"));
+                    Fluxzero.assertAndApply(new RenameDraft(box, "a"));
+                }
+            });
+        }
+        EventStoreClient eventStore = spy(client.getEventStoreClient());
+        LocalClient counting = spy(client);
+        doReturn(eventStore).when(counting).getEventStoreClient();
+        try (Fluxzero app = app(counting)) { // does not know the Archive that applied MarkArchived
+            assertNotNull(app.<Object>apply(fc -> Fluxzero.loadModel("b", Draft.class).get()));
+        }
+        return mockingDetails(eventStore).getInvocations().stream()
+                .filter(call -> call.getMethod().getName().equals("getModelEvents")).count();
+    }
+
+    private static Fluxzero app(LocalClient client) {
+        Fluxzero result = DefaultFluxzero.builder().makeApplicationInstance(false).disableKeepalive()
+                .disableShutdownHook().build(client);
+        result.registerHandlers(Box.class, Node.class, Folder.class, Link.class, Draft.class, DraftFolder.class);
+        return result;
+    }
+
+    private static void assertRebuilt(TestFixture fixture, Item expected, Class<? extends Item> type) {
+        assertRebuilt(fixture, expected, expected.itemId().toString(), type);
+    }
+
+    private static void assertRebuilt(TestFixture fixture, Object expected, String id, Class<?> type) {
+        fixture.getFluxzero().cache().clear();
+        fixture.whenApplying(fz -> Fluxzero.loadModel(id, type).get()).expectResult(expected);
+    }
+
     static TestFixture fixture(boolean async) { return async ? TestFixture.createAsync() : TestFixture.create(); }
 
     static class AccountId extends Id<Account> { AccountId(String id) { super(id); } }
@@ -316,7 +486,9 @@ class ModelSupertypeAccessTest {
     static class BoxId extends Id<Box> { BoxId(String id) { super(id); } }
     static class ItemId extends Id<Item> { ItemId(String id) { super(id); } }
     static class SlipId extends Id<Slip> { SlipId(String id) { super(id); } }
-    @Model(searchable = false) record Box(@EntityId BoxId boxId) {}
+    @Model(searchable = false) record Box(@EntityId BoxId boxId) {
+        @Apply List<BoxItem> others(CountItemByBox update, Graph<Box> box) { return countOthers(box, update.itemId()); }
+    }
     record OpenBox(BoxId boxId) { @Apply Box apply() { return new Box(boxId); } }
     @Model(searchable = false) interface Item { @EntityId ItemId itemId(); BoxId boxId(); int count(); }
     @Model(searchable = false)
@@ -325,6 +497,17 @@ class ModelSupertypeAccessTest {
     record CountItem(ItemId itemId) {
         @Apply Item apply(Item item) { return new BoxItem(itemId, item.boxId(), item.count() + 1); }
     }
+    record CountItemOfBox(BoxId boxId, ItemId itemId) {
+        @Apply Item apply(Item item) { return new BoxItem(itemId, item.boxId(), item.count() + 1); }
+        @Apply List<BoxItem> others(Graph<Box> box) { return countOthers(box, itemId); }
+    }
+    record CountItemByBox(BoxId boxId, ItemId itemId) {
+        @Apply Item apply(Item item) { return new BoxItem(itemId, item.boxId(), item.count() + 1); }
+    }
+    static List<BoxItem> countOthers(Graph<Box> box, ItemId counted) {
+        return box.childModels(Item.class).stream().filter(item -> !item.itemId().equals(counted))
+                .map(item -> new BoxItem(item.itemId(), item.boxId(), item.count() + 10)).toList();
+    }
     @Model(searchable = false, persistence = ModelPersistence.DOCUMENT)
     interface Slip { @EntityId SlipId slipId(); BoxId boxId(); int count(); }
     @Model(searchable = false, persistence = ModelPersistence.DOCUMENT)
@@ -332,6 +515,39 @@ class ModelSupertypeAccessTest {
     record AddSlip(SlipId slipId, BoxId boxId) { @Apply BoxSlip apply() { return new BoxSlip(slipId, boxId, 0); } }
     record CountSlip(SlipId slipId) {
         @Apply Slip apply(Slip slip) { return new BoxSlip(slipId, slip.boxId(), slip.count() + 1); }
+    }
+
+    @Model(searchable = false) sealed interface Entry permits Dir, Leaf { @EntityId String entryId(); int touched(); }
+    @Model(searchable = false)
+    record Dir(@EntityId String entryId, @Parent(Entry.class) String parentId, int touched) implements Entry {
+        @Apply List<Entry> touch(TouchDirByItself update, Graph<Dir> self) { return touchAll(self); }
+        @Apply List<Entry> touch(TouchDirWithoutGraph update) { return touchAll(Fluxzero.loadGraph(entryId, Dir.class)); }
+    }
+    @Model(searchable = false)
+    record Leaf(@EntityId String entryId, @Parent(Entry.class) String parentId, int touched) implements Entry {}
+    record AddDir(String entryId, String parentId) { @Apply Dir apply() { return new Dir(entryId, parentId, 0); } }
+    record AddLeaf(String entryId, String parentId) { @Apply Leaf apply() { return new Leaf(entryId, parentId, 0); } }
+    record TouchDir(String entryId) { @Apply List<Entry> apply(Graph<Dir> dir) { return touchAll(dir); } }
+    record TouchDirByItself(String entryId) {}
+    record TouchDirWithoutGraph(String entryId) {}
+    record TouchDirs(String entryId) {
+        @Apply List<Dir> apply(Graph<Entry> entry) {
+            return touchAll(entry).stream().filter(Dir.class::isInstance).map(Dir.class::cast).toList();
+        }
+    }
+    record CopyLater(String leafId, String dirId) {
+        @InterceptApply List<Object> split() { return List.of(new AddLeaf("l2", dirId), new CopyTouched(leafId, dirId)); }
+    }
+    record CopyTouched(String entryId, String dirId) {
+        @Apply Leaf apply(Leaf leaf) {
+            return new Leaf(entryId, leaf.parentId(), 10 + Fluxzero.loadModel(dirId, Entry.class).get().touched());
+        }
+    }
+    static List<Entry> touchAll(Graph<? extends Entry> dir) {
+        return Stream.concat(Stream.of(dir.get()), dir.childModels(Entry.class).stream()).<Entry>map(entry -> switch (entry) {
+            case Dir d -> new Dir(d.entryId(), d.parentId(), d.touched() + 1);
+            case Leaf l -> new Leaf(l.entryId(), l.parentId(), l.touched() + 1);
+        }).toList();
     }
 
     static class CardId extends Id<Card> { CardId(String id) { super(id); } }
@@ -345,4 +561,73 @@ class ModelSupertypeAccessTest {
     record UseCard(CardId cardId) {
         @Apply Card apply(Card card) { return new DebitCard(cardId, card.number(), card.uses() + 1); }
     }
+
+    @Model(searchable = false, snapshotPeriod = 2) @Getter @AllArgsConstructor @EqualsAndHashCode @ToString
+    static class Crate { @EntityId String crateId; @Parent BoxId boxId; int items; }
+    @EqualsAndHashCode(callSuper = true) @ToString(callSuper = true)
+    static class SteelCrate extends Crate {
+        @ConstructorProperties({"crateId", "boxId", "items"})
+        SteelCrate(String crateId, BoxId boxId, int items) { super(crateId, boxId, items); }
+    }
+    record AddCrate(String crateId, BoxId boxId) { @Apply SteelCrate apply() { return new SteelCrate(crateId, boxId, 0); } }
+    record FillCrate(BoxId boxId, String crateId) {
+        @Apply Crate apply(Crate crate) { return new SteelCrate(crateId, boxId, crate.getItems() + 1); }
+        @Apply List<SteelCrate> others(Graph<Box> box) {
+            return box.childModels(Crate.class).stream().filter(other -> !other.getCrateId().equals(crateId))
+                    .map(other -> new SteelCrate(other.getCrateId(), boxId, other.getItems() + 10)).toList();
+        }
+    }
+
+    @Model(searchable = false, snapshotPeriod = 2)
+    sealed interface Node permits Container, Link { @EntityId String nodeId(); }
+    sealed interface Container extends Node permits Folder {}
+    record Folder(@EntityId String nodeId, @Parent BoxId boxId, String name, @Member List<Page> members)
+            implements Container {
+        Folder renamed(String suffix) { return new Folder(nodeId, boxId, name + suffix, members); }
+    }
+    record Link(@EntityId String nodeId, @Parent BoxId boxId) implements Node {}
+    record Page(@EntityId String pageId) {}
+    record CreateFolder(String nodeId, BoxId boxId) {
+        @Apply Node apply() { return new Folder(nodeId, boxId, "", List.of()); }
+    }
+    record CreateContainer(String nodeId, BoxId boxId) {
+        @Apply Container apply() { return new Folder(nodeId, boxId, "", List.of()); }
+    }
+    record CreateLink(String nodeId, BoxId boxId) { @Apply Link apply() { return new Link(nodeId, boxId); } }
+    record AddPage(String nodeId, String pageId) { @Apply Page apply() { return new Page(pageId); } }
+    record DeleteFolder(String nodeId) { @Apply Folder apply(Folder folder) { return null; } }
+    record ReadName(String nodeId) {
+        @Apply Node apply(Graph<Node> node) { return ((Folder) node.get()).renamed("-read"); }
+    }
+    record Rename(BoxId boxId, String nodeId) {
+        @Apply Node apply(Node node) { return ((Folder) node).renamed("-renamed"); }
+        @Apply List<Folder> others(Graph<Box> box, Node renamed) {
+            return box.childModels(Folder.class).stream().filter(other -> !other.nodeId().equals(nodeId))
+                    .map(other -> other.renamed("-with" + ((Folder) renamed).members().size())).toList();
+        }
+    }
+
+    @Model(searchable = false, ignoreUnknownEvents = true)
+    sealed interface Draft permits DraftFolder { @EntityId String draftId(); }
+    record DraftFolder(@EntityId String draftId, @Parent BoxId boxId, String name, @Member List<Note> members)
+            implements Draft {
+        DraftFolder renamed(String suffix) { return new DraftFolder(draftId, boxId, name + suffix, members); }
+    }
+    record Note(@EntityId String noteId) {}
+    record CreateDraftFolder(String draftId, BoxId boxId) {
+        @Apply Draft apply() { return new DraftFolder(draftId, boxId, "", List.of()); }
+    }
+    record AddNote(String draftId, String noteId) { @Apply Note apply() { return new Note(noteId); } }
+    record RenameDraft(BoxId boxId, String draftId) {
+        @Apply Draft apply(Draft draft) { return ((DraftFolder) draft).renamed("-renamed"); }
+        @Apply List<DraftFolder> others(Graph<Box> box, Draft renamed) {
+            return box.childModels(DraftFolder.class).stream().filter(other -> !other.draftId().equals(draftId))
+                    .map(other -> other.renamed("-with" + ((DraftFolder) renamed).members().size())).toList();
+        }
+    }
+    @Model(searchable = false) record Archive(@EntityId String archiveId) {
+        @Apply Draft apply(MarkArchived mark, Draft draft) { return draft; }
+    }
+    record CreateArchive(String archiveId) { @Apply Archive apply() { return new Archive(archiveId); } }
+    record MarkArchived(String archiveId, String draftId) {}
 }

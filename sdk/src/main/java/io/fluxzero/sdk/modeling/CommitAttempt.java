@@ -704,6 +704,124 @@ public final class CommitAttempt {
         }
     }
 
+    private volatile NestedUpdates nestedUpdates;
+
+    /** Replaces how updates that an apply of this evaluation starts are treated; returns the previous treatment. */
+    NestedUpdates nestedUpdates(NestedUpdates updates) {
+        CommitAttempt owner = graphReadOwner == null ? this : graphReadOwner;
+        NestedUpdates previous = owner.nestedUpdates;
+        owner.nestedUpdates = updates;
+        return previous;
+    }
+
+    /**
+     * What happens to an explicit update that this thread starts; null when it is a separate commit. Only those of an
+     * {@code @Apply} method belong to the evaluation that runs it. A rule or interceptor may store something of its own
+     * and refuse the update after that.
+     */
+    static NestedUpdates nestedUpdates(ModelRepository repository) {
+        CommitAttempt context = currentReadContext(repository);
+        if (context == null) { return null; }
+        NestedUpdates updates = (context.graphReadOwner == null ? context : context.graphReadOwner).nestedUpdates;
+        return updates == null || updates.purpose() != NestedUpdates.Purpose.REPLAY && !Graph.isApplying()
+                ? null : updates;
+    }
+
+    private volatile boolean startedOtherCommits;
+
+    /** Whether a rule or interceptor started a separate commit while this update was evaluated. */
+    boolean startedOtherCommits() { return startedOtherCommits; }
+
+    static void noteOtherCommit(ModelRepository repository) {
+        CommitAttempt context = currentReadContext(repository);
+        if (context != null) { context.graphReadOwner.startedOtherCommits = true; }
+    }
+
+    /**
+     * Whether an explicit update on this thread belongs to an active evaluation, so that it may not continue as a
+     * separate commit on another thread.
+     */
+    public static boolean ownsNestedUpdates(ModelRepository repository) {
+        return nestedUpdates(repository) != null;
+    }
+
+    /**
+     * Explicit updates that {@code @Apply} methods start while an update is evaluated. They become later substeps of
+     * that same evaluation: they are committed or refused together with it, and a retry starts them again.
+     */
+    static final class NestedUpdates {
+        enum Purpose {
+            COMMIT,
+            /** Nothing is stored: the updates are checked with the update that starts them. */
+            CHECK,
+            /** The updates were accepted before and are applied on their own, so nothing is done with them here. */
+            REPLAY
+        }
+
+        private final Purpose purpose;
+        private final boolean open;
+        private List<DeserializingMessage> added;
+        private Throwable refusal;
+
+        NestedUpdates(Purpose purpose, boolean open) {
+            this.purpose = purpose;
+            this.open = open;
+        }
+
+        Purpose purpose() { return purpose; }
+
+        /** Returns false if the evaluation of substeps has ended. */
+        synchronized boolean add(DeserializingMessage update) {
+            if (!open) { return false; }
+            if (added == null) { added = new ArrayList<>(); }
+            added.add(update);
+            return true;
+        }
+
+        /**
+         * Refuses the whole evaluation, also when the method that started the update ignores the failure. Returns false
+         * if the evaluation of substeps has ended.
+         */
+        synchronized boolean refuse(Throwable failure) {
+            if (!open) { return false; }
+            if (refusal == null) { refusal = failure; }
+            return true;
+        }
+
+        synchronized boolean isEmpty() { return added == null && refusal == null; }
+
+        @lombok.SneakyThrows
+        synchronized List<DeserializingMessage> take() {
+            if (refusal != null) { throw refusal; }
+            List<DeserializingMessage> result = added == null ? List.of() : added;
+            added = null;
+            return result;
+        }
+    }
+
+    /**
+     * Repeats an operation that ran before, such as the function of a changed Graph. The updates that it starts were
+     * started when it ran first, so they are not started again.
+     */
+    static <R> R repeat(CommitAttempt context, Supplier<R> operation) {
+        NestedUpdates previous = context.nestedUpdates(new NestedUpdates(NestedUpdates.Purpose.REPLAY, false));
+        try {
+            return withGraphReads(context, operation);
+        } finally {
+            context.nestedUpdates(previous);
+        }
+    }
+
+    /**
+     * Internal signal: an update started another one while the evaluation reads at the boundary of a cached Model. The
+     * other Model may have changed since, so the evaluation is repeated at the current boundary of the storage.
+     */
+    static final class StaleNestedUpdate extends RuntimeException {
+        StaleNestedUpdate() {
+            super("A nested Model update requires a current read boundary", null, false, false);
+        }
+    }
+
     private NestedCheck nestedCheck;
 
     NestedCheck nestedCheck() { return nestedCheck; }

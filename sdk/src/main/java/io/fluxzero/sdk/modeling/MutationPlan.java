@@ -48,6 +48,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import static io.fluxzero.common.ObjectUtils.memoize;
 import static io.fluxzero.common.handling.HandlerInspector.inspect;
@@ -73,6 +74,7 @@ public final class MutationPlan {
             boolean automatic) {
         this.reducer = Objects.requireNonNull(reducer, "reducer");
         this.targets = Objects.requireNonNull(targets, "targets");
+        reducer.targets(targets);
         this.commitPolicy = Objects.requireNonNull(commitPolicy, "commitPolicy");
         this.commit = commit;
         this.automatic = automatic;
@@ -124,6 +126,7 @@ public final class MutationPlan {
     public static final class Compiler {
         private final List<ParameterResolver<? super DeserializingMessage>> parameterResolvers;
         private final ConcurrentHashMap<ReplayKey, MutationPlan> replayPlans = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<SelectionKey, Boolean> selectionSkips = new ConcurrentHashMap<>();
         private final ConcurrentHashMap<Class<?>, AssertionPlan> assertionPlans = new ConcurrentHashMap<>();
         private final ConcurrentHashMap<ElementKey, ElementPlan> elementPlans = new ConcurrentHashMap<>();
         // Matchers capture this application's parameter resolvers, unlike central class metadata.
@@ -360,24 +363,25 @@ public final class MutationPlan {
          * Returns the cached replay plan for the supplied payload and Model types, compiling it on first use.
          */
         public MutationPlan compileReplay(Class<?> payloadType, Class<?> modelType) {
+            return compileReplay(payloadType, modelType, Set.of());
+        }
+
+        /**
+         * Returns the cached replay plan for an update that Models of other types applied too. Their apply methods take
+         * part if they can return the rebuilt Model.
+         */
+        public MutationPlan compileReplay(Class<?> payloadType, Class<?> modelType, Set<Class<?>> applyOwners) {
             return replayPlans.computeIfAbsent(
-                    new ReplayKey(payloadType, modelType), this::compileReplay);
+                    new ReplayKey(payloadType, modelType, applyOwners), this::compileReplay);
         }
 
         private MutationPlan compileReplay(ReplayKey key) {
-            LinkedHashSet<EntityMetadata.HandlerMethod> selected = new LinkedHashSet<>();
-            EntityMetadata.of(key.payloadType()).applyMethods().stream()
-                    .filter(handler -> handler.dynamicApplyResult()
-                                       || handler.targetModelTypes().stream()
-                                               .anyMatch(target -> EntityMetadata.compatibleTypes(
-                                                       target, key.modelType())))
-                    .forEach(selected::add);
-            EntityMetadata.of(key.modelType()).applyMethods().stream()
-                    .filter(handler -> EntityMetadata.acceptsPayload(handler, key.payloadType()))
-                    .forEach(selected::add);
+            LinkedHashSet<EntityMetadata.HandlerMethod> selected = replayApplies(key.payloadType(), key.modelType());
+            int own = selected.size();
+            selected.addAll(ownerApplies(key));
             List<EntityMetadata.HandlerMethod> handlers = List.copyOf(selected);
             List<EmbeddedModelPlan> embedded = EmbeddedModelPlan.compile(key.payloadType(), List.of(key.modelType()));
-            DirectSingleTargetApply direct = embedded.isEmpty() && handlers.size() == 1
+            DirectSingleTargetApply direct = embedded.isEmpty() && handlers.size() == 1 && own == 1
                     && handlers.getFirst().targetModelTypes().size() == 1
                     && EntityMetadata.compatibleTypes(
                             handlers.getFirst().targetModelTypes().getFirst(), key.modelType())
@@ -388,7 +392,56 @@ public final class MutationPlan {
                     ModelCommitPolicy.SYNC_AFTER_HANDLER, !handlers.isEmpty() || !embedded.isEmpty(), false);
         }
 
-        private record ReplayKey(Class<?> payloadType, Class<?> modelType) {
+        /**
+         * Whether an update that is called on a selected Model skips applies that a rebuild of the given changed Model
+         * would run if it did not know that selection.
+         */
+        boolean selectionSkipsApplies(Class<?> payloadType, Class<?> changedType, Set<Class<?>> applyOwners,
+                                      Class<?> selectedType) {
+            return selectionSkips.computeIfAbsent(
+                    new SelectionKey(new ReplayKey(payloadType, changedType, applyOwners), selectedType), key ->
+                    EntityMetadata.of(changedType).rootConfiguration().orElseThrow().eventSourced()
+                    && (Stream.concat(replayApplies(payloadType, changedType).stream(), ownerApplies(key.replay()).stream())
+                                .anyMatch(handler -> !acceptsExplicitTarget(handler, selectedType))
+                        || !EntityMetadata.compatibleTypes(changedType, selectedType)
+                           && EmbeddedModelPlan.compile(payloadType, List.of(changedType)).stream()
+                                   .anyMatch(EmbeddedModelPlan::writes)));
+        }
+
+        /** Whether a rebuild must know the Model on which the update was called to select applies or their inputs. */
+        public boolean dependsOnSelection(Class<?> payloadType, Class<?> modelType, Set<Class<?>> applyOwners) {
+            return Stream.concat(replayApplies(payloadType, modelType).stream(),
+                                 ownerApplies(new ReplayKey(payloadType, modelType, applyOwners)).stream())
+                           .anyMatch(handler -> !handler.targetModelTypes().isEmpty() || handler.receiverModelType() != null
+                                                || !handler.modelParameters().isEmpty())
+                   || EmbeddedModelPlan.compile(payloadType, List.of(modelType)).stream().anyMatch(EmbeddedModelPlan::writes);
+        }
+
+        private static LinkedHashSet<EntityMetadata.HandlerMethod> replayApplies(Class<?> payloadType, Class<?> modelType) {
+            LinkedHashSet<EntityMetadata.HandlerMethod> selected = new LinkedHashSet<>();
+            EntityMetadata.of(payloadType).applyMethods().stream()
+                    .filter(handler -> mayReturn(handler, modelType)).forEach(selected::add);
+            EntityMetadata.of(modelType).applyMethods().stream()
+                    .filter(handler -> EntityMetadata.acceptsPayload(handler, payloadType)).forEach(selected::add);
+            return selected;
+        }
+
+        private static List<EntityMetadata.HandlerMethod> ownerApplies(ReplayKey key) {
+            return key.applyOwners().stream().filter(owner -> !owner.isAssignableFrom(key.modelType()))
+                    .flatMap(owner -> EntityMetadata.of(owner).applyMethods().stream())
+                    .filter(handler -> mayReturn(handler, key.modelType())
+                                       && EntityMetadata.acceptsPayload(handler, key.payloadType())).toList();
+        }
+
+        private static boolean mayReturn(EntityMetadata.HandlerMethod handler, Class<?> modelType) {
+            return handler.dynamicApplyResult() || handler.targetModelTypes().stream()
+                    .anyMatch(target -> EntityMetadata.compatibleTypes(target, modelType));
+        }
+
+        private record ReplayKey(Class<?> payloadType, Class<?> modelType, Set<Class<?>> applyOwners) {
+        }
+
+        private record SelectionKey(ReplayKey replay, Class<?> selectedType) {
         }
 
     }
@@ -1529,7 +1582,38 @@ public final class MutationPlan {
          * Multiple same-type dependencies still require historical relationship selection.
          */
         public Resolution resolveReplay(Object input, ResolvedModel replayTarget) {
-            return resolve(input, null, null, false, Objects.requireNonNull(replayTarget));
+            ModelPipeline.ExplicitModelTarget explicit = input instanceof DeserializingMessage message
+                    ? message.getContext(ModelPipeline.ExplicitModelTarget.class).orElse(null) : null;
+            return resolve(input, explicit == null ? null : explicit.modelId(),
+                           explicit == null ? null : explicit.modelType(), false, Objects.requireNonNull(replayTarget));
+        }
+
+        /**
+         * Whether a rebuild needs to know on which Model the update was called. That is so if an apply received that
+         * Model, while the update does not contain its id or contains another one. A Model that is rebuilt from its own
+         * change is known already, unless the apply received it as a Graph or can return several Models.
+         */
+        boolean needsSelectedModel(HasMessage input, ModelPipeline.ExplicitModelTarget selected, boolean othersChanged) {
+            List<PlannedAncestor> graphs = ancestors.stream().filter(PlannedAncestor::apply)
+                    .filter(ancestor -> acceptsExplicitTarget(ancestor.handler, selected.modelType())
+                                        && compatibleExplicit(ancestor.dependency.modelType(), selected.modelType()))
+                    .toList();
+            if (!graphs.isEmpty() && (othersChanged || graphs.size() > 1
+                                      || !graphs.getFirst().dependency.access().writes())) { return true; }
+            return slots.stream().filter(slot -> slot.apply && compatibleExplicit(slot.modelType, selected.modelType())
+                                                 && acceptsExplicitTarget(slot.handler, selected.modelType()))
+                    .filter(slot -> othersChanged || slot.handler != null
+                                    && (slot.handler.dynamicApplyResult() || slot.handler.collectionApplyResult()))
+                    .anyMatch(slot -> !identifies(input, slot, selected.modelId()));
+        }
+
+        private boolean identifies(HasMessage input, Slot slot, String modelId) {
+            if (slot.property.missing() || slot.collection || !slot.property.aliases().isEmpty()) { return false; }
+            try {
+                return resolveIds(input, checkedPayload(input), slot).equals(List.of(modelId));
+            } catch (RuntimeException invalid) {
+                return false; // The update was accepted, because the selected Model takes the place of this value.
+            }
         }
 
         Resolution resolve(Object input, Class<?> explicitType, boolean appliesOnly) {
@@ -1558,7 +1642,7 @@ public final class MutationPlan {
             Map<Slot, List<String>> slotIds = deferred.isEmpty() ? Map.of() : new IdentityHashMap<>();
             Property replayBinding = replayTarget == null ? null : replayBinding(replayTarget);
             for (Slot slot : slots) {
-                if (replayTarget != null && slot.receiver && slot.property.missing()
+                if (replayTarget != null && explicitId == null && slot.receiver && slot.property.missing()
                     && slot.requestedType.isAssignableFrom(replayTarget.modelType())) {
                     merge(result, new ResolvedModel(replayTarget.modelId(), replayTarget.modelType(), slot.access, List.of()));
                     continue;
@@ -1662,7 +1746,10 @@ public final class MutationPlan {
                         .filter(slot -> acceptsExplicitTarget(slot.handler, explicitType)
                                 && !slot.receiver
                                 && compatibleExplicit(slot.modelType, explicitType))
-                        .map(slot -> slot.property.name()).filter(Objects::nonNull).distinct().toList();
+                        .map(slot -> slot.property.name()).filter(Objects::nonNull).distinct()
+                        .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+                // The rebuilt Model can have the same type, while handlers received the selected one.
+                if (replayTarget != null) { sources.add(EntityMetadata.of(explicitType).entityIdName()); }
                 merge(result, new ResolvedModel(
                         explicitId, explicitType, Access.READ_WRITE, sources));
             }
@@ -2331,6 +2418,23 @@ public final class MutationPlan {
     private static boolean compatibleExplicit(Class<?> candidate, Class<?> explicit) {
         return explicit != null
                && EntityMetadata.compatibleTypes(candidate, explicit);
+    }
+
+    /** Selects the Model on which an update is called, as an update of a Graph does. */
+    public static DeserializingMessage withTarget(DeserializingMessage update, String modelId, Class<?> modelType) {
+        return update.putContext(ModelPipeline.ExplicitModelTarget.class, new ModelPipeline.ExplicitModelTarget(modelId, modelType));
+    }
+
+    /** Whether the update was called on one selected Model. */
+    public static boolean hasTarget(DeserializingMessage update) {
+        return update.getContext(ModelPipeline.ExplicitModelTarget.class).isPresent();
+    }
+
+    /** Selects the same Model for a copy of an update. */
+    public static DeserializingMessage withTargetOf(DeserializingMessage source, DeserializingMessage copy) {
+        source.getContext(ModelPipeline.ExplicitModelTarget.class).ifPresent(
+                target -> copy.putContext(ModelPipeline.ExplicitModelTarget.class, target));
+        return copy;
     }
 
     static boolean acceptsExplicitTarget(

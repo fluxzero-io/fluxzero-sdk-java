@@ -11,6 +11,9 @@ updates, relationships, moves and deletion, not just the newest happy-path event
 aliases and required upcasters. A command handler is not a replay mapping: the migration runs replay applies, not
 ordinary business handlers, command legality assertions or command interceptors.
 
+Declare each apply on the event or on the Model that it changes. The migration does not change the original events, so
+they cannot name another Model whose `@Apply` changed this one; such a Model cannot be rebuilt afterwards.
+
 For example, a synthetic archive might have published this event before introducing independent Models:
 
 ```java

@@ -31,6 +31,7 @@ import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.persisting.repository.ModelGraphResolver;
 import io.fluxzero.sdk.test.TestFixture;
@@ -44,6 +45,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
@@ -51,6 +53,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static java.util.stream.Collectors.counting;
 import static java.util.stream.Collectors.groupingBy;
@@ -527,6 +530,63 @@ class GraphPinnedReadCostTest {
         }
     }
 
+    /** Rebuilding a Model from updates that read all its siblings must not rebuild those siblings for every update. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void replayAppliesUpdatesThatReadAllSiblingsALimitedNumberOfTimes(boolean includeRoot) {
+        int updates = 300;
+        LocalClient client = LocalClient.newInstance(null);
+        try (Fluxzero app = app(client)) {
+            commit(app, new PutValue(ROOT, 0));
+            for (int i = 0; i < Shift.CHILDREN; i++) { commit(app, new PutSibling("sibling" + i, ROOT, i)); }
+            for (int i = 0; i < updates; i++) { commit(app, new Shift(ROOT, includeRoot)); }
+        }
+        Shift.applies.set(0);
+        try (Fluxzero app = app(client)) {
+            // Every update gives each sibling the value of the next one plus one, so a wrong state changes the outcome.
+            assertEquals(updates % Shift.CHILDREN + updates,
+                         app.<Integer>apply(fc -> Fluxzero.loadModel("sibling0", Sibling.class).get().value()));
+        }
+        // Every Model needs each update twice at most, also when its events span several pages.
+        assertTrue(Shift.applies.get() <= 2 * (Shift.CHILDREN + 1) * updates, () -> Shift.applies + " applies");
+    }
+
+    /** What a rebuild reads for its applies stays cached, so later updates do not rebuild the siblings again. */
+    @Test
+    void updatesThatLoadTheirSiblingsContinueFromCachedStates() {
+        int updates = 200;
+        try (Fluxzero app = app(LocalClient.newInstance(null))) {
+            commit(app, new PutValue(ROOT, 0));
+            for (int i = 0; i < Shift.CHILDREN; i++) { commit(app, new PutSibling("sibling" + i, ROOT, i)); }
+            CountSiblings.applies.set(new AtomicInteger());
+            for (int i = 0; i < updates; i++) { commit(app, new CountSiblings("sibling" + i % Shift.CHILDREN, ROOT)); }
+            assertTrue(CountSiblings.applies.get().get() <= 5 * updates, () -> CountSiblings.applies.get() + " applies");
+        } finally {
+            CountSiblings.applies.remove();
+        }
+    }
+
+    /** The same holds for later updates of a commit, whose siblings may have changed earlier in that commit. */
+    @ParameterizedTest
+    @ValueSource(ints = {1, 40})
+    void replayAppliesLaterUpdatesThatLoadAllSiblingsALimitedNumberOfTimes(int updatesPerCommit) {
+        int commits = 120 / updatesPerCommit, updates = commits * updatesPerCommit;
+        LocalClient client = LocalClient.newInstance(null);
+        try (Fluxzero app = app(client)) {
+            commit(app, new PutValue(ROOT, 0));
+            for (int i = 0; i < Shift.CHILDREN; i++) { commit(app, new PutSibling("sibling" + i, ROOT, i)); }
+            for (int i = 0; i < commits; i++) { commit(app, new ShiftLater(ROOT, i, updatesPerCommit)); }
+        }
+        ShiftLoaded.applies.set(0);
+        ShiftLoaded.limit = 2 * (Shift.CHILDREN + 1) * updates;
+        try (Fluxzero app = app(client)) {
+            assertEquals(updates % Shift.CHILDREN + updates,
+                         app.<Integer>apply(fc -> Fluxzero.loadModel("sibling0", Sibling.class).get().value()));
+        } finally {
+            ShiftLoaded.limit = Integer.MAX_VALUE;
+        }
+    }
+
     @Test
     void replayCannotUseACachedDependencyNewerThanItsEvent() throws Exception {
         var client = new ObservedClient();
@@ -671,6 +731,72 @@ class GraphPinnedReadCostTest {
     record Read(GetModelEvents request, GetModelEventsResult.Metric result, String consumer) {}
 
     /** Observes real in-memory storage; model responses are never synthesized. */
+    @Model(searchable = false)
+    record Sibling(@EntityId String siblingId, @Parent ValueId parentId, int value) {
+    }
+
+    record PutSibling(String siblingId, ValueId parentId, int value) {
+        @Apply
+        Sibling apply() {
+            return new Sibling(siblingId, parentId, value);
+        }
+    }
+
+    record Shift(ValueId valueId, boolean includeRoot) {
+        static final int CHILDREN = 3;
+        static final AtomicInteger applies = new AtomicInteger();
+
+        @Apply
+        List<Object> apply(Graph<Value> root) {
+            applies.incrementAndGet();
+            Map<String, Sibling> siblings = new HashMap<>();
+            root.childModels(Sibling.class).forEach(sibling -> siblings.put(sibling.siblingId(), sibling));
+            List<Object> result = new ArrayList<>();
+            for (int i = 0; i < CHILDREN; i++) {
+                result.add(new Sibling("sibling" + i, valueId, siblings.get("sibling" + (i + 1) % CHILDREN).value() + 1));
+            }
+            if (includeRoot) { result.add(new Value(valueId, root.get().revision() + 1)); }
+            return result;
+        }
+    }
+
+    record CountSiblings(String siblingId, ValueId rootId) {
+        /** Only the thread that updates counts: the cache also refreshes in the background. */
+        static final ThreadLocal<AtomicInteger> applies = new ThreadLocal<>();
+
+        @Apply
+        Sibling apply(Sibling sibling) {
+            if (applies.get() != null) { applies.get().incrementAndGet(); }
+            return new Sibling(siblingId, sibling.parentId(),
+                               Fluxzero.loadGraph(rootId).childModels(Sibling.class).size() + sibling.value());
+        }
+    }
+
+    record ShiftLater(ValueId valueId, int revision, int updates) {
+        @InterceptApply
+        List<Object> split() {
+            List<Object> result = new ArrayList<>(List.of(new PutValue(valueId, revision)));
+            for (int i = 0; i < updates; i++) { result.add(new ShiftLoaded(valueId)); }
+            return result;
+        }
+    }
+
+    record ShiftLoaded(ValueId valueId) {
+        static final AtomicInteger applies = new AtomicInteger();
+        static volatile int limit = Integer.MAX_VALUE;
+
+        @Apply
+        List<Object> apply() {
+            if (applies.incrementAndGet() > limit) { throw new IllegalStateException("Applied more than " + limit + " times"); }
+            List<Object> result = new ArrayList<>();
+            for (int i = 0; i < Shift.CHILDREN; i++) {
+                Sibling next = Fluxzero.loadModel("sibling" + (i + 1) % Shift.CHILDREN, Sibling.class).get();
+                result.add(new Sibling("sibling" + i, valueId, next.value() + 1));
+            }
+            return result;
+        }
+    }
+
     private static final class ObservedClient extends LocalClient {
         final List<Read> reads = new CopyOnWriteArrayList<>();
         final List<GetModelChange> changeReads = new CopyOnWriteArrayList<>();

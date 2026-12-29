@@ -61,6 +61,8 @@ import java.lang.annotation.Target;
  * models such as {@code Stream}, {@code Optional} and arrays: an update with only such an apply is refused. Legacy
  * mutable entities inside aggregates may continue to use {@code void}, although immutable return values are strongly
  * preferred.
+ * An apply that a model declares may also return models of another type. Rebuilding those runs the same method again, so
+ * every application that rebuilds them needs the declaring model and an SDK version that supports this.
  * <p>
  * An apply may also return a changed {@link io.fluxzero.sdk.modeling.Graph}, or a collection of them. A Graph returned
  * by {@link io.fluxzero.sdk.modeling.Graph#delete()} deletes its model, which is how one apply deletes several models;

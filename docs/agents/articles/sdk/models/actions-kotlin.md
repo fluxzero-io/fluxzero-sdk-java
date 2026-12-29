@@ -421,6 +421,10 @@ Model parameter in an assertion or interceptor. That read retains its absence or
 checking; a concurrent creation cannot be blindly overwritten. Reading an existing Model in an assertion or
 interceptor alone does not make it writable. Existing results still need a resolved write target or a tracked Graph read.
 
+An `@Apply` that a Model declares can return Models of another type too. The stored event then names the declaring Model,
+and rebuilding one of the changed Models runs that method again. An application that rebuilds them therefore needs the
+declaring Model too, and an SDK version that supports this.
+
 Return the deleted Graphs to delete a variable set of Models:
 
 ```kotlin
