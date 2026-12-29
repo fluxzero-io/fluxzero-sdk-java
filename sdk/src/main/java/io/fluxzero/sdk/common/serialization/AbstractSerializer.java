@@ -230,25 +230,35 @@ public abstract class AbstractSerializer<I> implements Serializer {
         if (object == null) {
             return Void.class;
         }
-        Class<?> type = object.getClass();
-        if (object instanceof Collection<?> collection) {
-            if (type.getTypeParameters().length != 1) {
-                return collection.isEmpty() ? type : containerType(collection);
-            }
-            List<Class<?>> children = ReflectionUtils.determineCommonAncestors(collection);
-            if (!children.isEmpty()) {
-                return parameterize(type, children.getFirst());
-            }
-        } else if (object instanceof Map<?, ?> map) {
-            if (type.getTypeParameters().length != 2) {
-                return map.isEmpty() ? type : containerType(map);
-            }
-            List<Class<?>> keys = ReflectionUtils.determineCommonAncestors(map.keySet());
-            if (!keys.isEmpty()) {
-                List<Class<?>> values = ReflectionUtils.determineCommonAncestors(map.values());
-                if (!values.isEmpty()) {
-                    return parameterize(type, keys.getFirst(), values.getFirst());
-                }
+        return switch (object) {
+            case Collection<?> collection -> collectionType(collection);
+            case Map<?, ?> map -> mapType(map);
+            default -> object.getClass();
+        };
+    }
+
+    private Type collectionType(Collection<?> collection) {
+        Class<?> type = collection.getClass();
+        if (type.getTypeParameters().length != 1) {
+            return collection.isEmpty() ? type : containerType(collection);
+        }
+        List<Class<?>> children = ReflectionUtils.determineCommonAncestors(collection);
+        if (!children.isEmpty()) {
+            return parameterize(type, children.getFirst());
+        }
+        return type;
+    }
+
+    private Type mapType(Map<?, ?> map) {
+        Class<?> type = map.getClass();
+        if (type.getTypeParameters().length != 2) {
+            return map.isEmpty() ? type : containerType(map);
+        }
+        List<Class<?>> keys = ReflectionUtils.determineCommonAncestors(map.keySet());
+        if (!keys.isEmpty()) {
+            List<Class<?>> values = ReflectionUtils.determineCommonAncestors(map.values());
+            if (!values.isEmpty()) {
+                return parameterize(type, keys.getFirst(), values.getFirst());
             }
         }
         return type;
