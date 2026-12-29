@@ -173,7 +173,7 @@ class ProxyServerLifecycleTest {
                     message.setRequestId(1);
                     sender.getGatewayClient(type).append(Guarantee.STORED, message).orTimeout(5, TimeUnit.SECONDS).join();
                     received.orTimeout(5, TimeUnit.SECONDS).join();
-                    return new WebsocketGatewayClient(gatewayUrl(type, topic, config), this, type, topic) {
+                    var gateway = new WebsocketGatewayClient(gatewayUrl(type, topic, config), this, type, topic) {
                         @Override
                         public CompletableFuture<Void> append(Guarantee guarantee, SerializedMessage... messages) {
                             var receipt = super.append(guarantee, messages);
@@ -183,6 +183,23 @@ class ProxyServerLifecycleTest {
                             return receipt;
                         }
                     };
+                    // The sender has its own connection. Establish the proxy's actual append route before
+                    // Jetty fails, so cancelling readiness cannot interrupt its first handshake during rollback.
+                    var connected = new CompletableFuture<Void>();
+                    var observation = gateway.maintainConnections(type.name(), available -> {
+                        if (available) {
+                            connected.complete(null);
+                        }
+                    });
+                    try {
+                        connected.orTimeout(5, TimeUnit.SECONDS).join();
+                        return gateway;
+                    } catch (RuntimeException | Error failure) {
+                        gateway.close();
+                        throw failure;
+                    } finally {
+                        observation.cancel();
+                    }
                 }
             };
             var proxy = ProxyServerConfig.forRuntime(url).withPort(occupied.getLocalPort());
