@@ -146,6 +146,90 @@ public class RequestAnnotationProcessorTest {
         ).create().get();
     }
 
+    @Test
+    void resolvesInheritedResponseTypesAtTheHandler() {
+        Reflect.compile("io.fluxzero.sdk.tracking.handling.BatchHandler", """
+                package io.fluxzero.sdk.tracking.handling;
+                import java.util.List;
+                import java.util.concurrent.CompletableFuture;
+
+                public class BatchHandler {
+                    interface GetBatch<T> extends Request<List<T>> {}
+                    record GetNames() implements GetBatch<String> {}
+                    static class Names extends java.util.ArrayList<String> {}
+                    static class BatchFuture<T> extends CompletableFuture<List<T>> {}
+                    static class Unknown<T> implements Request<T> {}
+
+                    @HandleQuery CompletableFuture<Names> names(GetNames query) { return null; }
+                    @HandleQuery BatchFuture<String> batch(Request<List<String>> query) { return null; }
+                    @HandleQuery String raw(Unknown query) { return null; }
+                    @HandleQuery List<String> any(Request<List<?>> query) { return null; }
+
+                    static class Bound<R extends com.fasterxml.jackson.databind.JsonNode> implements Request<R> {}
+                    @HandleQuery io.fluxzero.sdk.modeling.Graph<String> graph(
+                            Bound<com.fasterxml.jackson.databind.JsonNode> query) { return null; }
+
+                    interface History<T> extends Request<List<? extends T[]>> {}
+                    @HandleQuery List<String[]> history(History<String> query) { return null; }
+
+                    static class Generic<T> implements Request<List<T>> {
+                        @HandleQuery List<T> handle() { return null; }
+                    }
+                }
+                """, new CompileOptions().processors(new RequestAnnotationProcessor()));
+    }
+
+    @Test
+    void rejectsIncompatibleInheritedResultsWithResolvedTypes() {
+        var error = assertThrows(ReflectException.class, () -> Reflect.compile(
+                "io.fluxzero.sdk.tracking.handling.WrongBatch", """
+                package io.fluxzero.sdk.tracking.handling;
+                import java.util.List;
+
+                public class WrongBatch {
+                    interface GetBatch<T> extends Request<List<T>> {}
+                    @HandleQuery List<Integer> handle(GetBatch<Number> query) { return null; }
+                    @HandleQuery List<Integer> unsafe(GetBatch<?> query) { return null; }
+                    static class Fixed<T> implements Request<String> {}
+                    @HandleQuery Integer raw(Fixed query) { return null; }
+                    static class Unknown<T> implements Request<T> {}
+                    @HandleQuery void missing(Unknown query) {}
+                    static class Strings<T> extends java.util.ArrayList<String> {}
+                    @HandleQuery Strings<io.fluxzero.sdk.modeling.Graph<String>> unrelated(
+                            GetBatch<com.fasterxml.jackson.databind.JsonNode> query) { return null; }
+                }
+                """, new CompileOptions().processors(new RequestAnnotationProcessor())));
+        assertTrue(error.getMessage().contains("Should be java.util.List<java.lang.Number>"), error::getMessage);
+        assertTrue(error.getMessage().contains("unsafe(GetBatch<?> query)"), error::getMessage);
+        assertTrue(error.getMessage().contains("Should be java.lang.Object"), error::getMessage);
+        assertTrue(error.getMessage().contains("Should be java.util.List<com.fasterxml.jackson.databind.JsonNode>"),
+                   error::getMessage);
+        assertTrue(error.getMessage().contains("Should be java.lang.String"), error::getMessage);
+    }
+
+    @Test
+    void rejectsIncompatibleFutureAndHiddenGraphConversions() {
+        var error = assertThrows(ReflectException.class, () -> Reflect.compile(
+                "io.fluxzero.sdk.tracking.handling.WrongFuture", """
+                package io.fluxzero.sdk.tracking.handling;
+                import java.util.List;
+                import java.util.concurrent.CompletableFuture;
+
+                public class WrongFuture {
+                    static class BatchFuture<T> extends CompletableFuture<List<T>> {}
+                    @HandleQuery BatchFuture<String> handle(Request<String> query) { return null; }
+                    static class HiddenGraph extends CompletableFuture<io.fluxzero.sdk.modeling.Graph<String>> {}
+                    @HandleQuery HiddenGraph graph(Request<com.fasterxml.jackson.databind.JsonNode> query) { return null; }
+                    static class Batch<T> implements Request<List<T>> {}
+                    @HandleQuery List<io.fluxzero.sdk.modeling.Graph<String>> erased(
+                            Batch<com.fasterxml.jackson.databind.JsonNode> query) { return null; }
+                }
+                """, new CompileOptions().processors(new RequestAnnotationProcessor())));
+        assertTrue(error.getMessage().contains("Should be java.lang.String"), error::getMessage);
+        assertTrue(error.getMessage().contains("Should be com.fasterxml.jackson.databind.JsonNode"), error::getMessage);
+        assertTrue(error.getMessage().contains("Should be java.util.List<com.fasterxml.jackson.databind.JsonNode>"),
+                   error::getMessage);
+    }
 
     @Test
     void testRequestWithWrongTypeAllowedIfPassive() {
