@@ -1,11 +1,22 @@
 # Fluxzero agent documentation
 
 This is the canonical agent documentation graph for applications built with this SDK, alongside the human-oriented
-[`docs/developer`](../developer) documentation. Read the graph selectively: start at `/docs`, search titles, summaries
-and symbols for the task, then read the relevant articles and follow links only for missing detail.
+[`docs/developer`](../developer) documentation. Start at `/docs/sdk/essentials`
+([`essentials.md`](articles/sdk/essentials.md)). It names the standard construct for each need and links to a manual
+or guide for each of them. The graph explains the SDK version shipped with this archive.
 
-Start persisted domain state at `/docs/sdk/models`: Java 25+, independent Model lifecycle, automatic commands,
-atomic commits and lazy Graph reads. The graph explains the SDK version shipped with this archive.
+| Kind | Contents |
+| --- | --- |
+| Manual, `/docs/sdk/manuals/...` | One construct: when to use it, its standard form and what not to do |
+| Guide, `/docs/sdk/guides/...` | The steps of one task |
+| Deep dive, `/docs/sdk/deep-dives/...` | Less common forms and details of a manual |
+
+Read an article only when the task needs it. The other articles below `/docs/sdk` hold details for special cases;
+search their titles, summaries and symbols in the manifest when a manual does not answer the question.
+
+An article path is not a file path: `/docs/sdk/manuals/model` is `articles/sdk/manuals/model.md`, and an article with
+others below it can be an `index.md`, such as `articles/sdk/index.md` for `/docs/sdk`. The manifest gives the source
+of every article.
 
 ## Graph contract
 
