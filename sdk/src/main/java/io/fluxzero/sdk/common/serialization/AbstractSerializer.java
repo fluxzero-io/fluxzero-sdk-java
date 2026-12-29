@@ -33,8 +33,12 @@ import org.jetbrains.annotations.Nullable;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.lang.reflect.GenericArrayType;
+import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
+import java.lang.reflect.WildcardType;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -53,9 +57,11 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import static io.fluxzero.common.ObjectUtils.forceThrow;
+import static io.fluxzero.common.ObjectUtils.memoize;
 import static io.fluxzero.common.reflection.GenericTypeResolver.parameterize;
 import static io.fluxzero.common.reflection.ReflectionUtils.asClass;
 import static java.lang.String.format;
@@ -223,13 +229,18 @@ public abstract class AbstractSerializer<I> implements Serializer {
             return Void.class;
         }
         Class<?> type = object.getClass();
-        if (Collection.class.isAssignableFrom(type)) {
-            List<Class<?>> children = ReflectionUtils.determineCommonAncestors((Collection<?>) object);
+        if (object instanceof Collection<?> collection) {
+            if (type.getTypeParameters().length != 1) {
+                return collection.isEmpty() ? type : containerType(collection);
+            }
+            List<Class<?>> children = ReflectionUtils.determineCommonAncestors(collection);
             if (!children.isEmpty()) {
                 return parameterize(type, children.getFirst());
             }
-        } else if (Map.class.isAssignableFrom(type)) {
-            Map<?, ?> map = (Map<?, ?>) object;
+        } else if (object instanceof Map<?, ?> map) {
+            if (type.getTypeParameters().length != 2) {
+                return map.isEmpty() ? type : containerType(map);
+            }
             List<Class<?>> keys = ReflectionUtils.determineCommonAncestors(map.keySet());
             if (!keys.isEmpty()) {
                 List<Class<?>> values = ReflectionUtils.determineCommonAncestors(map.values());
@@ -239,6 +250,102 @@ public abstract class AbstractSerializer<I> implements Serializer {
             }
         }
         return type;
+    }
+
+    private static Type containerType(Object container) {
+        Class<?> type = container.getClass();
+        int count = type.getTypeParameters().length;
+        if (count == 0) {
+            return type;
+        }
+        var bindings = ReflectionUtils.getTypeMetadata(type)
+                .specializedMetadata(ContainerBindings.class, ContainerBindings::inspect);
+        Class<?>[] arguments = new Class<?>[count];
+        bindings.collect(container, arguments);
+        Arrays.setAll(arguments, i -> arguments[i] == null ? Object.class : arguments[i]);
+        return parameterize(type, arguments);
+    }
+
+    // Trace declared parameters once, e.g. Index<V> -> Map<String, V>. Only inspect values in slots that
+    // can supply one of those parameters. Nulls give no type information.
+    private record ContainerBindings(List<Type> slots) {
+        private record Parameter(int index, Class<?> bound) implements Type {
+            Class<?> merge(Class<?> previous, Class<?> observed) {
+                if (previous == null || previous == observed) {
+                    return observed;
+                }
+                // Use the nearest shared superclass, irrespective of the order of the values.
+                while (previous != null && !previous.isAssignableFrom(observed)) {
+                    previous = previous.getSuperclass();
+                }
+                return previous != null && previous != Enum.class && bound.isAssignableFrom(previous)
+                        ? previous : bound;
+            }
+        }
+        private record ArraySlot(Type component) implements Type {}
+        private record Nested(Supplier<ContainerBindings> bindings) implements Type {}
+
+        static ContainerBindings inspect(Class<?> type) {
+            var variables = type.getTypeParameters();
+            Type[] parameters = new Type[variables.length];
+            Arrays.setAll(parameters, i -> new Parameter(i, ReflectionUtils.rawClass(variables[i].getBounds()[0])));
+            return resolve(parameterize(type, parameters));
+        }
+
+        static ContainerBindings resolve(ParameterizedType type) {
+            Class<?> contract = Collection.class.isAssignableFrom((Class<?>) type.getRawType())
+                    ? Collection.class : Map.class;
+            return new ContainerBindings(ReflectionUtils.getTypeArguments(ReflectionUtils.getGenericType(type, contract))
+                                                 .stream().map(ContainerBindings::slot).toList());
+        }
+
+        private static Type slot(Type type) {
+            if (type instanceof WildcardType wildcard) {
+                return slot(wildcard.getUpperBounds()[0]);
+            }
+            if (type instanceof GenericArrayType array) {
+                return new ArraySlot(slot(array.getGenericComponentType()));
+            }
+            if (type instanceof ParameterizedType nested && nested.getRawType() instanceof Class<?> raw
+                && (Collection.class.isAssignableFrom(raw) || Map.class.isAssignableFrom(raw))) {
+                // Delay expansion for recursive container declarations and reuse it across elements.
+                return new Nested(memoize(() -> resolve(nested)));
+            }
+            return type;
+        }
+
+        void collect(Object container, Class<?>[] arguments) {
+            if (container instanceof Collection<?> collection && slots.size() == 1) {
+                collection.forEach(element -> bind(slots.getFirst(), element, arguments));
+            } else if (container instanceof Map<?, ?> map && slots.size() == 2) {
+                map.forEach((key, value) -> {
+                    bind(slots.getFirst(), key, arguments);
+                    bind(slots.getLast(), value, arguments);
+                });
+            }
+        }
+
+        private static void bind(Type slot, Object value, Class<?>[] arguments) {
+            if (value == null || slot instanceof Class<?>) {
+                return;
+            }
+            Class<?> observed = value.getClass();
+            while (slot instanceof ArraySlot array && observed.isArray()) {
+                slot = array.component();
+                observed = observed.componentType();
+            }
+            if (slot instanceof Parameter parameter) {
+                arguments[parameter.index] = parameter.merge(arguments[parameter.index], observed);
+            } else if (slot instanceof Nested nested) {
+                if (value instanceof Object[] elements) {
+                    for (Object element : elements) {
+                        bind(nested, element, arguments);
+                    }
+                } else {
+                    nested.bindings.get().collect(value, arguments);
+                }
+            }
+        }
     }
 
     /**

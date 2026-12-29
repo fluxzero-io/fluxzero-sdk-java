@@ -295,6 +295,108 @@ class JacksonSerializerTest {
                                          serializer.serialize(map).getType()));
     }
 
+    static class FixedList extends ArrayList<Foo> {
+    }
+
+    static class Index<V> extends HashMap<CharSequence, V> {
+    }
+
+    static class SameType<T> extends HashMap<T, T> {
+    }
+
+    static class EntryValue {
+        public String name;
+    }
+
+    static class FirstValue extends EntryValue {}
+    static class SecondValue extends EntryValue {}
+    static class MixedIndex<V extends EntryValue> extends LinkedHashMap<String, V> {}
+
+    @Test
+    void mixedSubtypesRetainTheirSharedBaseInEitherOrder() {
+        var index = new MixedIndex<EntryValue>();
+        index.put("first", new FirstValue());
+        index.put("second", new SecondValue());
+        index.put("base", new EntryValue());
+        for (int i = 0; i < 2; i++) {
+            Data<byte[]> data = serializer.serialize(index);
+            assertEquals(parameterizedTypeName(MixedIndex.class, EntryValue.class), data.getType());
+            MixedIndex<EntryValue> result = serializer.deserialize(data);
+            assertEquals(EntryValue.class, result.get("base").getClass());
+            index.putFirst("base", index.get("base"));
+        }
+    }
+
+    static class Columns<V> extends HashMap<String, V[]> {
+    }
+
+    static class Groups<V> extends HashMap<String, List<? extends V>[]> {
+    }
+
+    static class TaggedList<Tag, E> extends ArrayList<E> {
+    }
+
+    @Test
+    void roundTripsCollectionWithFixedElementType() {
+        var list = new FixedList();
+        list.add(new Foo("one"));
+        assertRoundTrip(list, FixedList.class.getName());
+    }
+
+    @Test
+    void bindsOnlyTheValueOfAMapWithFixedKeyType() {
+        var index = new Index<Foo>();
+        assertRoundTrip(index, Index.class.getName());
+        index.put("key", new Foo("one"));
+        assertRoundTrip(index, parameterizedTypeName(Index.class, Foo.class));
+        index.put("missing", null);
+        Data<byte[]> data = serializer.serialize(index);
+        assertEquals(parameterizedTypeName(Index.class, Foo.class), data.getType());
+        // The default mapper omits null map entries.
+        var expected = Map.of("key", new Foo("one"));
+        assertEquals(expected, serializer.deserialize(data));
+        var type = new TypeReference<Index<Foo>>() {}.getType();
+        var message = serializer.deserialize(Stream.of(data), UnknownTypeStrategy.IGNORE)
+                .findFirst().orElseThrow();
+        assertEquals(expected, message.getPayloadAs(type));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void preservesArrayAndNestedListValuesInMaps() {
+        var columns = new Columns<Foo>();
+        columns.put("key", new Foo[]{new Foo("one")});
+        Columns<Foo> decoded = serializer.deserialize(serializer.serialize(columns));
+        assertEquals(new Foo("one"), decoded.get("key")[0]);
+
+        var groups = new Groups<Foo>();
+        groups.put("key", new List[]{List.of(new Foo("one"))});
+        Groups<Foo> decodedGroups = serializer.deserialize(serializer.serialize(groups));
+        assertEquals(new Foo("one"), decodedGroups.get("key")[0].getFirst());
+    }
+
+    @Test
+    void doesNotInferTheTypeOfTheKeyFromADifferentValueType() {
+        var map = new SameType<Object>();
+        map.put("key", 42);
+        assertRoundTrip(map, parameterizedTypeName(SameType.class, Object.class));
+    }
+
+    @Test
+    void bindsElementsInDeclarationOrderWithAnUnusedTypeParameter() {
+        var list = new TaggedList<String, Foo>();
+        list.add(new Foo("one"));
+        assertRoundTrip(list, parameterizedTypeName(TaggedList.class, Object.class, Foo.class));
+    }
+
+    private void assertRoundTrip(Object input, String type) {
+        Data<byte[]> data = serializer.serialize(input);
+        assertEquals(type, data.getType());
+        Object output = serializer.deserialize(data);
+        assertEquals(input.getClass(), output.getClass());
+        assertEquals(input, output);
+    }
+
     private String parameterizedTypeName(Class<?> rawType, Class<?>... arguments) {
         return rawType.getName() + Arrays.stream(arguments).map(Class::getTypeName)
                 .collect(Collectors.joining(",", "<", ">"));

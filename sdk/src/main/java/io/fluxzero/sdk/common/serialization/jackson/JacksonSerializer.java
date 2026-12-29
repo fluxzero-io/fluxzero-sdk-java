@@ -64,6 +64,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static io.fluxzero.common.ObjectUtils.memoize;
@@ -478,7 +479,17 @@ public class JacksonSerializer extends AbstractSerializer<JsonNode> implements D
      * inferred collection elements and map keys/values.
      */
     protected String getCanonicalType(Type type) {
-        return normalizeEnumType(objectMapper.constructType(type)).toCanonical();
+        JavaType original = objectMapper.constructType(type);
+        JavaType normalized = normalizeEnumType(original);
+        var bindings = original.getBindings();
+        if (!bindings.isEmpty() && (original.isMapLikeType() && bindings.size() != 2
+                                    || original.isCollectionLikeType() && bindings.size() != 1)) {
+            // Jackson omits the bindings for e.g. Index<V> extends HashMap<String, V>.
+            return original.getRawClass().getName() + bindings.getTypeParameters().stream()
+                    .map(t -> normalized == original ? t : normalizeEnumType(t, t == original.getKeyType()))
+                    .map(JavaType::toCanonical).collect(Collectors.joining(",", "<", ">"));
+        }
+        return normalized.toCanonical();
     }
 
     /**
