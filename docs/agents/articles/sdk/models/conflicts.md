@@ -38,16 +38,16 @@ document materialization. If a newer document has already replaced the requested
 to a consistent boundary before rerunning the action. This does not move an already evaluated or historical snapshot,
 and it does not retry a business assertion that rejects the newly loaded state.
 
-With ASYNC consumer handling, automatic Model commits that start after the handler also coordinate overlapping
-readsets within the tracking batch. Evaluation stays parallel; a ready commit first waits for earlier evaluations to
-discover their readsets, then waits only for overlapping predecessors in the same namespace and reevaluates before
-committing. Disjoint scopes can commit concurrently. A Model command that read pending state waits for its producer
-to finish, then reevaluates even if that producer failed. Its own assertions determine its result; it does not inherit
-another command's rejection. A validation failure against pending state is provisional too: partial changes are never
-staged, and evaluation resumes after the discovered predecessors settle. This dependency coordination does not consume
-or increase the configured conflict retry budget. External writers and newly discovered readsets still require atomic
-conflict validation. Ordinary handlers that return results based on pending state retain their producer-success barrier;
-they cannot publish a successful result from state that was rejected.
+With ASYNC consumer handling, commands with different routing keys are evaluated in parallel. Commands with the same
+routing key are evaluated one after another, with the same result as if each had been stored before the next one was
+handled. A commit waits only for commits that were evaluated earlier in the batch and changed what it read or changed,
+or read what it changes; all others are stored concurrently. A Model command that read pending state waits for its
+producer to finish, then reevaluates even if that producer failed. Its own assertions determine its result; it does not
+inherit another command's rejection. A validation failure against pending state is provisional too: partial changes are
+never staged, and evaluation resumes after the predecessors settle. This coordination does not consume or increase the
+configured conflict retry budget. Commits by other consumers and applications still require atomic conflict validation.
+An ordinary handler waits for the commits whose pending changes it read, and fails with them, so that it cannot publish
+a result from state that was rejected.
 
 One terminal preparation failure is not a retryable storage rejection: deletion/cascade planning may lose a pinned
 DOCUMENT version to a concurrent replacement or deletion. It raises `ModelCommitConflictException` without submitting

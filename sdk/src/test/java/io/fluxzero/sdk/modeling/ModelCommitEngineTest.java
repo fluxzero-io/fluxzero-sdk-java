@@ -1106,7 +1106,8 @@ class ModelCommitEngineTest {
         assertThrows(MockFailure.class, () -> ModelReducer.apply(attempt, List.of(message(command)),
                 (substep, boundary, staged) -> new ModelReducer.ResolvedSubstep(begin, reducer)));
 
-        assertEquals(List.of(id.toString()), List.copyOf(attempt.orderingModelIds()));
+        assertEquals(Map.of(new ModelBatchScope.Resource(id.toString(), false), ModelBatchScope.Access.CHANGE),
+                     attempt.accesses());
         assertTrue(attempt.readModelIds().isEmpty(), "Ordering evidence is not a completed commit readset");
         assertTrue(attempt.transitions().isEmpty(), "A failed preparation cannot expose staged changes");
 
@@ -1115,8 +1116,8 @@ class ModelCommitEngineTest {
         CommitAttempt reloaded = context(next, List.of(handler), entity(nextId, new FastOrder(nextId, "initial")));
         ModelReducer.apply(attempt, List.of(message(next)),
                 (substep, boundary, staged) -> new ModelReducer.ResolvedSubstep(reloaded, reducer));
-        assertEquals(List.of(nextId.toString()), List.copyOf(attempt.orderingModelIds()));
-        assertEquals(attempt.readModelIds(), List.copyOf(attempt.orderingModelIds()));
+        assertEquals(Map.of(new ModelBatchScope.Resource(nextId.toString(), false), ModelBatchScope.Access.CHANGE),
+                     attempt.accesses());
     }
 
     @Test

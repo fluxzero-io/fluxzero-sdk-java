@@ -45,6 +45,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -176,7 +177,7 @@ class GraphMetadataNavigationTest {
                             return new ModelGraphResolver.Relations(ModelReadBoundary.at(boundary),
                                     java.util.Map.of("root", new ModelGraphResolver.ModelNode("root", "root", Root.class,
                                                                                             () -> wrapped)),
-                                    List.of(), java.util.Set.of("root"), false);
+                                    List.of(), java.util.Set.of("root"), false, Set.of());
                         }
                         try {
                             return method.invoke(app.modelRepository(), args);

@@ -93,7 +93,7 @@ class GraphReadTrackingTest {
                 .thenReturn(new ModelGraphResolver.Identity("parent", true, boundary, true, () -> root));
         when(source.graphStagedValues(boundary)).thenReturn(ModelBatchScope.Snapshot.EMPTY);
         when(source.loadGraphRelations(eq(List.of("parent")), eq(CHILDREN), eq(boundary), any(), eq(true)))
-                .thenReturn(new ModelGraphResolver.Relations(boundary, Map.of(), List.of(), Set.of("parent"), true));
+                .thenReturn(new ModelGraphResolver.Relations(boundary, Map.of(), List.of(), Set.of("parent"), true, Set.of()));
         assertTrue(Graphs.changedGraph("parent", Node.class, 42L, source).namedChildren("unused", false).isEmpty());
         verify(source).loadGraphRelations(eq(List.of("parent")), eq(CHILDREN), eq(boundary), any(), eq(true));
     }
@@ -107,7 +107,7 @@ class GraphReadTrackingTest {
                 .thenReturn(new ModelGraphResolver.Value(root, boundary, true));
         when(source.graphStagedValues(boundary)).thenReturn(ModelBatchScope.Snapshot.EMPTY);
         when(source.loadGraphRelations(eq(List.of("parent")), eq(CHILDREN), eq(boundary), any(), eq(true)))
-                .thenReturn(new ModelGraphResolver.Relations(boundary, Map.of(), List.of(), Set.of("parent"), true));
+                .thenReturn(new ModelGraphResolver.Relations(boundary, Map.of(), List.of(), Set.of("parent"), true, Set.of()));
         assertTrue(Graphs.changedGraph("parent", Node.class, 42L, source).namedChildren("unused", false).isEmpty());
         verify(source).loadGraphRelations(eq(List.of("parent")), eq(CHILDREN), eq(boundary), any(), eq(true));
     }
@@ -328,7 +328,7 @@ class GraphReadTrackingTest {
         when(source.resolveCurrentGraphIdentity("parent", true, Node.class))
                 .thenReturn(new ModelGraphResolver.Identity("parent", true, currentBoundary, false, () -> parent));
         when(source.loadGraphRelations(eq(List.of("parent")), eq(CHILDREN), eq(currentBoundary), any(), eq(false)))
-                .thenReturn(new ModelGraphResolver.Relations(currentBoundary, Map.of(), List.of(), Set.of("parent"), false));
+                .thenReturn(new ModelGraphResolver.Relations(currentBoundary, Map.of(), List.of(), Set.of("parent"), false, Set.of()));
         attempt.bindGraphReads(attempt);
         Graph<Node> original = attempt.trackGraph(Graphs.lazy(parent, 42L, source), source);
 

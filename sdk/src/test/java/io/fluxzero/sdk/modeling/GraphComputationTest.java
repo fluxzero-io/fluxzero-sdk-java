@@ -43,6 +43,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
+import static io.fluxzero.sdk.persisting.repository.ModelCacheTestSupport.awaitCacheTrackedToHead;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -431,6 +432,7 @@ class GraphComputationTest {
     void cachedModelsAreNotReadAgain(boolean async) {
         fixture(async);
         fixture.spy().whenExecuting(fc -> {
+            awaitCacheTrackedToHead(fc);
             Graph<Tag> tag = past(Fluxzero.loadGraph("tag", Tag.class)).apply(new AppendParent("tag", 2));
             EventStoreClient storage = fc.client().getEventStoreClient();
             clearInvocations(storage);

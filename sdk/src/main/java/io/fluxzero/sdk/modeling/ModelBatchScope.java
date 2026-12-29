@@ -15,7 +15,6 @@
 package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.Registration;
-import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
@@ -151,18 +150,6 @@ public final class ModelBatchScope {
     static CommitCoordination register(
             Object key, DeserializingMessage message,
             ModelCommitPolicy policy, BatchLifecycle lifecycle) {
-        return register(key, message, policy, lifecycle, false);
-    }
-
-    static CommitCoordination registerAsync(
-            Object key, DeserializingMessage message,
-            ModelCommitPolicy policy, BatchLifecycle lifecycle) {
-        return register(key, message, policy, lifecycle, true);
-    }
-
-    private static CommitCoordination register(
-            Object key, DeserializingMessage message,
-            ModelCommitPolicy policy, BatchLifecycle lifecycle, boolean asynchronous) {
         if (policy == null || DeserializingMessage.getCurrent() == null || !coordinates(policy)) {
             return CommitCoordination.direct();
         }
@@ -176,7 +163,7 @@ public final class ModelBatchScope {
             DeserializingMessage.whenBatchCompletes(created::close);
             return created;
         });
-        return batch.register(policy, namespace(message), asynchronous);
+        return batch.register(policy, namespace(message));
     }
 
     static String namespace(DeserializingMessage message) {
@@ -202,15 +189,22 @@ public final class ModelBatchScope {
             String requestedId,
             Class<T> requestedType,
             Entity<T> durable) {
-        return overlayCurrent(namespace, requestedId, requestedType, durable, null);
+        return overlayCurrent(namespace, requestedId, requestedType, durable, null, moment());
     }
 
-    /** Overlays only pending values produced by this repository family. */
+    /**
+     * The current moment, to take before a stored value is read. A commit that ends during that read can be missing in
+     * the value, so that its own value still has to be shown.
+     */
+    public static long moment() { return CommitCoordination.sequence.get(); }
+
+    /** Overlays only values produced by this repository family that were pending when the read of the durable value began. */
     @SuppressWarnings({"rawtypes", "unchecked"})
     public static <T> Entity<T> overlayCurrent(String namespace, String requestedId, Class<T> requestedType,
-                                               Entity<T> durable, Object repositoryOwner) {
+                                               Entity<T> durable, Object repositoryOwner, long readStarted) {
         ModelBatchScope scope = current();
-        PendingValue lookup = scope == null ? null : scope.lookup(namespace, requestedId, false, repositoryOwner);
+        PendingValue lookup = scope == null ? null
+                : scope.lookup(namespace, requestedId, false, repositoryOwner, readStarted);
         if (lookup == null
             || !lookup.modelId().equals(requestedId) && durable.isPresent()
                && requestedId.equals(String.valueOf(durable.id()))) {
@@ -240,32 +234,16 @@ public final class ModelBatchScope {
     public static CommitAttempt overlayCurrent(
             String namespace,
             CommitAttempt durable) {
-        return overlayCurrent(namespace, durable, null);
+        return overlayCurrent(namespace, durable, null, moment());
     }
 
-    /** Overlays only pending values produced by this repository family at the durable boundary. */
-    public static CommitAttempt overlayCurrent(String namespace, CommitAttempt durable, Object repositoryOwner) {
-        return durable.withPending(currentValues(namespace, durable.modelIds(), repositoryOwner));
-    }
-
-    /** Returns pending exact values visible to the current message, in message order. */
-    public static Map<String, Entity<?>> currentValues(String namespace) {
-        return currentValues(namespace, (Object) null);
-    }
-
-    /** Returns pending values from this repository family only. */
-    public static Map<String, Entity<?>> currentValues(String namespace, Object repositoryOwner) {
-        List<Map.Entry<ModelKey, PendingValue>> entries = visiblePendingValues(namespace, repositoryOwner);
-        if (entries.isEmpty()) {
-            return Map.of();
-        }
-        LinkedHashMap<String, Entity<?>> result = new LinkedHashMap<>();
-        entries.forEach(entry -> {
-            PendingValue candidate = entry.getValue();
-            dependOn(candidate);
-            result.put(entry.getKey().modelId(), stagedEntity(candidate));
-        });
-        return result.isEmpty() ? Map.of() : Collections.unmodifiableMap(result);
+    /**
+     * Overlays only values produced by this repository family that were pending when the read of the durable values
+     * began, at the durable boundary.
+     */
+    public static CommitAttempt overlayCurrent(String namespace, CommitAttempt durable, Object repositoryOwner,
+                                               long readStarted) {
+        return durable.withPending(currentValues(namespace, durable.modelIds(), repositoryOwner, readStarted));
     }
 
     /** Captures pending state without making uninspected Models commit dependencies. */
@@ -317,8 +295,34 @@ public final class ModelBatchScope {
         /** Returns captured exact values without registering reads. */
         public Map<String, Entity<?>> values() { return values; }
 
-        /** Records the pending writes inspected while composing relationship metadata. */
-        public void readRelationships() { pending.values().forEach(ModelBatchScope::dependOn); }
+        /** Returns the captured values of the given Models, and of those that can be an ancestor in this resolution. */
+        public Map<String, Entity<?>> values(MutationPlan.Resolution resolution) {
+            LinkedHashMap<String, Entity<?>> result = new LinkedHashMap<>();
+            values.forEach((id, value) -> {
+                if (resolution.models().stream().anyMatch(target -> target.modelId().equals(id))
+                    || resolution.ancestorDependencies().stream().anyMatch(
+                            dependency -> EntityMetadata.compatibleTypes(dependency.modelType(), value.type()))) {
+                    result.put(id, value);
+                }
+            });
+            return result;
+        }
+
+        /**
+         * Reads relationships that are composed with the captured values, and records the pending writes that made a
+         * difference for them. If the read fails, any of these can be the cause.
+         */
+        public <T> T read(Supplier<T> read, Function<T, ? extends Collection<String>> changed) {
+            T result;
+            try {
+                result = read.get();
+            } catch (RuntimeException | Error e) {
+                pending.keySet().forEach(this::dependOn);
+                throw e;
+            }
+            changed.apply(result).forEach(this::dependOn);
+            return result;
+        }
 
         /** Resolves one exact identity or alias against the snapshot, preserving exact-ID precedence. */
         public Entity<?> overlay(String requestedId, Class<?> type, Entity<?> durable) {
@@ -401,57 +405,8 @@ public final class ModelBatchScope {
     /** Returns an exact pending value from this repository family only. */
     public static Entity<?> currentValue(String namespace, String modelId, Object repositoryOwner) {
         ModelBatchScope scope = current();
-        PendingValue value = scope == null ? null : scope.lookup(namespace, modelId, true, repositoryOwner);
+        PendingValue value = scope == null ? null : scope.lookup(namespace, modelId, true, repositoryOwner, moment());
         return value == null ? null : stagedEntity(value);
-    }
-
-    /** Returns the pending values needed to reconstruct one resolved context, including ancestor dependencies. */
-    public static Map<String, Entity<?>> currentValues(
-            String namespace,
-            MutationPlan.Resolution resolution) {
-        return currentValues(namespace, resolution, null);
-    }
-
-    /** Resolves the pending context and ancestor dependencies within this repository family only. */
-    public static Map<String, Entity<?>> currentValues(String namespace, MutationPlan.Resolution resolution,
-                                                   Object repositoryOwner) {
-        ModelBatchScope scope = current();
-        if (scope == null) {
-            return Map.of();
-        }
-        LinkedHashMap<String, Entity<?>> result = new LinkedHashMap<>();
-        int position = DeserializingMessage.getMessageBatchIndex();
-        String effectiveNamespace = normalize(namespace);
-        if (resolution.hasAncestorDependencies()) {
-            scope.values.forEach((key, candidates) -> {
-                PendingValue candidate = key.repositoryOwner() == repositoryOwner && key.namespace().equals(effectiveNamespace)
-                        ? visible(candidates, key.modelId(), position, true) : null;
-                if (candidate != null && status(candidate) != Status.FAILURE
-                    && resolution.ancestorDependencies().stream().anyMatch(dependency ->
-                            EntityMetadata.compatibleTypes(
-                                    dependency.modelType(), candidate.type()))) {
-                    dependOn(candidate);
-                    result.put(key.modelId(), stagedEntity(candidate));
-                }
-            });
-        }
-        List<String> pending = new ArrayList<>();
-        resolution.models().forEach(target -> pending.add(target.modelId()));
-        for (int index = 0; index < pending.size(); index++) {
-            PendingValue value = scope.lookup(namespace, pending.get(index), true, repositoryOwner);
-            String modelId = pending.get(index);
-            if (value == null || result.containsKey(modelId)) {
-                continue;
-            }
-            Object stagedValue = value.value();
-            result.put(modelId, stagedEntity(value));
-            if (stagedValue != null) {
-                EntityMetadata.validate(stagedValue.getClass())
-                        .parentRelationships(modelId, stagedValue)
-                        .forEach(relationship -> pending.add(relationship.parentId()));
-            }
-        }
-        return immutable(result);
     }
 
     static Map<String, Entity<?>> currentValues(
@@ -460,14 +415,20 @@ public final class ModelBatchScope {
         return currentValues(namespace, modelIds, null);
     }
 
-    static Map<String, Entity<?>> currentValues(String namespace, Collection<String> modelIds, Object repositoryOwner) {
+    /** Returns the pending values of these Models, and records the writes that produced them. */
+    public static Map<String, Entity<?>> currentValues(String namespace, Collection<String> modelIds, Object repositoryOwner) {
+        return currentValues(namespace, modelIds, repositoryOwner, moment());
+    }
+
+    private static Map<String, Entity<?>> currentValues(
+            String namespace, Collection<String> modelIds, Object repositoryOwner, long readStarted) {
         ModelBatchScope scope = current();
         if (scope == null) {
             return Map.of();
         }
         LinkedHashMap<String, Entity<?>> result = new LinkedHashMap<>();
         modelIds.forEach(modelId -> {
-            PendingValue value = scope.lookup(namespace, modelId, true, repositoryOwner);
+            PendingValue value = scope.lookup(namespace, modelId, true, repositoryOwner, readStarted);
             if (value != null) {
                 result.put(modelId, stagedEntity(value));
             }
@@ -505,7 +466,7 @@ public final class ModelBatchScope {
         afterAliases.stream().filter(alias -> !alias.equals(modelId)).forEach(alias -> {
             if (producer != null && !beforeAliases.contains(alias)) {
                 // Storage refuses this alias until an earlier update in the batch has released it.
-                withDependency(producer, () -> lookup(namespace, alias, false, repositoryOwner));
+                withDependency(producer, () -> lookup(namespace, alias, false, repositoryOwner, moment()));
             }
             candidates(repositoryOwner, namespace, alias).addFirst(value);
         });
@@ -519,7 +480,7 @@ public final class ModelBatchScope {
                 ignored -> new ConcurrentLinkedDeque<>());
     }
 
-    private PendingValue lookup(String namespace, String id, boolean exactOnly, Object repositoryOwner) {
+    private PendingValue lookup(String namespace, String id, boolean exactOnly, Object repositoryOwner, long readStarted) {
         int position = DeserializingMessage.getMessageBatchIndex();
         if (position < 0) {
             return null;
@@ -530,7 +491,7 @@ public final class ModelBatchScope {
         if (candidate == null && !exactOnly) {
             candidate = visible(candidates, id, position, false);
         }
-        if (candidate == null || status(candidate) == Status.SUCCESS) {
+        if (candidate == null || status(candidate) == Status.SUCCESS && candidate.producer().ended < readStarted) {
             return null;
         }
         dependOn(candidate);
@@ -553,8 +514,7 @@ public final class ModelBatchScope {
                 || exactOnly && !candidate.modelId().equals(requestedId)
                 || candidate.segment() != segment
                 || status(candidate) == Status.FAILURE
-                || consumer != null && (consumer == candidate.producer()
-                                        || candidate.position() == position && consumer.precedes(candidate.producer()))) {
+                || consumer != null && (consumer == candidate.producer() || consumer.precedes(candidate.producer()))) {
                 continue;
             }
             if (result == null || candidate.position() > result.position()) {
@@ -655,17 +615,20 @@ public final class ModelBatchScope {
     }
 
     /** Batch-owned coordination for one commit; mutation data and attempt status stay in {@link CommitAttempt}. */
-    static final class CommitCoordination implements HandlerInvoker.PreparedInvocation {
+    static final class CommitCoordination implements Registration {
         private static final CompletableFuture<Void> COMPLETED = CompletableFuture.completedFuture(null);
         private static final AtomicLong sequence = new AtomicLong();
-        private final long number = sequence.getAndIncrement();
+        // The place in the order of evaluated commits. A commit only ever waits for those before it.
+        private volatile long number = Long.MAX_VALUE;
+        // When the first evaluation started and the commit ended, on the same scale.
+        private volatile long started;
+        private volatile long ended = Long.MAX_VALUE;
         private final CommitAttempt attempt;
         final CompletableFuture<Void> initialized;
         private final CompletableFuture<Void> release;
         final ModelCommitPolicy policy;
         private final Runnable flushBatch;
         private final Batch batch;
-        private CompletableFuture<Void> ordered = COMPLETED;
         private String namespace;
         // Set by the owning pipeline before publishing staged values; independent of the ambient application.
         Object repositoryOwner;
@@ -677,7 +640,6 @@ public final class ModelBatchScope {
         private final Long messageIndex;
         private volatile ConcurrentHashMap<CommitCoordination, Dependency> dependencies;
         private volatile AtomicInteger dependencyVersion;
-        volatile Set<String> modelIds;
         volatile ModelCommitBatchingClient.ModelCommitBatch transport;
         volatile int slot = -1;
 
@@ -718,14 +680,9 @@ public final class ModelBatchScope {
             return attempt;
         }
 
-        @Override
-        public CompletableFuture<Void> visible() {
-            return initialized;
-        }
-
         /**
-         * Whether this commit started before the other one. If the same message started both, the other may wait for
-         * this one. When this is evaluated again, it can then not wait for the other.
+         * Whether this commit was evaluated before the other one, which may therefore wait for this one. When this is
+         * evaluated again, it can then not wait for the other.
          */
         private boolean precedes(CommitCoordination other) {
             return other != null && number < other.number;
@@ -759,12 +716,25 @@ public final class ModelBatchScope {
                     : new BatchProcessingException(message, unwrapException(abortFailure), messageIndex);
         }
 
-        void initialize(Collection<String> ids) {
-            modelIds = batched() ? Set.copyOf(ids) : null;
-            initialized.complete(null);
+        void start() { started = sequence.getAndIncrement(); }
+
+        /** Gives this commit its place after those that were evaluated before, before others can see its values. */
+        void order(Map<Resource, Access> accesses) {
+            claimed = true;
             if (batch != null) {
-                batch.orderInitialized();
+                batch.order(this, accesses);
+            } else {
+                number = sequence.getAndIncrement();
             }
+        }
+
+        void initialize() {
+            initialized.complete(null);
+        }
+
+        /** Waits for an earlier commit, unless it had already ended when the evaluation of this one started. */
+        private void follow(CommitCoordination predecessor) {
+            if (predecessor.ended > started) { ordersAfter(predecessor); }
         }
 
         void ordersAfter(CommitCoordination producer) {
@@ -851,15 +821,13 @@ public final class ModelBatchScope {
             Set<CommitCoordination> visited = new HashSet<>();
             Set<CommitCoordination> preparedForRelease = new HashSet<>();
             List<CommitCoordination> selected = new ArrayList<>();
-            Map<Batch, Batch.Ordering> ordering = new HashMap<>();
             while (!pending.isEmpty()) {
                 CommitCoordination entry = pending.removeLast();
                 if (!visited.add(entry) || entry.attempt.completion().isDone()) {
                     continue;
                 }
-                if (entry.batch == null) {
-                    entry.progressRequested = true;
-                } else if (entry.batch.prepareProgress(entry, ordering)) {
+                entry.progressRequested = true;
+                if (entry.claimed && !entry.release.isDone()) {
                     preparedForRelease.add(entry);
                 }
                 selected.add(entry);
@@ -893,7 +861,6 @@ public final class ModelBatchScope {
         }
 
         CompletableFuture<Object> submit(Function<Boolean, CompletableFuture<Object>> action) {
-            claimed = true;
             if (progressRequested) {
                 requestProgress(List.of(this));
             }
@@ -912,19 +879,11 @@ public final class ModelBatchScope {
             initialized.complete(null);
             release.complete(null);
             settleTransport();
+            ended = sequence.getAndIncrement();
             attempt.completion().complete(null);
-            ordered.complete(null);
-            if (batch != null) {
-                batch.orderInitialized();
-            }
         }
 
         private CompletableFuture<Object> execute(Function<Boolean, CompletableFuture<Object>> action) {
-            return ordered == COMPLETED ? executeOrdered(action)
-                    : ordered.thenCompose(ignored -> executeOrdered(action));
-        }
-
-        private CompletableFuture<Object> executeOrdered(Function<Boolean, CompletableFuture<Object>> action) {
             if (hasDependencies()) {
                 if (batched() && !policy.commitAfterBatch() && transport != null) {
                     flushTransport();
@@ -939,7 +898,10 @@ public final class ModelBatchScope {
                 return dependenciesComplete().thenCompose(unused ->
                         unlessAborted(() -> Objects.requireNonNull(
                                 action.apply(dependent), "Model commit attempt returned null")));
-            }).whenComplete((value, failure) -> settleTransport());
+            }).whenComplete((value, failure) -> {
+                ended = sequence.getAndIncrement();
+                settleTransport();
+            });
         }
 
         <T> CompletableFuture<T> afterDependencies(Supplier<T> action, boolean asynchronous) {
@@ -974,15 +936,12 @@ public final class ModelBatchScope {
 
         void fail(Throwable failure) {
             try {
+                ended = sequence.getAndIncrement();
                 initialized.completeExceptionally(failure);
                 release.completeExceptionally(failure);
                 settleTransport();
             } finally {
                 attempt.fail(failure);
-                ordered.completeExceptionally(failure);
-                if (batch != null) {
-                    batch.orderInitialized();
-                }
             }
         }
 
@@ -1027,9 +986,9 @@ public final class ModelBatchScope {
     private static final class Batch {
         private final BatchLifecycle lifecycle;
         private final List<CommitCoordination> entries = new ArrayList<>();
-        private Map<ReadKey, CommitCoordination> initializedTails;
-        private int nextInitialized;
-        private volatile boolean orderingEnabled;
+        private final Map<ResourceKey, Accesses> lastAccesses = new HashMap<>();
+        private final List<CommitCoordination> unordered = new ArrayList<>();
+        private boolean sequential;
         private ModelCommitBatchingClient.ModelCommitBatch readyTransport;
         private boolean transportSettled;
         private boolean closed;
@@ -1039,23 +998,13 @@ public final class ModelBatchScope {
             this.lifecycle = lifecycle;
         }
 
-        private synchronized CommitCoordination register(ModelCommitPolicy policy, String namespace, boolean asynchronous) {
-            if (closed) {
-                return CommitCoordination.batched(
-                        policy, true, () -> settleTransport(null), this);
-            }
+        private synchronized CommitCoordination register(ModelCommitPolicy policy, String namespace) {
             CommitCoordination entry = CommitCoordination.batched(
-                    policy, !policy.commitAfterBatch(),
+                    policy, closed || !policy.commitAfterBatch(),
                     () -> settleTransport(null), this);
             entry.namespace = normalize(namespace);
+            if (closed) { return entry; }
             if (!policy.commitAfterBatch()) {
-                if (asynchronous) {
-                    if (!orderingEnabled) {
-                        initializedTails = new HashMap<>();
-                    }
-                    orderingEnabled = true;
-                    entry.ordered = new CompletableFuture<>();
-                }
                 if (readyTransport == null) {
                     readyTransport = lifecycle.readyBatch().get();
                 }
@@ -1065,138 +1014,36 @@ public final class ModelBatchScope {
             return entry;
         }
 
-        private void orderInitialized() {
-            if (!orderingEnabled) {
-                return;
-            }
-            List<CommitCoordination> ready = new ArrayList<>();
-            synchronized (this) {
-                // Workers discover readsets concurrently. Publish their dependencies in message order before any
-                // ready commit can start; observing pending values alone misses not-yet-staged predecessors.
-                while (nextInitialized < entries.size()) {
-                    CommitCoordination entry = entries.get(nextInitialized);
-                    if (!entry.initialized.isDone()) {
-                        break;
-                    }
-                    nextInitialized++;
-                    if (!entry.cancelled && !entry.initialized.isCompletedExceptionally() && entry.modelIds != null) {
-                        entry.modelIds.forEach(id -> {
-                            CommitCoordination predecessor = initializedTails.put(new ReadKey(entry.namespace, id), entry);
-                            if (predecessor != null && entry.ordered != CommitCoordination.COMPLETED) {
-                                entry.ordersAfter(predecessor);
-                            }
-                        });
-                    }
-                    ready.add(entry);
+        /**
+         * Lets a commit follow the earlier ones that changed what it read or changed, or that read what it changes.
+         * Its result is then the same as if every message was stored before the next one was handled.
+         */
+        private synchronized void order(CommitCoordination entry, Map<Resource, Access> accesses) {
+            entry.number = CommitCoordination.sequence.getAndIncrement();
+            accesses.forEach((resource, access) -> {
+                ResourceKey key = new ResourceKey(entry.namespace, resource);
+                Accesses last = lastAccesses.get(key);
+                if (last == null || access == Access.CHANGE || access != last.access()) {
+                    last = new Accesses(access, new ArrayList<>(), last == null ? List.of() : last.commits());
+                    lastAccesses.put(key, last);
                 }
-            }
-            // Completing a gate may immediately run application code. Never do so under the batch monitor.
-            ready.forEach(entry -> entry.ordered.complete(null));
-        }
-
-        private record ReadKey(String namespace, String modelId) {}
-
-        private synchronized boolean prepareProgress(CommitCoordination entry, Map<Batch, Ordering> plans) {
-            entry.progressRequested = true;
-            // An already running producer only needs its existing prerequisites and transport flush.
-            // Retrospective ordering cannot change its completion and could start unrelated deferred work.
-            if (entry.release.isDone() || !entry.claimed) {
-                return false;
-            }
-            Ordering ordering = plans.computeIfAbsent(this, ignored -> new Ordering());
-            if (ordering.unclaimed.contains(entry)) {
-                // A concurrent initializer claimed this entry after the earlier prefix snapshot.
-                // Its ordering can now use the actual initialized scope.
-                ordering = new Ordering();
-                plans.put(this, ordering);
-            }
-            while (!ordering.dependencies.containsKey(entry) && ordering.next < entries.size()) {
-                CommitCoordination candidate = entries.get(ordering.next++);
-                ordering.add(candidate);
-            }
-            ordering.dependencies.getOrDefault(entry, Set.of()).forEach(entry::ordersAfter);
-            Ordering.Prefix unscoped = ordering.unscopedDependencies.get(entry);
-            if (unscoped != null) {
-                for (int index = 0; index < unscoped.size(); index++) {
-                    entry.ordersAfter(unscoped.entries().get(index));
-                }
-            }
-            return true;
-        }
-
-        /** Plans each required prefix once per progress request; unselected entries keep their original dependencies. */
-        private static final class Ordering {
-            private int next;
-            private boolean sequential;
-            private final Set<CommitCoordination> frontier = new HashSet<>();
-            private List<CommitCoordination> unscoped = new ArrayList<>();
-            private final Map<String, Set<CommitCoordination>> tails = new HashMap<>();
-            private final Map<CommitCoordination, Set<CommitCoordination>> dependencies = new HashMap<>();
-            private final Map<CommitCoordination, Prefix> unscopedDependencies = new HashMap<>();
-            private final Set<CommitCoordination> unclaimed = new HashSet<>();
-
-            private void add(CommitCoordination entry) {
-                if (entry.cancelled || entry.initialized.isCompletedExceptionally()) {
-                    dependencies.put(entry, Set.of());
-                    return;
-                }
+                last.previous().forEach(entry::follow);
+                last.commits().add(entry);
+            });
+            if (entry.policy.commitAfterBatch()) {
                 sequential |= !entry.policy.async();
-                boolean deferred = !entry.release.isDone();
-                boolean claimed = entry.claimed;
-                // Cancellation can complete an unclaimed entry without awaiting its predecessors.
-                // Such an entry cannot replace those predecessors in another commit's ordering.
-                boolean joinsPredecessors = deferred && claimed;
-                Set<CommitCoordination> predecessors = joinsPredecessors ? new HashSet<>() : Set.of();
-                dependencies.put(entry, predecessors);
-                if (!claimed) {
-                    unclaimed.add(entry);
-                }
-                if (joinsPredecessors) {
-                    if (sequential || entry.modelIds == null) {
-                        predecessors.addAll(frontier);
-                        frontier.clear();
-                        tails.clear();
-                        unscoped = new ArrayList<>();
-                        unscoped.add(entry);
-                    } else {
-                        if (!unscoped.isEmpty()) {
-                            // Share the append-only prefix; copying it into every independent planned
-                            // entry would be quadratic while many earlier scopes are still unknown.
-                            unscopedDependencies.put(entry, new Prefix(unscoped, unscoped.size()));
-                        }
-                        entry.modelIds.forEach(id -> {
-                            Set<CommitCoordination> tail = tails.get(id);
-                            if (tail != null) {
-                                predecessors.addAll(tail);
-                            }
-                        });
-                    }
-                } else if (entry.modelIds == null) {
-                    unscoped.add(entry);
-                }
-                if (claimed && entry.dependencies != null) {
-                    frontier.removeAll(entry.dependencies.keySet());
-                }
-                if (joinsPredecessors) {
-                    frontier.removeAll(predecessors);
-                }
-                frontier.add(entry);
-                if (!sequential && entry.modelIds != null) {
-                    entry.modelIds.forEach(id -> {
-                        Set<CommitCoordination> tail = tails.computeIfAbsent(id, ignored -> new HashSet<>());
-                        if (joinsPredecessors) {
-                            tail.clear();
-                        } else if (claimed && entry.dependencies != null) {
-                            tail.removeAll(entry.dependencies.keySet());
-                        }
-                        tail.add(entry);
-                    });
+                if (sequential) {
+                    unordered.forEach(entry::follow);
+                    unordered.clear();
                 }
             }
-
-            private record Prefix(List<CommitCoordination> entries, int size) {
-            }
+            unordered.add(entry);
         }
+
+        private record ResourceKey(String namespace, Resource resource) {}
+
+        /** The last commits with the same kind of access, which follow those before them but not each other. */
+        private record Accesses(Access access, List<CommitCoordination> commits, List<CommitCoordination> previous) {}
 
         private void close(Throwable failure) {
             List<CommitCoordination> snapshot;
@@ -1228,58 +1075,23 @@ public final class ModelBatchScope {
                         // Failed preparation belongs to that command, not its independent peers.
                         // Release waits for every initializer to settle; real dependencies still await
                         // the producer's own completion and therefore retain its failure.
-                        .whenComplete((ignored, initializationFailure) -> release(snapshot, deferred));
+                        .whenComplete((ignored, initializationFailure) -> release(deferred));
             }
             // Each on its own, so that tracking sees every message that failed.
             snapshot.forEach(entry -> AsyncCompletionScope.register(entry.batchCompletion()));
         }
 
-        private void release(List<CommitCoordination> all, List<CommitCoordination> deferred) {
-            prepareRelease(all, deferred).forEach(CommitCoordination::release);
+        private void release(List<CommitCoordination> deferred) {
+            prepareRelease(deferred).forEach(CommitCoordination::release);
         }
 
-        private synchronized List<CommitCoordination> prepareRelease(
-                List<CommitCoordination> all,
-                List<CommitCoordination> deferred) {
-            for (CommitCoordination entry : all) {
-                if (entry.cancelled || entry.initialized.isCompletedExceptionally()) {
-                    // A command rejected before preparation completed creates no ordering tail or
-                    // transport slot. Existing completion dependencies are intentionally retained.
-                    all = all.stream().filter(candidate -> !candidate.cancelled
-                            && !candidate.initialized.isCompletedExceptionally()).toList();
-                    deferred = deferred.stream().filter(candidate -> !candidate.cancelled
-                            && !candidate.initialized.isCompletedExceptionally()).toList();
-                    break;
-                }
-            }
+        private synchronized List<CommitCoordination> prepareRelease(List<CommitCoordination> candidates) {
+            // A command that was rejected before its preparation completed has no transport slot.
+            List<CommitCoordination> deferred = candidates.stream()
+                    .filter(entry -> !entry.cancelled && !entry.progressRequested
+                                     && !entry.initialized.isCompletedExceptionally()).toList();
             if (deferred.isEmpty()) {
                 return List.of();
-            }
-            deferred = deferred.stream()
-                    .filter(entry -> !entry.progressRequested)
-                    .toList();
-            if (deferred.isEmpty()) {
-                return List.of();
-            }
-            boolean sequential = all.stream().anyMatch(entry -> !entry.policy.async());
-            Map<String, CommitCoordination> tails = new HashMap<>();
-            CommitCoordination previous = null;
-            for (CommitCoordination entry : all) {
-                // Async ready entries already have namespace-aware ordering edges. Only legacy/deferred
-                // entries need the additional release ordering below.
-                boolean addDependencies = entry.ordered == CommitCoordination.COMPLETED;
-                if (addDependencies && sequential && previous != null) {
-                    entry.ordersAfter(previous);
-                }
-                previous = entry;
-                if (entry.modelIds != null) {
-                    entry.modelIds.forEach(modelId -> {
-                        CommitCoordination predecessor = tails.put(modelId, entry);
-                        if (addDependencies && predecessor != null) {
-                            entry.ordersAfter(predecessor);
-                        }
-                    });
-                }
             }
             ModelCommitBatchingClient.ModelCommitBatch transport = deferred.stream()
                     .allMatch(entry -> entry.policy.async())
@@ -1306,6 +1118,12 @@ public final class ModelBatchScope {
             }
         }
     }
+
+    /** How commits that use the same resource depend on each other: only changes also follow others of their kind. */
+    enum Access { READ, CHANGE, CHANGE_CHILDREN }
+
+    /** A Model by its ID or alias, or the collection of its children. */
+    record Resource(String modelId, boolean children) {}
 
     private enum Status { PENDING, SUCCESS, FAILURE }
 

@@ -126,7 +126,8 @@ uses the pinned state before applying the changes, so a command may delete a chi
 Ambiguous ancestors must be qualified with `@Association("parentPath")`; replay retains the corresponding dependencies.
 An update that needs an ancestor which does not exist is refused with "Not found."; a nullable parameter receives `null`.
 An update is refused with an `IllegalStateException` if a matching method declares a parameter that nothing can supply,
-such as a service without a `ParameterResolver`.
+such as a `UUID`, or a service without a `ParameterResolver` in a method of the Model. A payload method that declares a
+parameter of an application type without a value is skipped.
 
 A nullable read-only Model parameter also accepts a null identifying property, such as an optional enclosing
 folder ID. Both a missing Model at a non-null ID and a null reference inject null there. A write target still needs
@@ -466,8 +467,8 @@ an earlier staged model update, including changed parent and ancestor relations,
 When their read/write sets overlap, the later command waits for the predecessor's durable result and is then
 reevaluated against canonical state before committing. A Model command that consumed provisional state is reevaluated
 after its predecessor settles, including when that predecessor is rejected during reevaluation; its own assertions
-then determine its result. This does not suppress commit transport failures or remove the producer-success barrier
-for ordinary handlers whose results depend on pending state. Unrelated Model chains remain parallel.
+then determine its result. This does not suppress commit transport failures. An ordinary handler still fails with a
+command of which it read a pending change. Unrelated Model chains remain parallel.
 
 A command rejected during validation does not fail independent commands in that batch, including deferred commits.
 Each command retains its own commit/result outcome. A real outer batch abort still stops pending batch work;

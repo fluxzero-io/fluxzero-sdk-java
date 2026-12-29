@@ -21,8 +21,11 @@ import lombok.AccessLevel;
 import lombok.Builder;
 
 import java.lang.reflect.Executable;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
@@ -74,6 +77,32 @@ public record Change(
     public List<String> beforeAliases() {
         EntityMetadata concrete = EntityMetadata.of(beforeType());
         return concrete.hasAliases() ? concrete.aliases(before()) : List.of();
+    }
+
+    /** The parents that get or lose this Model as a child. A deletion by a parent is not resolved for it. */
+    Set<String> changedParents() {
+        Object known = before instanceof LazyBefore ? null : before;
+        if (EntityMetadata.sameParents(known, after)) { return Set.of(); }
+        Set<String> result = new HashSet<>();
+        for (Object value : Arrays.asList(known, after)) {
+            if (value != null) {
+                EntityMetadata.of(value.getClass()).parentRelationships(modelId, value)
+                        .forEach(parent -> result.add(parent.parentId()));
+            }
+        }
+        return result;
+    }
+
+    /** The aliases that this Model gets or releases. */
+    Set<String> changedAliases() {
+        Set<String> result = new HashSet<>(beforeAliases());
+        EntityMetadata concrete = after == null ? null : EntityMetadata.of(after.getClass());
+        if (concrete != null && concrete.hasAliases()) {
+            for (String alias : concrete.aliases(after)) {
+                if (!result.remove(alias)) { result.add(alias); }
+            }
+        }
+        return result;
     }
 
     static Change cascaded(String id, Class<?> type, long sequence, boolean present,

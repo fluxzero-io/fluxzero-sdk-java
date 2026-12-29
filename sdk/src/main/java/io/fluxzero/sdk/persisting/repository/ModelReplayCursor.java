@@ -2193,7 +2193,8 @@ final class ModelReplayCursor {
             Entity<?> entity = overlay == null ? current.entity() : overlay;
             nodes.put(id, new ModelGraphResolver.ModelNode(id, head.getModelType(), type, () -> entity));
         }
-        return new ModelGraphResolver.Relations(boundary, nodes, edges, selected, false);
+        return new ModelGraphResolver.Relations(boundary, nodes, edges, selected, false,
+                                                Graphs.changed(ancestry.edges(), staged, selected));
     }
 
     private ModelGraphResolver.Relations graphRelations(
@@ -2348,7 +2349,8 @@ final class ModelReplayCursor {
             // Staged-only nodes and subtrees hidden by the overlay have not supplied complete collections.
             complete.retainAll(selected);
         }
-        return new ModelGraphResolver.Relations(pinned, nodes, edges, complete, historical);
+        return new ModelGraphResolver.Relations(pinned, nodes, edges, complete, historical,
+                                                Graphs.changed(response.getEdges(), staged, selected));
     }
 
     /**
@@ -3080,8 +3082,14 @@ final class ModelReplayCursor {
         AncestorResult result = selectAncestors(
                 resolution, roots, edges, heads, stagedTypes, effectiveStagedValues,
                 graph.getEvents().getStateIndex(), requireAncestors, closestAncestorsOnly, allowMultipleAncestors, maxDepth, maxModels);
-        return effectiveStagedValues.isEmpty() && edges.size() <= RETAINED_ANCESTRY_MAX_EDGES
-                ? new AncestorResult(result.stateIndex(), result.resolution(), result.reads(), new Ancestry(
+        ModelAncestorResolver.AncestorReads reads = result.reads();
+        if (!effectiveStagedValues.isEmpty()) {
+            return new AncestorResult(result.stateIndex(), result.resolution(), new ModelAncestorResolver.AncestorReads(
+                    reads.stateIndex(), reads.parentCollections(), reads.modelTypes(),
+                    Graphs.changed(graph.getEdges(), effectiveStagedValues, reads.parentCollections())), null);
+        }
+        return edges.size() <= RETAINED_ANCESTRY_MAX_EDGES
+                ? new AncestorResult(result.stateIndex(), result.resolution(), reads, new Ancestry(
                         result.stateIndex(), List.copyOf(edges), Map.copyOf(heads)))
                 : result;
     }
@@ -3205,7 +3213,7 @@ final class ModelReplayCursor {
                 resolution.withResolvedModels(List.copyOf(selected.values())),
                 new ModelAncestorResolver.AncestorReads(stateIndex,
                         java.util.stream.Stream.concat(roots.stream(), reachable.stream().map(Graphs.AncestorPlacement::id))
-                                .collect(java.util.stream.Collectors.toSet()), knownTypes), null);
+                                .collect(java.util.stream.Collectors.toSet()), knownTypes, Set.of()), null);
     }
 
     /**
@@ -3283,7 +3291,7 @@ final class ModelReplayCursor {
         }
         return CommitAttempt.create(validThrough, selection.resolution(), loaded).atCachedBoundary().withAncestorReads(
                 new ModelAncestorResolver.AncestorReads(
-                        validThrough, selection.reads().parentCollections(), selection.reads().modelTypes()));
+                        validThrough, selection.reads().parentCollections(), selection.reads().modelTypes(), Set.of()));
     }
 
     /** Whether at most the target itself was changed in memory, without a change of its parents. */

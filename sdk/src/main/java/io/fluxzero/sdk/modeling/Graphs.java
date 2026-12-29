@@ -639,10 +639,11 @@ public final class Graphs {
             Entity<?> deleted = overlayStaged(durableRoot, stagedRoot);
             return GraphState.composed(
                     rootId, stateIndex, Map.of(rootId, deleted), List.of(),
-                    repository, historical, boundary, Map.of()).root();
+                    repository, historical, boundary, Map.of()).composedChanges(Set.of(rootId)).root();
         }
         LinkedHashMap<String, Entity<?>> models = new LinkedHashMap<>(durableModels);
         LinkedHashSet<ModelGraphEdge> edges = new LinkedHashSet<>(relationships(durableEdges, staged));
+        List<ModelGraphEdge> stored = new ArrayList<>(durableEdges);
 
         LinkedHashSet<String> selected = selectedIds(rootId, edges, options);
         for (String modelId : selected) {
@@ -654,6 +655,7 @@ public final class Graphs {
             GraphView<?> supplemental = adapt(supplementalLoader.apply(candidate));
             models.putAll(supplemental.state().knownModels);
             edges.addAll(relationships(supplemental.state().edges, staged));
+            stored.addAll(supplemental.state().edges);
         }
 
         LinkedHashSet<String> finalSelection = selectedIds(rootId, edges, options);
@@ -687,7 +689,7 @@ public final class Graphs {
                 .toList();
         return GraphState.composed(
                 rootId, stateIndex, selectedModels, selectedEdges,
-                repository, historical, boundary, Map.of()).root();
+                repository, historical, boundary, Map.of()).composedChanges(changed(stored, staged, finalSelection)).root();
     }
 
     static LinkedHashSet<String> selectedIds(
@@ -729,6 +731,36 @@ public final class Graphs {
         });
         return result;
     }
+
+    /**
+     * The Models of which a change in memory made a difference for a result with the selected Models: one of these was
+     * changed, or the change of another one started, ended or prevented a relationship with it.
+     */
+    public static Set<String> changed(
+            Collection<ModelGraphEdge> stored, Map<String, ? extends Entity<?>> known, Set<String> selected) {
+        if (known.isEmpty()) { return Set.of(); }
+        Set<String> result = new HashSet<>();
+        selected.stream().filter(known::containsKey).forEach(result::add);
+        stored.forEach(edge -> addChanged(edge.getChildId(), edge.getParentId(), known, selected, result));
+        known.forEach((id, entity) -> {
+            if (entity.isPresent() && replacesParents(entity)) {
+                EntityMetadata.validate(entity.type()).parentRelationships(id, entity.get())
+                        .forEach(parent -> addChanged(id, parent.parentId(), known, selected, result));
+            }
+        });
+        return result;
+    }
+
+    private static void addChanged(String child, String parent, Map<String, ?> known, Set<String> selected,
+                                   Set<String> result) {
+        if (selected.contains(child) || selected.contains(parent)) {
+            if (known.containsKey(child)) { result.add(child); }
+            if (known.containsKey(parent)) { result.add(parent); }
+        }
+    }
+
+    /** The staged Models that made a difference for a Graph that was composed with them. */
+    public static Set<String> changed(Graph<?> graph) { return adapt(graph).state().composedChanges; }
 
     /** Whether the value of this Model tells its parents, instead of the stored relationships. */
     public static boolean replacesParents(Entity<?> entity) { return RelationshipChange.of(entity).parents(); }
@@ -1159,6 +1191,8 @@ final class GraphState {
     /** The Models that update, delete and apply changed in this view only; without a value for a deleted Model. */
     private ChangeSet.State changes = ChangeSet.State.EMPTY;
     private ModelBatchScope.Snapshot initialSnapshot;
+    /** The staged Models that made a difference when this state was composed. */
+    Set<String> composedChanges = Set.of();
     /** Whether the root value was current when it was read, while the state of the relationships is still open. */
     private boolean loadedCurrent;
     private long ownStateWhenLoaded = -1L;
@@ -1324,6 +1358,11 @@ final class GraphState {
     }
 
     /** Construction-only snapshot handoff for deliberately current reads. */
+    GraphState composedChanges(Set<String> changes) {
+        this.composedChanges = changes;
+        return this;
+    }
+
     GraphState batchSnapshot(ModelBatchScope.Snapshot snapshot) {
         this.initialSnapshot = snapshot;
         return this;
@@ -1542,35 +1581,41 @@ final class GraphState {
             if (metadataNavigation()) {
                 navigation();
             }
-            if (navigation != null) {
-                navigation.stagedSnapshot.readRelationships();
-            }
-            Graph<?> loaded = loadProjection(data.id(), data.type());
-            Map<String, Entity<?>> overlay = navigation == null ? knownModels : navigation.staged;
-            if (!(loaded instanceof GraphView<?> graph) || !graph.state().complete()
-                || overlay.isEmpty() && (identityRead == null || identityRead.present())) {
-                return loaded;
-            }
-            if (RelationshipChange.deleted(overlay.get(data.id()))) {
-                return navigated(GraphState.composed(data.id(), stateIndex(), Map.of(data.id(), overlay.get(data.id())),
-                                                    List.of(), repository, historical, boundary(), Map.of())).root();
-            }
-            LinkedHashMap<String, Entity<?>> models = new LinkedHashMap<>(graph.state().knownModels);
-            LinkedHashSet<ModelGraphEdge> mergedEdges = new LinkedHashSet<>(
-                    Graphs.relationships(graph.state().edges, overlay));
-            for (String id : Graphs.selectedIds(data.id(), mergedEdges, Graph.Options.DEFAULT)) {
-                Entity<?> staged = overlay.get(id);
-                if (staged != null && !models.containsKey(id) && ModelBatchScope.existedBefore(staged)) {
-                    GraphView<?> supplemental = Graphs.adapt(loadProjection(id, staged.type()));
-                    models.putAll(supplemental.state().knownModels);
-                    mergedEdges.addAll(Graphs.relationships(supplemental.state().edges, overlay));
-                }
-            }
-            models.putAll(overlay);
-            return graph.context().decorate(navigated(GraphState.composed(
-                    data.id(), Math.max(stateIndex(), graph.state().stateIndex()), models, List.copyOf(mergedEdges),
-                    repository, historical, boundary(), Map.of())).root());
+            return navigation == null ? load(data)
+                    : navigation.stagedSnapshot.read(() -> load(data), Graphs::changed);
         });
+    }
+
+    private Graph<?> load(NodeData data) {
+        Graph<?> loaded = loadProjection(data.id(), data.type());
+        Map<String, Entity<?>> overlay = navigation == null ? knownModels : navigation.staged;
+        if (!(loaded instanceof GraphView<?> graph) || !graph.state().complete()
+            || overlay.isEmpty() && (identityRead == null || identityRead.present())) {
+            return loaded;
+        }
+        if (RelationshipChange.deleted(overlay.get(data.id()))) {
+            return navigated(GraphState.composed(data.id(), stateIndex(), Map.of(data.id(), overlay.get(data.id())),
+                                                List.of(), repository, historical, boundary(), Map.of()))
+                             .composedChanges(Set.of(data.id())).root();
+        }
+        List<ModelGraphEdge> stored = new ArrayList<>(graph.state().edges);
+        LinkedHashMap<String, Entity<?>> models = new LinkedHashMap<>(graph.state().knownModels);
+        LinkedHashSet<ModelGraphEdge> mergedEdges = new LinkedHashSet<>(
+                Graphs.relationships(graph.state().edges, overlay));
+        for (String id : Graphs.selectedIds(data.id(), mergedEdges, Graph.Options.DEFAULT)) {
+            Entity<?> staged = overlay.get(id);
+            if (staged != null && !models.containsKey(id) && ModelBatchScope.existedBefore(staged)) {
+                GraphView<?> supplemental = Graphs.adapt(loadProjection(id, staged.type()));
+                models.putAll(supplemental.state().knownModels);
+                mergedEdges.addAll(Graphs.relationships(supplemental.state().edges, overlay));
+                stored.addAll(supplemental.state().edges);
+            }
+        }
+        models.putAll(overlay);
+        return graph.context().decorate(navigated(GraphState.composed(
+                data.id(), Math.max(stateIndex(), graph.state().stateIndex()), models, List.copyOf(mergedEdges),
+                repository, historical, boundary(), Map.of())).composedChanges(Graphs.changed(
+                        stored, overlay, Graphs.selectedIds(data.id(), mergedEdges, Graph.Options.DEFAULT))).root());
     }
 
     private Graph<?> loadProjection(String id, Class<?> type) {
@@ -1597,6 +1642,14 @@ final class GraphState {
         Object value = node.data().value(node);
         if (value == null) {
             return List.of();
+        }
+        if (repository instanceof ModelGraphResolver && !node.data().hasDurableProjection()) {
+            // Only the relationships tell the parents: a value also names a parent that was deleted and created again.
+            GraphState single = GraphState.entity(node.data().entity(node), stateIndex(), repository, knownModels,
+                                                  historical, true, boundary(), Map.of());
+            return navigated(single).root().parents().stream().<Graph<?>>map(parent ->
+                    byId.getOrDefault(parent.id().toString(), List.of()).stream().filter(known -> !known.detached())
+                            .findFirst().<Graph<?>>map(context::view).orElseGet(() -> context.decorate(parent))).toList();
         }
         LinkedHashMap<String, Graph<?>> result = new LinkedHashMap<>();
         for (EntityMetadata.ParentRelationship relationship :
@@ -1974,10 +2027,10 @@ final class GraphState {
             List<String> missing = ids.stream().distinct().filter(id -> !index.containsKey(id)).toList();
             for (int offset = 0; offset < missing.size(); offset += 128) {
                 List<String> batch = missing.subList(offset, Math.min(offset + 128, missing.size()));
-                stagedSnapshot.readRelationships();
-                ModelGraphResolver.Relations relations = loadedCurrent && boundary.stateIndex() == null
-                        ? relationsOfLoaded(batch, direction)
-                        : resolver.loadGraphRelations(batch, direction, boundary, staged, historicalValues);
+                ModelGraphResolver.Relations relations = stagedSnapshot.read(() ->
+                        loadedCurrent && boundary.stateIndex() == null ? relationsOfLoaded(batch, direction)
+                        : resolver.loadGraphRelations(batch, direction, boundary, staged, historicalValues),
+                        ModelGraphResolver.Relations::changed);
                 if (boundary.stateIndex() != null && !boundary.stateIndex().equals(relations.boundary().stateIndex())) {
                     throw new IllegalStateException("Graph metadata changed its pinned boundary");
                 }

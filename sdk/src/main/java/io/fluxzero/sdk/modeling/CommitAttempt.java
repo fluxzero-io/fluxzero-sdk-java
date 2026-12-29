@@ -95,8 +95,35 @@ public final class CommitAttempt {
         failedPreparationReads = List.copyOf(reads);
     }
 
-    Collection<String> orderingModelIds() {
-        return failedPreparationReads == null ? readModelIds : failedPreparationReads;
+    /** What this attempt used, to order it among others of the same batch. Storage checks the same reads for conflicts. */
+    Map<ModelBatchScope.Resource, ModelBatchScope.Access> accesses() {
+        Map<ModelBatchScope.Resource, ModelBatchScope.Access> result = new LinkedHashMap<>();
+        // It is not known yet what an evaluation that failed will change once it is repeated.
+        (failedPreparationReads == null ? readModelIds : failedPreparationReads).forEach(id -> access(
+                result, id, failedPreparationReads == null ? ModelBatchScope.Access.READ : ModelBatchScope.Access.CHANGE));
+        readRelationships(ModelConflictPolicy.RETRY).forEach(read -> result.putIfAbsent(
+                new ModelBatchScope.Resource(read.modelId(), read.direction() == ModelRelationshipRead.Direction.CHILDREN),
+                ModelBatchScope.Access.READ));
+        readAliasIds(ModelConflictPolicy.RETRY).forEach(alias -> access(result, alias, ModelBatchScope.Access.READ));
+        identityReads().forEach(read -> access(result, read.alias(), ModelBatchScope.Access.READ));
+        for (Change change : failedPreparationReads == null ? changes : List.<Change>of()) {
+            access(result, change.modelId(), ModelBatchScope.Access.CHANGE);
+            // Storage also deletes the children that it has at that moment.
+            if (change.after() == null) {
+                result.putIfAbsent(new ModelBatchScope.Resource(change.modelId(), true), ModelBatchScope.Access.READ);
+            }
+            change.changedAliases().forEach(alias -> access(result, alias, ModelBatchScope.Access.CHANGE));
+            change.changedParents().forEach(parentId -> result.merge(
+                    new ModelBatchScope.Resource(parentId, true), ModelBatchScope.Access.CHANGE_CHILDREN,
+                    (read, childrenChange) -> ModelBatchScope.Access.CHANGE));
+        }
+        return result;
+    }
+
+    private static void access(Map<ModelBatchScope.Resource, ModelBatchScope.Access> accesses, String id,
+                               ModelBatchScope.Access access) {
+        accesses.merge(new ModelBatchScope.Resource(id, false), access, (first, next) ->
+                first == ModelBatchScope.Access.CHANGE ? first : next);
     }
 
     /** Internal single-Model loading provenance; copies share the same one-time verification. */

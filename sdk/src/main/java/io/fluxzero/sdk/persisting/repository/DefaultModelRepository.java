@@ -123,6 +123,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -174,7 +175,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     private final Cache modelCache;
     private final Serializer snapshotSerializer;
     private final ModelSnapshotStore snapshotStore;
-    private final ModelCacheTracker modelCacheTracker;
+    final ModelCacheTracker modelCacheTracker;
     private final AtomicReference<MigrationReadBarrierConfiguration>
             migrationReadBarrierConfiguration;
     private final AtomicLong migratedThrough = new AtomicLong(-1L);
@@ -993,8 +994,9 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         String primary = metadata.repositoryId(modelId);
         ModelReadBoundary boundary = boundary(handler);
         var probe = new ModelReplayCursor.HeadProbe(requested);
+        long started = ModelBatchScope.moment();
         CommitAttempt context = loadDurableContext(primary, modelType, boundary, handler, probe);
-        LoadedModel<T> result = overlayPending(primary, modelType, loadedModel(context));
+        LoadedModel<T> result = overlayPending(primary, modelType, loadedModel(context), started);
         if (result.entity().isPresent()) {
             return result;
         }
@@ -1009,7 +1011,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         LoadedModel<T> durable = metadata.rootConfiguration().orElseThrow().eventSourced()
                 ? new LoadedModel<>(cast(fallback.entity().get()), fallback.boundary().stateIndex(), false)
                 : loadDurable(requested, modelType, boundary, handler);
-        LoadedModel<T> alias = overlayPending(requested, modelType, durable);
+        LoadedModel<T> alias = overlayPending(requested, modelType, durable, started);
         return alias.entity().isPresent() ? alias : result;
     }
 
@@ -1019,14 +1021,16 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     }
 
     /** Replaces a durable value by the one that an earlier message of the current batch still has to store. */
-    private <T> LoadedModel<T> overlayPending(String modelId, Class<T> modelType, LoadedModel<T> durable) {
+    private <T> LoadedModel<T> overlayPending(
+            String modelId, Class<T> modelType, LoadedModel<T> durable, long started) {
         Entity<T> visible = ModelBatchScope.overlayCurrent(
-                messageBatchNamespace(), modelId, modelType, durable.entity(), modelDefinitionCompiler);
+                messageBatchNamespace(), modelId, modelType, durable.entity(), modelDefinitionCompiler, started);
         return visible == durable.entity() ? durable : new LoadedModel<>(visible, durable.stateIndex(), true);
     }
 
     private <T> LoadedModel<T> loadVisible(String modelId, Class<T> modelType, PinnedBoundary handler) {
-        return overlayPending(modelId, modelType, loadDurable(modelId, modelType, boundary(handler), handler));
+        long started = ModelBatchScope.moment();
+        return overlayPending(modelId, modelType, loadDurable(modelId, modelType, boundary(handler), handler), started);
     }
 
     @Override
@@ -1572,14 +1576,10 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                                 ancestorType, null,
                                 "Graph.ancestor(%s)".formatted(
                                         ancestorType.getName()))));
-        Map<String, Entity<?>> stagedValues = boundary.includeMessageBatch()
-                ? ModelBatchScope.currentValues(messageBatchNamespace(), modelDefinitionCompiler) : Map.of();
-        AncestorResolution resolved = resolveAncestors(
-                request,
-                boundary.withoutMessageBatch(),
-                stagedValues, boundary.includeMessageBatch(),
-                false, !all, all,
-                UNBOUNDED, UNBOUNDED);
+        ModelBatchScope.Snapshot pending = graphStagedValues(boundary);
+        ModelReplayCursor.AncestorResult resolved = pending.read(() -> replayCursor.resolveAncestors(
+                request, boundary.withoutMessageBatch(), pending.values(), null,
+                false, !all, all, UNBOUNDED, UNBOUNDED), result -> result.reads().changed());
         if (observer != null) {
             observer.accept(resolved.reads());
         }
@@ -1663,21 +1663,18 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         EntityMetadata.validate(rootType);
         CommitAttempt mutation = boundary.historical() ? null : CommitAttempt.currentReadContext(this);
         if (mutation == null) { mutation = replay; }
-        Map<String, Entity<?>> staged =
-                includeMessageBatch && replay == null
-                        ? ModelBatchScope.currentValues(
-                                messageBatchNamespace(), modelDefinitionCompiler)
-                        : Map.of();
+        ModelBatchScope.Snapshot pending = includeMessageBatch && replay == null
+                ? ModelBatchScope.snapshot(messageBatchNamespace(), modelDefinitionCompiler) : ModelBatchScope.Snapshot.EMPTY;
         Graph<T> result;
         if (mutation == null) {
-            result = replayCursor.graph(rootId, rootType, options, boundary, messageBatchNamespace(), staged);
+            result = pending.read(() -> replayCursor.graph(
+                    rootId, rootType, options, boundary, messageBatchNamespace(), pending.values()), Graphs::changed);
         } else {
-            mutation.ensureReadBoundary();
-            Map<String, Entity<?>> overlay = new LinkedHashMap<>(staged);
-            overlay.putAll(mutation.graphEntities());
-            result = mutation.trackGraph(replayCursor.graphAtBoundary(
-                    rootId, rootType, options, mutation.graphReadBoundary(),
-                    messageBatchNamespace(), overlay, false), this);
+            CommitAttempt context = mutation;
+            context.ensureReadBoundary();
+            result = context.trackGraph(pending.read(() -> replayCursor.graphAtBoundary(
+                    rootId, rootType, options, context.graphReadBoundary(), messageBatchNamespace(),
+                    pending.withValues(context.graphEntities()).values(), false), Graphs::changed), this);
         }
         pin(handlerBoundary, result.stateIndex());
         return result;
@@ -1804,9 +1801,10 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         PinnedBoundary handlerBoundary =
                 handlerBoundary();
         ModelReadBoundary boundary = boundary(handlerBoundary);
+        long started = ModelBatchScope.moment();
         CommitAttempt context = coveredReplayContext(resolution, boundary, handlerBoundary);
         if (context != null) {
-            return overlayPendingContext(context);
+            return overlayPendingContext(context, started);
         }
         context = loadContext(resolution, boundary, Map.of(), true);
         pin(handlerBoundary, context.readStateIndex());
@@ -1900,7 +1898,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
 
     /** Internal fast preparation for a direct DOCUMENT target; pending mutations retain eager preparation. */
     public CommitAttempt loadDeferredDocumentContext(MutationPlan.Resolution resolution) {
-        if (!ModelBatchScope.currentValues(messageBatchNamespace(), modelDefinitionCompiler).isEmpty()) {
+        if (!ModelBatchScope.snapshot(messageBatchNamespace(), modelDefinitionCompiler).values().isEmpty()) {
             return loadCurrentContext(resolution, Map.of(), true);
         }
         return replayCursor.deferredDocumentContext(resolution);
@@ -1997,61 +1995,31 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                                        Map<String, Entity<?>> stagedValues, boolean includeMessageBatch,
                                        boolean migration, boolean advanceIncompleteDocumentBoundary,
                                        boolean forceStorageBoundary) {
-        String namespace = includeMessageBatch ? messageBatchNamespace() : null;
-        Map<String, Entity<?>> effectiveStagedValues = stagedValues;
-        if (includeMessageBatch) {
-            Map<String, Entity<?>> batchValues = ModelBatchScope.currentValues(
-                    namespace, resolution, modelDefinitionCompiler);
-            if (!batchValues.isEmpty()) {
-                if (stagedValues.isEmpty()) {
-                    effectiveStagedValues = batchValues;
-                } else {
-                    LinkedHashMap<String, Entity<?>> combined = new LinkedHashMap<>(batchValues);
-                    combined.putAll(stagedValues);
-                    effectiveStagedValues = combined;
-                }
-            }
-        }
+        long started = ModelBatchScope.moment();
+        // Without ancestors a context only has the pending values of its targets, which are read by their ID.
+        ModelBatchScope.Snapshot pending = includeMessageBatch && resolution.hasAncestorDependencies()
+                ? ModelBatchScope.snapshot(messageBatchNamespace(), modelDefinitionCompiler) : ModelBatchScope.Snapshot.EMPTY;
+        LinkedHashMap<String, Entity<?>> staged = new LinkedHashMap<>(includeMessageBatch
+                ? ModelBatchScope.currentValues(messageBatchNamespace(), resolution.models().stream()
+                        .map(MutationPlan.ResolvedModel::modelId).toList(), modelDefinitionCompiler) : Map.of());
+        staged.putAll(pending.values(resolution));
+        staged.putAll(stagedValues);
         ModelReplayCursor cursor = resolution.primaryOnly() ? primaryReplayCursor : replayCursor;
-        CommitAttempt context = forceStorageBoundary
-                ? cursor.contextAtStorage(resolution, effectiveStagedValues,
-                        includeMessageBatch
-                                ? modelId -> ModelBatchScope.currentValue(namespace, modelId, modelDefinitionCompiler)
-                                : null, modelCacheTracker)
-                : cursor.context(
-                resolution, boundary, effectiveStagedValues,
-                includeMessageBatch
-                        ? modelId -> ModelBatchScope.currentValue(namespace, modelId, modelDefinitionCompiler)
-                        : null,
-                migration ? null : modelCacheTracker, true,
-                migration, advanceIncompleteDocumentBoundary);
-        return includeMessageBatch ? overlayPendingContext(context) : context;
+        Function<String, Entity<?>> ancestor = includeMessageBatch ? pending.values()::get : null;
+        CommitAttempt context = pending.read(() -> forceStorageBoundary
+                ? cursor.contextAtStorage(resolution, staged, ancestor, modelCacheTracker)
+                : cursor.context(resolution, boundary, staged, ancestor, migration ? null : modelCacheTracker,
+                                 true, migration, advanceIncompleteDocumentBoundary),
+                loaded -> loaded.ancestorReads() == null ? Set.of() : loaded.ancestorReads().changed());
+        return includeMessageBatch ? overlayPendingContext(context, started) : context;
     }
 
-    /** Adds this repository's visible pending values and commit dependencies to a prefetched durable context. */
-    public CommitAttempt overlayPendingContext(CommitAttempt context) {
-        return ModelBatchScope.overlayCurrent(messageBatchNamespace(), context, modelDefinitionCompiler);
-    }
-
-    private AncestorResolution resolveAncestors(
-            MutationPlan.Resolution resolution,
-            ModelReadBoundary boundary,
-            Map<String, Entity<?>> stagedValues,
-            boolean includeMessageBatch,
-            boolean requireAncestors,
-            boolean closestAncestorsOnly,
-            boolean allowMultipleAncestors,
-            int maxDepth,
-            int maxModels) {
-        String namespace = includeMessageBatch ? messageBatchNamespace() : null;
-        ModelReplayCursor.AncestorResult result = replayCursor.resolveAncestors(
-                resolution, boundary, stagedValues,
-                includeMessageBatch
-                        ? modelId -> ModelBatchScope.currentValue(namespace, modelId, modelDefinitionCompiler)
-                        : null,
-                requireAncestors, closestAncestorsOnly, allowMultipleAncestors,
-                maxDepth, maxModels);
-        return new AncestorResolution(result.stateIndex(), result.resolution(), result.reads());
+    /**
+     * Adds this repository's visible pending values and commit dependencies to a durable context of which the read
+     * began at this {@link ModelBatchScope#moment() moment}.
+     */
+    public CommitAttempt overlayPendingContext(CommitAttempt context, long readStarted) {
+        return ModelBatchScope.overlayCurrent(messageBatchNamespace(), context, modelDefinitionCompiler, readStarted);
     }
 
     /**
@@ -2528,12 +2496,6 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     @SuppressWarnings("unchecked")
     private static <T> Entity<T> cast(Entity<?> entity) {
         return (Entity<T>) entity;
-    }
-
-    private record AncestorResolution(
-            long stateIndex,
-            MutationPlan.Resolution resolution,
-            ModelAncestorResolver.AncestorReads reads) {
     }
 
     /** Receives a cache value and the boundaries that prove it current. */

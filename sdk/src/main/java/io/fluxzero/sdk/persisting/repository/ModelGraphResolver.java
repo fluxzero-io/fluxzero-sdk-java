@@ -259,13 +259,18 @@ public interface ModelGraphResolver {
     record ModelNode(String id, String modelName, Class<?> knownType, Supplier<Entity<?>> entity) {
     }
 
-    /** Coherent metadata for the requested direct relationship collections, including empty ones. */
+    /**
+     * Coherent metadata for the requested direct relationship collections, including empty ones.
+     *
+     * @param changed the staged Models that made a difference for these relationships
+     */
     record Relations(ModelReadBoundary boundary, Map<String, ModelNode> models, List<ModelGraphEdge> edges,
-                     Set<String> completeCollections, boolean historical) {
+                     Set<String> completeCollections, boolean historical, Set<String> changed) {
         public Relations {
             models = Map.copyOf(models);
             edges = List.copyOf(edges);
             completeCollections = Set.copyOf(completeCollections);
+            changed = Set.copyOf(changed);
         }
     }
 }

@@ -92,7 +92,9 @@ payload may carry a plain or a typed ID, under the name of the Model's `@EntityI
 injected parent or a Model in a returned collection, runs its own `@AssertLegal` and `@Apply` methods on the result.
 
 Fluxzero refuses the update with an `IllegalStateException` if one of these methods matches it but declares a parameter
-that nothing can supply, such as a service without a `ParameterResolver`. The method would otherwise be skipped silently.
+that nothing can supply, such as a `UUID`, or a service without a `ParameterResolver` in a method of the Model. The
+method would otherwise be skipped silently. A payload method that declares a parameter of an application type without a
+value is skipped, as it can be meant for another Model or aggregate.
 
 An `@Apply` method only computes the Model's next state. It must not publish commands, events, queries, metrics, web
 requests, custom messages or schedules: it runs again whenever a Model that is not cached is rebuilt from its events,
@@ -592,19 +594,18 @@ already handled failure again as a whole-batch error or retry unrelated commands
 aborts remain failures. Disabling `fluxzero.model.awaitAfterHandlerCommitsBeforeResults` keeps deferred commit errors
 at the batch boundary; an early successful response does not promise a successful commit.
 
-With ASYNC consumer handling, automatic Model commits that start after the handler also coordinate overlapping
-readsets within the tracking batch. Evaluation stays parallel; a ready commit first waits for earlier evaluations to
-discover their readsets, then waits only for overlapping predecessors in the same namespace and reevaluates before
-committing. Disjoint scopes can commit concurrently. A Model command that read pending state waits for its producer
-to finish, then reevaluates even if that producer failed. Its own assertions determine its result; it does not inherit
-another command's rejection. A validation failure against pending state is provisional too: partial changes are never
-staged, and evaluation resumes after the discovered predecessors settle. This dependency coordination does not consume
-or increase the configured conflict retry budget. External writers and newly discovered readsets still require atomic
-conflict validation. Ordinary handlers that return results based on pending state retain their producer-success barrier;
-they cannot publish a successful result from state that was rejected.
+With ASYNC consumer handling, commands with different routing keys are evaluated in parallel. Commands with the same
+routing key are evaluated one after another, with the same result as if each had been stored before the next one was
+handled. A commit waits only for commits that were evaluated earlier in the batch and changed what it read or changed,
+or read what it changes; all others are stored concurrently. A Model command that read pending state waits for its
+producer to finish, then reevaluates even if that producer failed. Its own assertions determine its result; it does not
+inherit another command's rejection. A validation failure against pending state is provisional too: partial changes are
+never staged, and evaluation resumes after the predecessors settle. This coordination does not consume or increase the
+configured conflict retry budget. Commits by other consumers and applications still require atomic conflict validation.
 
-An ordinary handler that explicitly reads pending state also delays its result until the producing commit completes.
-This prevents a success response from escaping for state that is subsequently rejected.
+An ordinary handler that reads pending state delays its result until the producing commit completes, and fails with it.
+This prevents a success response from escaping for state that is subsequently rejected. Pending changes that make no
+difference for what the handler reads do not affect it.
 
 This mechanism does **not** combine several commands into one transaction. Each command keeps its own atomic model
 commit, result and conflict policy. It also does not create ordering across different consumers or routing segments;

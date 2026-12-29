@@ -2311,8 +2311,8 @@ class ModelCommitHandlerRegistryTest {
             MutationPlan.Resolution resolution = invocation.getArgument(0);
             Map<String, Entity<?>> staged = invocation.getArgument(2);
             if (invocation.<Boolean>getArgument(3)) {
-                Map<String, Entity<?>> batch = ModelBatchScope.currentValues(
-                        null, resolution);
+                ModelBatchScope.Snapshot pending = ModelBatchScope.snapshot(null);
+                Map<String, Entity<?>> batch = pending.read(() -> pending.values(resolution), Map::keySet);
                 if (!batch.isEmpty()) {
                     LinkedHashMap<String, Entity<?>> combined = new LinkedHashMap<>(batch);
                     combined.putAll(staged);

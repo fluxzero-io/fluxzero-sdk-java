@@ -592,6 +592,7 @@ final class ModelPipeline {
         ModelBatchScope.CommitCoordination entry = preparedEntry == null
                 ? ModelBatchScope.register(this, request.message(), policy, batchLifecycle)
                 : preparedEntry;
+        entry.start();
         CommitAttempt attempt = entry.attempt();
         ThreadLocalContext.Snapshot context = request.message().captureContext();
         boolean asynchronousReevaluation = !localHandlingEnabled.getAsBoolean();
@@ -616,11 +617,12 @@ final class ModelPipeline {
         }
         try {
             entry.repositoryOwner = repository.modelDefinitionCompiler();
+            entry.order(attempt.accesses());
             if (evaluated) {
                 warnEmptyExplicitApply(request, attempt);
                 ModelBatchScope.stage(ModelBatchScope.namespace(request.message()), entry);
             }
-            entry.initialize(attempt.orderingModelIds());
+            entry.initialize();
             var execution = entry.submit(dependent -> {
                 CompletableFuture<CommitAttempt> ready = dependent
                         ? entry.afterDependencies(
@@ -1564,7 +1566,6 @@ final class ModelPipeline {
         ModelReadBoundary boundary = ModelReadBoundary.state(
                 evaluation.readStateIndex(), !evaluation.readsDurableStateOnly());
         ModelBatchScope.Snapshot snapshot = repository.graphStagedValues(boundary).withValues(evaluation.localValues());
-        snapshot.readRelationships();
         Map<String, ModelGraphResolver.ModelNode> models = new LinkedHashMap<>();
         Map<String, Entity<?>> constrainedValues = new LinkedHashMap<>();
         Map<String, List<ModelGraphEdge>> storedChildren = new LinkedHashMap<>();
@@ -1584,10 +1585,11 @@ final class ModelPipeline {
             List<String> missing = frontier.stream().filter(parent -> !storedChildren.containsKey(parent)).toList();
             if (!missing.isEmpty()) {
                 // Keep the first frontier narrow; only known cascade children need recursive metadata.
-                ModelGraphResolver.Relations relations = storedChildren.isEmpty()
+                ModelGraphResolver.Relations relations = snapshot.read(() -> storedChildren.isEmpty()
                         ? repository.loadGraphRelations(missing, ModelRelationshipRead.Direction.CHILDREN,
                                                         boundary, snapshot.values(), false)
-                        : repository.loadCascadeRelations(missing, boundary, snapshot.values());
+                        : repository.loadCascadeRelations(missing, boundary, snapshot.values()),
+                        ModelGraphResolver.Relations::changed);
                 models.putAll(relations.models());
                 relations.completeCollections().forEach(parent -> storedChildren.put(parent, new ArrayList<>()));
                 relations.edges().stream().filter(edge -> relations.completeCollections().contains(edge.getParentId()))
@@ -1926,7 +1928,7 @@ final class ModelPipeline {
                         prefetched.stateIndex, target.modelId(), target.modelType(), target.access(),
                         target.sourceProperties(), prefetched.entity);
                 if (DeserializingMessage.getMessageBatchIndex() >= 0) {
-                    context = repository.overlayPendingContext(context);
+                    context = repository.overlayPendingContext(context, prefetched.started);
                 }
                 if (prefetched.deferBoundary) {
                     context.withDeferredBoundary(() -> repository.verifyCurrentModelBoundary(
@@ -2372,19 +2374,15 @@ final class ModelPipeline {
                 private ModelBatchScope.CommitCoordination preparedEntry;
 
                 @Override
-                public boolean requiresBatchSegmentOrder() {
-                    // The generic tracker segment is deliberately coarse and may collide for unrelated Models. The batch
-                    // scope orders commits by the Models that they read, but these are only certain if the message
-                    // itself identifies them.
-                    return !ModelBatchScope.coordinates(commitPolicy) || !identifiesItsModel(message);
-                }
-
-                @Override
-                public Registration prepareAsyncInvocation() {
-                    // Any other commit finishes with its handler.
-                    if (!ModelBatchScope.coordinates(commitPolicy)) { return null; }
-                    return preparedEntry = ModelBatchScope.registerAsync(
+                public PreparedInvocation prepareAsyncInvocation() {
+                    if (!ModelBatchScope.coordinates(commitPolicy)) {
+                        // The commit finishes with its handler.
+                        CompletableFuture<Void> finished = new CompletableFuture<>();
+                        return new Turn(finished, () -> finished.complete(null), () -> loadAhead(message));
+                    }
+                    preparedEntry = ModelBatchScope.register(
                             ModelPipeline.this, message, commitPolicy, batchLifecycle);
+                    return new Turn(preparedEntry.initialized, preparedEntry, () -> loadAhead(message));
                 }
 
                 @Override
@@ -2395,6 +2393,28 @@ final class ModelPipeline {
                     return executeAutomatic(message, commitPolicy, entry);
                 }
             };
+        }
+    }
+
+    private record Turn(CompletableFuture<Void> visible, Registration commit, Runnable load)
+            implements HandlerInvoker.PreparedInvocation {
+        @Override
+        public void loadAhead() { load.run(); }
+
+        @Override
+        public void cancel() { commit.cancel(); }
+    }
+
+    /** Caches the Model of a command that waits for its turn, so that commands are only evaluated one after another. */
+    private void loadAhead(DeserializingMessage message) {
+        try {
+            PrefetchSlot slot = prefetch(message);
+            if (slot != null
+                && !repository.supplyCurrentModel(slot.target.modelId(), slot.target.modelType(), slot)) {
+                repository.loadContext(new MutationPlan.Resolution(List.of(slot.target), List.of()), null, Map.of(), false);
+            }
+        } catch (Throwable ignored) {
+            // The evaluation fails in the same way, and reports it.
         }
     }
 
@@ -2441,17 +2461,6 @@ final class ModelPipeline {
         return false;
     }
 
-    /** Whether an update changes one Model that the message identifies, and depends on nothing that is found on the way. */
-    private boolean identifiesItsModel(DeserializingMessage message) {
-        MutationPlan definition = definitionFor(message.getPayloadClass());
-        if (!definition.targets().isDirectSingleTarget() || definition.reducer().requiresStorageBoundary()) {
-            return false;
-        }
-        MutationPlan.ResolvedModel target = definition.targets().resolveSingle(message);
-        return target != null && Modifier.isFinal(target.modelType().getModifiers())
-               && !EntityMetadata.validate(target.modelType()).hasAliases();
-    }
-
     private PrefetchSlot prefetch(DeserializingMessage message) {
         if (EagerReadBoundary.storage(message)) { return null; }
         MutationPlan definition = definitionFor(message.getPayloadClass());
@@ -2485,6 +2494,7 @@ final class ModelPipeline {
         private final MutationPlan.ResolvedModel target;
         private final boolean deferBoundary;
         private final CommitAttempt assumedAbsent;
+        private final long started = ModelBatchScope.moment();
         private Entity<?> entity;
         private long stateIndex;
         private long modelStateIndex;

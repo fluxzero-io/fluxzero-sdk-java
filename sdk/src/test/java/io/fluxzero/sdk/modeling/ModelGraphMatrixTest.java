@@ -115,7 +115,7 @@ class ModelGraphMatrixTest {
 
     /** Where the Graph is used. */
     enum Place {
-        LOADED, LOADED_TOGETHER, STAGED, HANDLER_PARAMETER, RULE_PARAMETER, APPLY_PARAMETER, CHILD_OF_PARENT, REBUILT;
+        LOADED, LOADED_TOGETHER, STAGED, HANDLER_PARAMETER, RULE_PARAMETER, APPLY_PARAMETER, CHILD_OF_PARENT, REBUILT, REBUILT_RULE_PARAMETER;
 
         /** Describes the Model with this ID, as the Graph shows it here. */
         String describe(Node node, State state) {
@@ -127,7 +127,8 @@ class ModelGraphMatrixTest {
                         .filter(graph -> graph.id().toString().equals(id)).map(Description::of).findFirst().orElse("missing");
                 case STAGED -> Description.of(Fluxzero.loadModel(id, type).stageChanges());
                 case HANDLER_PARAMETER -> Fluxzero.queryAndWait(See.create(type, id, null));
-                case RULE_PARAMETER -> {
+                case RULE_PARAMETER, REBUILT_RULE_PARAMETER -> {
+                    if (this == REBUILT_RULE_PARAMETER) { Fluxzero.get().cache().clear(); }
                     List<String> seen = new ArrayList<>();
                     Fluxzero.assertLegal(See.create(type, id, seen));
                     yield String.join(" and ", seen);
@@ -222,9 +223,11 @@ class ModelGraphMatrixTest {
                                            node -> Fluxzero.loadModel(node.nodeId(), node.getClass()));
             }).andThen();
         }
-        fixture.whenNothingHappens().expectThat(fc -> history.forEach((index, state) -> expected.compareNavigation(
-                "at index of commit " + List.copyOf(history.keySet()).indexOf(index), state,
-                node -> Fluxzero.loadModel(node.nodeId(), node.getClass()).atStateIndex(index))));
+        fixture.whenNothingHappens().expectThat(fc -> history.forEach((index, state) -> {
+            String moment = "at index of commit " + List.copyOf(history.keySet()).indexOf(index);
+            expected.compareNavigation(moment, state, node -> Fluxzero.loadModel(node.nodeId(), node.getClass()).atStateIndex(index));
+            expected.compareNavigation(moment + " whole", state, node -> Fluxzero.loadGraphAt(new NodeId<>(node), index));
+        }));
         assertEquals("", String.join("\n", expected.differences));
     }
 
@@ -445,6 +448,11 @@ class ModelGraphMatrixTest {
         }
 
         private static String shortText(Node node) { return node == null ? "nothing" : node.nodeId() + "=" + node.number(); }
+    }
+
+    static class NodeId<T extends Node> extends Id<T> {
+        @SuppressWarnings("unchecked")
+        NodeId(T node) { super(node.nodeId(), (Class<T>) node.getClass()); }
     }
 
     interface Node {
