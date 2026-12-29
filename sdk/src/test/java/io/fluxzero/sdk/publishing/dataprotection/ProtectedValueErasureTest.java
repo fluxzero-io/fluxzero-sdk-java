@@ -20,6 +20,7 @@ import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.MessageType;
+import io.fluxzero.common.ObjectUtils;
 import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
@@ -76,6 +77,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -83,6 +85,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -1200,8 +1203,9 @@ class ProtectedValueErasureTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void abortedPreparationReleasesNewCopiesAndRetryUsesLiveKeys(boolean partialWrite) {
+    @ValueSource(strings = {"interceptor", "interceptor, checked", "write"})
+    void abortedPreparationReleasesNewCopiesAndRetryUsesLiveKeys(String failure) {
+        boolean partialWrite = failure.equals("write");
         var client = new ObservingClient();
         if (partialWrite) { client.failWrite = 2; }
         var intercepts = new AtomicInteger();
@@ -1213,7 +1217,9 @@ class ProtectedValueErasureTest {
                                                              MessageType type, String topic) {
                 if (!partialWrite && intercepts.incrementAndGet() == 1) {
                     assertTrue(serialized.metadataContainsKey("$protectedData"));
-                    throw new IllegalCommandException("Not publishable");
+                    ObjectUtils.forceThrow(failure.endsWith("checked")
+                            ? new ExecutionException(new IOException("Failed read"))
+                            : new IllegalCommandException("Not publishable"));
                 }
                 return serialized;
             }

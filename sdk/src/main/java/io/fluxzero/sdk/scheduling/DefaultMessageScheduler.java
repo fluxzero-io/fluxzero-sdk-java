@@ -629,7 +629,7 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
                 try {
                     current = getSchedule(id).filter(value -> managed
                             ? sameScheduledMessage(value, task.schedule) : sameSchedule(value, task.schedule)).orElse(null);
-                } catch (RuntimeException | Error failure) {
+                } catch (Throwable failure) {
                     if (managed) { removeDeadlineTask(task); }
                     throw failure;
                 }
