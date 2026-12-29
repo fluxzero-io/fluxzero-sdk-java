@@ -86,6 +86,11 @@ import java.time.Instant;
  * To represent an older serialized payload in upcasting tests, add an {@code @revision} property next to
  * {@code @class}. The class name and revision are used as serialization metadata and removed from the payload before
  * upcasting. A regular {@code revision} property remains part of the payload.
+ * <p>
+ * An older message of any kind, given as resource file, {@code Data} or {@code SerializedMessage}, is upcast like a
+ * stored message. If an upcaster splits it, every result is handled, in order. A request may have results that nobody
+ * handles, as long as another one is answered. If an upcaster drops the message, nothing is handled.
+ * <p>
  * This behavior is described in more detail in {@link JsonUtils}.
  *
  * @see When

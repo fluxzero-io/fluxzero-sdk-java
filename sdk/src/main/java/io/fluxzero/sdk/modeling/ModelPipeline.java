@@ -440,6 +440,7 @@ final class ModelPipeline {
             requireNoAtomicCallback();
             Objects.requireNonNull(event, "event");
             DeserializingMessage message = new DeserializingMessage(event, MessageType.EVENT, serializer);
+            message.copySplitPart(DeserializingMessage.getCurrent());
             return execute(new ExecutionRequest(message, null, -1, Mode.REPLAY), null)
                     .thenApply(ignored -> null);
         } catch (Throwable failure) {
@@ -786,7 +787,7 @@ final class ModelPipeline {
                             message,
                             migration,
                             () -> commit(
-                                    repositoryCommit, message.getMessageId(), evaluation,
+                                    repositoryCommit, commitId(message), evaluation,
                                     effectiveConflictPolicy, retry,
                                     migration, existingEvent, transportBatch, transportSlot,
                                     !localHandlingEnabled.getAsBoolean(),
@@ -801,6 +802,17 @@ final class ModelPipeline {
         }
         return committed.handle((commitResult, failure) ->
                 finishEvaluation(evaluation, effectiveConflictPolicy, failure));
+    }
+
+    /**
+     * Returns the ID that identifies the commit of an update, also when its message is delivered again: the ID of that
+     * message. If an upcaster split the handled message, all results have that ID while each has a commit of its own.
+     */
+    static String commitId(DeserializingMessage update) {
+        DeserializingMessage handled = update.getContext(Commit.EventCause.class)
+                .map(Commit.EventCause::message).orElse(update);
+        return Objects.equals(update.getMessageId(), handled.getMessageId())
+                ? handled.getPartId() : update.getMessageId();
     }
 
     static CompletableFuture<Optional<CommitModelsResult>> commit(
@@ -1258,7 +1270,7 @@ final class ModelPipeline {
         try {
             return parentConstraints.evaluate(deadlines.evaluate(expandCascadeDeletes(evaluation), message, schedule));
         } catch (Exception failure) {
-            throw repository.preparationFailure(message.getMessageId(), evaluation.readStateIndex(), failure);
+            throw repository.preparationFailure(commitId(message), evaluation.readStateIndex(), failure);
         }
     }
 

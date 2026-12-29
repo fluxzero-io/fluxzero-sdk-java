@@ -16,6 +16,7 @@ package io.fluxzero.sdk.scheduling;
 
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.configuration.FluxzeroBuilder;
 import io.fluxzero.sdk.tracking.Consumer;
@@ -61,10 +62,14 @@ public class ScheduledCommandHandler {
         SerializedMessage command = schedule.getCommand();
         command.setTimestamp(Fluxzero.currentTime().toEpochMilli());
         var commands = Fluxzero.get().serializer().deserializeMessages(Stream.of(command), COMMAND, IGNORE)
-                .map(DeserializingMessage::toMessage).toArray();
+                .map(DeserializingMessage::toMessage).toArray(Message[]::new);
+        for (int i = 0; commands.length > 1 && i < commands.length; i++) {
+            // An upcaster split the command. The results share its ID, so tell them apart by their position.
+            commands[i] = commands[i].addMetadata(DeserializingMessage.SPLIT_PART_METADATA_KEY, i);
+        }
         String namespace = getConsumerNamespace(message);
         if (commands.length != 0) {
-            Fluxzero.get().commandGateway().forNamespace(namespace).sendAndForget(commands);
+            Fluxzero.get().commandGateway().forNamespace(namespace).sendAndForget((Object[]) commands);
         } else {
             Fluxzero.get().client().forNamespace(namespace).getGatewayClient(COMMAND).append(NONE, command);
         }

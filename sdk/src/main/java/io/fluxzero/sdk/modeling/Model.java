@@ -74,7 +74,9 @@ import java.lang.annotation.Target;
  * An event derived from a command has its own message ID, stable for the same commit substep across retries and
  * conflict reevaluation. Its creation timestamp comes from the application clock when live Model evaluation begins,
  * independently of the command timestamp, and is retained throughout retries and conflict reevaluation.
- * The {@code $modelCommitId} metadata links it to the originating commit (the command ID for automatic handling).
+ * The {@code $modelCommitId} metadata links it to the originating commit (the command ID for automatic handling). If an
+ * upcaster splits a stored command, every result has a commit of its own: the first has the command ID, the next ones
+ * {@code <command ID>$split-1} and so on.
  * Applying an existing event retains its ID and timestamp, including during replay.
  *
  * <h2>Example</h2>

@@ -26,6 +26,7 @@ import io.fluxzero.common.ObjectUtils;
 import io.fluxzero.common.Registration;
 import io.fluxzero.common.ThrowingConsumer;
 import io.fluxzero.common.ThrowingFunction;
+import io.fluxzero.common.ThrowingRunnable;
 import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
@@ -107,6 +108,7 @@ import io.fluxzero.sdk.web.WebUtils;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
+import lombok.RequiredArgsConstructor;
 import lombok.SneakyThrows;
 import lombok.Value;
 import lombok.extern.slf4j.Slf4j;
@@ -152,6 +154,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -480,7 +484,12 @@ public class TestFixture implements Given<TestFixture>, When {
     private final Map<HandlerConsumerKey, Set<ConsumerConfiguration>> handlerConsumerConfigurations =
             new ConcurrentHashMap<>();
     private final Set<String> requestDispatches = ConcurrentHashMap.newKeySet();
-    private final Set<String> splitEventIds = ConcurrentHashMap.newKeySet();
+    private final Set<String> splitMessageIds = ConcurrentHashMap.newKeySet();
+    private final Map<String, SplitResult> splitResults = new ConcurrentHashMap<>();
+    // the position of the first result of a split event that was committed, under the ID that all results share
+    private final Map<String, Integer> sharedIdParts = new ConcurrentHashMap<>();
+    private final List<SplitSchedule> splitSchedules = new CopyOnWriteArrayList<>();
+    private final ThreadLocal<SplitSource> splitSource = new ThreadLocal<>();
     private volatile Function<Class<?>, String> unconfiguredConsumerPrefix;
     private final Map<String, Object> unprotectedPayloads = new ConcurrentHashMap<>();
     private final Set<String> droppedProtectedData = ConcurrentHashMap.newKeySet();
@@ -601,7 +610,18 @@ public class TestFixture implements Given<TestFixture>, When {
                         delegatingClock.setDelegate(fixtureClock);
                     }
                     return new InMemoryTaskScheduler(
-                            "FluxzeroTaskScheduler", clock, DirectExecutorService.newInstance(), false);
+                            "FluxzeroTaskScheduler", clock, DirectExecutorService.newInstance(), false) {
+                        @Override
+                        public Registration schedule(long deadline, ThrowingRunnable task) {
+                            return super.schedule(deadline, () -> {
+                                try {
+                                    task.run();
+                                } finally {
+                                    handleOtherScheduleResults(false);
+                                }
+                            });
+                        }
+                    };
                 })
                 .addBatchInterceptor(new HighPriorityBatchInterceptor(interceptor))
                 .addHandlerInterceptor(new HighPriorityHandlerInterceptor(interceptor));
@@ -644,9 +664,13 @@ public class TestFixture implements Given<TestFixture>, When {
                 void handle(ScheduledCommand schedule) {
                     SerializedMessage command = schedule.getCommand();
                     command.setTimestamp(Fluxzero.currentTime().toEpochMilli());
-                    fluxzero.serializer()
-                            .deserializeMessages(Stream.of(command), MessageType.COMMAND).findFirst().map(
-                                    DeserializingMessage::toMessage).ifPresent(Fluxzero::sendAndForgetCommand);
+                    List<Message> results = registerSplit(
+                            fluxzero.serializer().deserializeMessages(Stream.of(command), MessageType.COMMAND)
+                                    .map(DeserializingMessage::toMessage).toList());
+                    for (int i = 0; i < results.size(); i++) {
+                        Fluxzero.sendAndForgetCommand(results.size() == 1 ? results.get(i) : results.get(i).addMetadata(
+                                DeserializingMessage.SPLIT_PART_METADATA_KEY, i));
+                    }
                 }
             });
         }
@@ -1366,44 +1390,39 @@ public class TestFixture implements Given<TestFixture>, When {
 
     @Override
     public TestFixture givenCommands(Object... commands) {
-        Class<?> callerClass = getCallerClass();
-        for (Object command : commands) {
-            givenModification(fixture -> fixture.asMessages(callerClass, command).forEach(
-                    c -> fixture.getDispatchResult(fixture.getFluxzero().commandGateway().send(c))));
-        }
-        return this;
+        return givenRequests(MessageType.COMMAND, commands, (fixture, command) ->
+                fixture.getFluxzero().commandGateway().send(command));
     }
 
     @Override
     public TestFixture givenCommandsByUser(Object user, Object... commands) {
-        Class<?> callerClass = getCallerClass();
-        for (Object command : commands) {
-            givenModification(
-                    fixture -> fixture.asMessages(callerClass, command).map(c -> fixture.addUser(fixture.getUser(user), c))
-                            .forEach(c -> fixture.getDispatchResult(
-                                    fixture.getFluxzero().commandGateway().send(c))));
-        }
-        return this;
+        return givenRequests(MessageType.COMMAND, commands, (fixture, command) ->
+                fixture.getFluxzero().commandGateway().send(fixture.addUser(fixture.getUser(user), command)));
     }
 
     @Override
     public TestFixture givenCustom(String topic, Object... requests) {
-        Class<?> callerClass = getCallerClass();
-        for (Object request : requests) {
-            givenModification(fixture -> fixture.asMessages(callerClass, request).forEach(
-                    c -> fixture.getDispatchResult(fixture.getFluxzero().customGateway(topic).send(c))));
-        }
-        return this;
+        return givenRequests(CUSTOM, requests, (fixture, request) ->
+                fixture.getFluxzero().customGateway(topic).send(request));
     }
 
     @Override
     public TestFixture givenCustomByUser(Object user, String topic, Object... requests) {
+        return givenRequests(CUSTOM, requests, (fixture, request) ->
+                fixture.getFluxzero().customGateway(topic).send(fixture.addUser(fixture.getUser(user), request)));
+    }
+
+    private TestFixture givenRequests(MessageType messageType, Object[] requests,
+                                      BiFunction<TestFixture, Message, CompletableFuture<?>> send) {
+        return givenMessages(requests, (fixture, results) -> fixture.getAnswer(
+                messageType, results, true, result -> send.apply(fixture, result)));
+    }
+
+    private TestFixture givenMessages(Object[] inputs, BiConsumer<TestFixture, List<Message>> dispatch) {
         Class<?> callerClass = getCallerClass();
-        for (Object request : requests) {
-            givenModification(
-                    fixture -> fixture.asMessages(callerClass, request).map(c -> fixture.addUser(fixture.getUser(user), c))
-                            .forEach(c -> fixture.getDispatchResult(
-                                    fixture.getFluxzero().customGateway(topic).send(c))));
+        for (Object input : inputs) {
+            givenModification(fixture -> fixture.deserializeInputs(true, false, callerClass, input)
+                    .filter(results -> !results.isEmpty()).forEach(results -> dispatch.accept(fixture, results)));
         }
         return this;
     }
@@ -1435,7 +1454,7 @@ public class TestFixture implements Given<TestFixture>, When {
     public TestFixture givenEvents(Object... events) {
         Class<?> callerClass = getCallerClass();
         for (Object event : events) {
-            givenModification(fixture -> fixture.deserializeEvents(true, callerClass, event)
+            givenModification(fixture -> fixture.deserializeInputs(true, true, callerClass, event)
                     .forEach(fixture::publishGivenEvents));
         }
         return this;
@@ -1450,12 +1469,8 @@ public class TestFixture implements Given<TestFixture>, When {
 
     @Override
     public TestFixture givenMetrics(Object... metrics) {
-        Class<?> callerClass = getCallerClass();
-        for (Object metric : metrics) {
-            givenModification(fixture -> fixture.asMessages(callerClass, metric)
-                    .forEach(m -> fixture.getFluxzero().metricsGateway().publish(m)));
-        }
-        return this;
+        return givenMessages(metrics, (fixture, results) -> fixture.dispatchEach(
+                MessageType.METRICS, results, metric -> fixture.getFluxzero().metricsGateway().publish(metric)));
     }
 
     @Override
@@ -1506,20 +1521,31 @@ public class TestFixture implements Given<TestFixture>, When {
     @Override
     public TestFixture givenSchedules(Schedule... schedules) {
         Class<?> callerClass = getCallerClass();
-        givenModification(fixture -> fixture.asMessages(callerClass, (Object[]) schedules).forEach(
-                s -> run(
-                        () -> fixture.fluxzero.messageScheduler().schedule((Schedule) s, false, Guarantee.STORED).get())));
-        return this;
+        return givenModification(fixture -> {
+            for (Schedule schedule : Arrays.stream(schedules).filter(Objects::nonNull).toList()) {
+                fixture.schedule(schedule, fixture.deserializeInput(true, callerClass, schedule), callerClass,
+                                 s -> fixture.fluxzero.messageScheduler().schedule(s, false, Guarantee.STORED).get());
+            }
+        });
     }
 
     @Override
     public TestFixture givenScheduledCommands(Schedule... commands) {
         Class<?> callerClass = getCallerClass();
-        givenModification(fixture -> fixture.asMessages(callerClass, (Object[]) commands).forEach(
-                s -> run(
-                        () -> fixture.fluxzero.messageScheduler().scheduleCommand((Schedule) s, false, Guarantee.STORED)
-                                .get())));
-        return this;
+        return givenModification(fixture -> {
+            for (Schedule command : Arrays.stream(commands).filter(Objects::nonNull).toList()) {
+                List<Schedule> results = fixture.deserializeInput(true, callerClass, command);
+                if (results.isEmpty()) {
+                    fixture.cancelReplaced(command);
+                } else {
+                    Schedule first = results.size() == 1 ? results.getFirst() : withOwnParents(results.getFirst());
+                    fixture.withSplitSource(
+                            MessageType.COMMAND, command, results, callerClass,
+                            () -> fixture.fluxzero.messageScheduler().scheduleCommand(
+                                    first, false, Guarantee.STORED).get());
+                }
+            }
+        });
     }
 
     @Override
@@ -1586,14 +1612,16 @@ public class TestFixture implements Given<TestFixture>, When {
     @Override
     public TestFixture givenWebRequest(WebRequest webRequest) {
         Class<?> callerClass = getCallerClass();
-        return givenModification(fixture -> fixture.executeWebRequest(fixture.parseObject(webRequest, callerClass)));
+        return givenModification(fixture -> fixture.executeWebRequest(
+                fixture.deserializeInput(true, callerClass, webRequest), true));
     }
 
     @Override
     public TestFixture givenWebRequestByUser(Object user, WebRequest webRequest) {
         Class<?> callerClass = getCallerClass();
         return givenModification(fixture -> fixture.executeWebRequest(
-                fixture.addUser(fixture.getUser(user), fixture.parseObject(webRequest, callerClass))));
+                fixture.<WebRequest>deserializeInput(true, callerClass, webRequest).stream()
+                        .map(request -> fixture.addUser(fixture.getUser(user), request)).toList(), true));
     }
 
     @Override
@@ -1693,57 +1721,58 @@ public class TestFixture implements Given<TestFixture>, When {
 
     @Override
     public Then<Object> whenCommand(Object command) {
-        Message message = trace(command, MessageType.COMMAND, null);
-        return executeWhen(fc -> message.getPayload() == null
-                ? null : getDispatchResult(fc.commandGateway().send(message)));
+        return whenRequest(MessageType.COMMAND, traceAll(command, MessageType.COMMAND, null),
+                           (fc, message) -> fc.commandGateway().send(message));
     }
 
     @Override
     public Then<Object> whenCommandByUser(Object user, Object command) {
-        Message message = trace(command, MessageType.COMMAND, null);
-        return executeWhen(fc -> message.getPayload() == null
-                ? null : getDispatchResult(fc.commandGateway().send(addUser(getUser(user), message))));
+        return whenRequest(MessageType.COMMAND, traceAll(command, MessageType.COMMAND, null),
+                           (fc, message) -> fc.commandGateway().send(addUser(getUser(user), message)));
     }
 
     @Override
     public Then<Object> whenQuery(Object query) {
-        Message message = trace(query, MessageType.QUERY, null);
-        return executeWhen(fc -> message.getPayload() == null
-                ? null : getDispatchResult(fc.queryGateway().send(message)));
+        return whenRequest(MessageType.QUERY, traceAll(query, MessageType.QUERY, null),
+                           (fc, message) -> fc.queryGateway().send(message));
     }
 
     @Override
     public Then<Object> whenQueryByUser(Object user, Object query) {
-        Message message = trace(query, MessageType.QUERY, null);
-        return executeWhen(fc -> message.getPayload() == null
-                ? null : getDispatchResult(fc.queryGateway().send(addUser(getUser(user), message))));
+        return whenRequest(MessageType.QUERY, traceAll(query, MessageType.QUERY, null),
+                           (fc, message) -> fc.queryGateway().send(addUser(getUser(user), message)));
     }
 
     @Override
     public Then<Object> whenCustom(String topic, Object request) {
-        Message message = trace(request, CUSTOM, topic);
-        return executeWhen(fc -> message.getPayload() == null
-                ? null : getDispatchResult(fc.customGateway(topic).send(message)));
+        return whenRequest(CUSTOM, traceAll(request, CUSTOM, topic),
+                           (fc, message) -> fc.customGateway(topic).send(message));
     }
 
     @Override
     public Then<Object> whenCustomByUser(Object user, String topic, Object request) {
-        Message message = trace(request, CUSTOM, topic);
-        return executeWhen(fc -> message.getPayload() == null
-                ? null : getDispatchResult(fc.customGateway(topic).send(addUser(getUser(user), message))));
+        return whenRequest(CUSTOM, traceAll(request, CUSTOM, topic),
+                           (fc, message) -> fc.customGateway(topic).send(addUser(getUser(user), message)));
+    }
+
+    private Then<Object> whenRequest(MessageType messageType, List<Message> results,
+                                     BiFunction<Fluxzero, Message, CompletableFuture<?>> send) {
+        return executeWhen(fc -> hasNoPayload(results) ? null
+                : getAnswer(messageType, results, false, message -> send.apply(fc, message)));
     }
 
     @Override
     public Then<?> whenEvent(Object event) {
-        List<Message> results = deserializeEvent(event, getCallerClass());
-        traceMessages(results, EVENT, null);
-        return results.stream().allMatch(result -> result.getPayload() == null) ? whenNothingHappens()
+        List<Message> results = traceAll(event, EVENT, null);
+        return hasNoPayload(results) ? whenNothingHappens()
                 : executeWhen(fc -> {
-                    for (Message result : results) {
-                        if (results.size() > 1) {
-                            waitForConsumers(); // handle the results one at a time, like events given separately
+                    try {
+                        for (int i = 0; i < results.size(); i++) {
+                            beginSplitResult(EVENT, results, i, i);
+                            fc.eventGateway().publish(results.get(i), Guarantee.STORED).get();
                         }
-                        fc.eventGateway().publish(result, Guarantee.STORED).get();
+                    } finally {
+                        endSplitResults(results);
                     }
                     return null;
                 });
@@ -1751,11 +1780,13 @@ public class TestFixture implements Given<TestFixture>, When {
 
     @Override
     public Then<?> whenMetric(Object metric) {
-        Message message = trace(metric, MessageType.METRICS, null);
-        return message.getPayload() == null ? whenNothingHappens()
-                : executeWhen(fc -> ((DefaultMetricsGateway) fc.metricsGateway()).sendAndForget(message,
-                                                                                                Guarantee.STORED)
-                        .get());
+        List<Message> results = traceAll(metric, MessageType.METRICS, null);
+        return hasNoPayload(results) ? whenNothingHappens()
+                : executeWhen(fc -> {
+                    dispatchEach(MessageType.METRICS, results, message -> ((DefaultMetricsGateway) fc.metricsGateway())
+                            .sendAndForget(message, Guarantee.STORED).get());
+                    return null;
+                });
     }
 
     @Override
@@ -1786,14 +1817,14 @@ public class TestFixture implements Given<TestFixture>, When {
 
     @Override
     public Then<Object> whenWebRequest(WebRequest request) {
-        WebRequest message = trace(request, MessageType.WEBREQUEST, null);
-        return doWhenWebRequest(message);
+        return doWhenWebRequest(traceAll(request, MessageType.WEBREQUEST, null));
     }
 
     @Override
     public Then<Object> whenWebRequestByUser(Object user, WebRequest request) {
-        WebRequest message = addUser(getUser(user), trace(request, MessageType.WEBREQUEST, null));
-        return doWhenWebRequest(message);
+        List<WebRequest> results = traceAll(request, MessageType.WEBREQUEST, null);
+        User sender = getUser(user);
+        return doWhenWebRequest(results.stream().map(result -> addUser(sender, result)).toList());
     }
 
     @Override
@@ -1846,10 +1877,11 @@ public class TestFixture implements Given<TestFixture>, When {
         return whenWebRequestByUser(user, fluxzero.apply(fc -> WebRequest.get(path).build()));
     }
 
-    Then<Object> doWhenWebRequest(WebRequest message) {
+    private Then<Object> doWhenWebRequest(List<WebRequest> results) {
+        WebRequest message = results.getFirst();
         return executeWhen(fc -> {
             try {
-                var response = executeWebRequest(message);
+                var response = executeWebRequest(results, false);
                 if (response != null && synchronous
                     && (response.getPayload() != null || !isWebsocket(message.getMethod()))) {
                     registerWebResponse(response);
@@ -1882,15 +1914,22 @@ public class TestFixture implements Given<TestFixture>, When {
                 return whenTimeAdvancesTo(match.getDeadline());
             }
         }
-        Message message = trace(schedule, SCHEDULE, null);
+        Class<?> callerClass = getCallerClass();
+        List<Message> results = traceAll(schedule, SCHEDULE, null);
         return executeWhen(fc -> {
-            if (message instanceof Schedule s) {
-                fc.messageScheduler().schedule(s);
+            if (results.getFirst() instanceof Schedule s) {
+                schedule(schedule, results.stream().map(result -> (Schedule) result).toList(), callerClass,
+                         result -> fc.messageScheduler().schedule(result));
                 if (s.getDeadline().isAfter(getCurrentTime())) {
                     advanceTimeTo(s.getDeadline());
                 }
             } else {
-                fc.messageScheduler().schedule(message, getCurrentTime().truncatedTo(ChronoUnit.MILLIS));
+                Instant deadline = getCurrentTime().truncatedTo(ChronoUnit.MILLIS);
+                String scheduleId = results.getFirst().toString();
+                schedule(schedule, results.stream().map(result -> new Schedule(
+                                 result.getPayload(), result.getMetadata(), result.getMessageId(),
+                                 result.getTimestamp(), scheduleId, deadline)).toList(), callerClass,
+                         result -> fc.messageScheduler().schedule(result));
             }
             return null;
         });
@@ -1981,8 +2020,22 @@ public class TestFixture implements Given<TestFixture>, When {
         helper
      */
 
-    @SneakyThrows
     protected WebResponse executeWebRequest(WebRequest request) {
+        return addCookies(getDispatchResult(getFluxzero().webRequestGateway().send(withFixtureHeaders(request))));
+    }
+
+    private WebResponse executeWebRequest(List<WebRequest> results, boolean awaitAll) {
+        return results.isEmpty() ? null : results.size() == 1 ? executeWebRequest(results.getFirst())
+                : addCookies(getAnswer(MessageType.WEBREQUEST, results, awaitAll,
+                                       request -> getFluxzero().webRequestGateway().send(withFixtureHeaders(request))));
+    }
+
+    private WebResponse addCookies(WebResponse response) {
+        response.getCookies().forEach(this::addCookie);
+        return response;
+    }
+
+    private WebRequest withFixtureHeaders(WebRequest request) {
         if (isWebsocket(request.getMethod()) && !request.getMetadata().containsKey("sessionId")) {
             request = request.addMetadata("sessionId", "testSession");
         }
@@ -1998,9 +2051,7 @@ public class TestFixture implements Given<TestFixture>, When {
             }
             request = builder.build();
         }
-        WebResponse response = getDispatchResult(getFluxzero().webRequestGateway().send(request));
-        response.getCookies().forEach(this::addCookie);
-        return response;
+        return request;
     }
 
     protected TestFixture addCookie(HttpCookie cookie) {
@@ -2025,7 +2076,7 @@ public class TestFixture implements Given<TestFixture>, When {
 
     private void deserializeAndApply(String entityId, Class<?> entityClass, Fluxzero fc, boolean allowDropped,
                                      Class<?> callerClass, Object... events) {
-        List<List<Message>> results = deserializeEvents(allowDropped, callerClass, events).toList();
+        List<List<Message>> results = deserializeInputs(allowDropped, true, callerClass, events).toList();
         if (EntityMetadata.of(entityClass).isModel()) {
             results.forEach(split -> applyModelEvents(
                     fc, split, event -> true, event -> applyEvents(entityId, entityClass, fc, List.of(event)),
@@ -2041,6 +2092,7 @@ public class TestFixture implements Given<TestFixture>, When {
      * Every result of a split has the message ID of its source, but a Model commit is identified by the ID of its event.
      * Once a result is committed under the shared ID, the next ones get an ID of their own, as they would otherwise be
      * taken for a repetition. If the whole event is a repetition, no result is committed and all keep the shared ID.
+     * A handler that applies a result as well uses the ID under which it is committed here.
      */
     private void applyModelEvents(Fluxzero fc, List<Message> results, Predicate<Message> applicable,
                                   Consumer<Message> apply, Consumer<Message> afterwards) {
@@ -2051,6 +2103,7 @@ public class TestFixture implements Given<TestFixture>, When {
             boolean shared = results.size() > 1 && messageId.equals(results.getFirst().getMessageId());
             if (shared) {
                 waitForConsumers(); // so that a handler of the previous result does not see the Model after this one
+                splitResults.remove(messageId);
             }
             if (applicable.test(result)) {
                 if (!shared) {
@@ -2062,10 +2115,15 @@ public class TestFixture implements Given<TestFixture>, When {
                     apply.accept(result);
                     sharedIdUsed = modelUpdatesSince(fc, stateIndex, 1024).getUpdates().stream()
                             .anyMatch(update -> messageId.equals(update.getCommitId()));
+                    if (sharedIdUsed) {
+                        sharedIdParts.put(messageId, i);
+                    }
                 }
             }
+            markSplitResult(EVENT, results, i, i);
             afterwards.accept(result);
         }
+        endSplitResults(results);
     }
 
     private static TrackModelUpdatesResult modelUpdatesSince(Fluxzero fc, long stateIndex, int maxSize) {
@@ -2249,14 +2307,14 @@ public class TestFixture implements Given<TestFixture>, When {
                 Instant nextDeadline = getNextTaskDeadline(target);
                 while (nextDeadline != null && !Objects.equals(previousDeadline, nextDeadline)) {
                     Clock nextClock = Clock.fixed(nextDeadline, ZoneId.systemDefault());
-                    getFluxzero().withClock(nextClock);
+                    withClockAndSplitSchedules(nextClock);
                     previousDeadline = nextDeadline;
                     nextDeadline = getNextTaskDeadline(target);
                 }
             }
-            getFluxzero().withClock(clock);
+            withClockAndSplitSchedules(clock);
         } else {
-            getFluxzero().withClock(clock);
+            withClockAndSplitSchedules(clock);
             log.warn("Could not update clock of scheduling client. Timing tests may not work.");
         }
     }
@@ -2302,7 +2360,7 @@ public class TestFixture implements Given<TestFixture>, When {
             return messages;
         }
         return messages.stream().map(message -> !hasRestorableData(message) ? message
-                : (M) message.withPayload(unprotectedPayloads.get(message.getMessageId()))).toList();
+                : (M) message.withPayload(unprotectedPayloads.get(protectedDataKey(message)))).toList();
     }
 
     Map<String, List<Message>> withProtectedData(Map<String, List<Message>> customMessages) {
@@ -2316,8 +2374,14 @@ public class TestFixture implements Given<TestFixture>, When {
     }
 
     private boolean hasRestorableData(Message message) {
-        return hasProtectedData(message) && unprotectedPayloads.containsKey(message.getMessageId())
-               && !droppedProtectedData.contains(message.getMessageId());
+        return hasProtectedData(message) && unprotectedPayloads.containsKey(protectedDataKey(message))
+               && !droppedProtectedData.contains(protectedDataKey(message));
+    }
+
+    /** The results of a split scheduled command are sent with the same message ID, but have their own values. */
+    private static String protectedDataKey(HasMessage message) {
+        String part = message.getMetadata().get(DeserializingMessage.SPLIT_PART_METADATA_KEY);
+        return part == null ? message.getMessageId() : message.getMessageId() + "/" + part;
     }
 
     private static boolean hasProtectedData(Message message) {
@@ -2329,7 +2393,7 @@ public class TestFixture implements Given<TestFixture>, When {
         Object payload = message.getPayload();
         if (payload != null && !hasProtectedData(message)
             && !ReflectionUtils.getAnnotatedProperties(payload.getClass(), ProtectData.class).isEmpty()) {
-            unprotectedPayloads.put(message.getMessageId(), payload);
+            unprotectedPayloads.put(protectedDataKey(message), payload);
         }
     }
 
@@ -2684,61 +2748,410 @@ public class TestFixture implements Given<TestFixture>, When {
     }
 
     protected Stream<Message> asEventMessages(Class<?> callerClass, Object... events) {
-        return deserializeEvents(true, callerClass, events).flatMap(List::stream);
+        return deserializeInputs(true, true, callerClass, events).flatMap(List::stream);
     }
 
     /**
-     * Returns the messages of each given event: several if an upcaster splits it and none if an upcaster drops it.
+     * Returns the messages of each given input: several if an upcaster splits it and none if an upcaster drops it. The
+     * elements of a serialized collection are messages of their own, which are optionally all created at once.
      */
-    private Stream<List<Message>> deserializeEvents(boolean allowDropped, Class<?> callerClass, Object... events) {
-        return Arrays.stream(events).flatMap(input -> {
-            Object event = loadJsonResource(input, callerClass);
-            if (event instanceof Collection<?> collection) {
-                return deserializeEvents(allowDropped, callerClass, collection.toArray());
+    private Stream<List<Message>> deserializeInputs(boolean allowDropped, boolean createAtOnce, Class<?> callerClass,
+                                                    Object... inputs) {
+        return deserializeInputs(allowDropped, createAtOnce, callerClass, createAtOnce ? Integer.MAX_VALUE : 2, inputs);
+    }
+
+    /**
+     * @param maxDepth how many levels of collections contain separate messages. A deeper collection is a single payload.
+     */
+    private Stream<List<Message>> deserializeInputs(boolean allowDropped, boolean createAtOnce, Class<?> callerClass,
+                                                    int maxDepth, Object... inputs) {
+        return Arrays.stream(inputs).flatMap(input -> {
+            Object message = loadJsonResource(input, callerClass);
+            if (message instanceof Collection<?> || message instanceof Object[]) {
+                if (maxDepth == 0) {
+                    return Stream.of(List.of(asMessage(message)));
+                }
+                Object[] elements = message instanceof Collection<?> collection
+                        ? collection.toArray() : (Object[]) message;
+                int elementDepth = createAtOnce ? maxDepth : message == input ? maxDepth - 1 : 0;
+                return deserializeInputs(allowDropped, createAtOnce, callerClass, elementDepth, elements);
             }
-            if (event instanceof Object[] array) {
-                return deserializeEvents(allowDropped, callerClass, array);
-            }
-            if (event instanceof SerializedObject<?> serialized) {
-                return Stream.of(deserializeAll(serialized, allowDropped).stream().flatMap(
+            if (message instanceof SerializedObject<?> serialized) {
+                List<?> results = deserializeAll(serialized, allowDropped);
+                if (maxDepth == 0 && results.size() == 1) {
+                    return Stream.ofNullable(results.getFirst()).map(Message::asMessage).map(List::of);
+                }
+                Stream<Message> messages = results.stream().flatMap(
                         result -> result instanceof Collection<?> collection ? parseElements(collection, callerClass)
                                 : result instanceof Object[] array ? parseElements(Arrays.asList(array), callerClass)
-                                : Stream.ofNullable(result)).map(Message::asMessage).toList());
+                                : Stream.ofNullable(result)).map(Message::asMessage);
+                return results.size() > 1 || createAtOnce ? Stream.of(registerSplit(messages.toList()))
+                        : messages.map(List::of);
             }
-            if (event instanceof Message message && !(message instanceof WebRequest)
-                && loadJsonResource(message.getPayload(), callerClass) instanceof SerializedObject<?> serialized
-                && !(serialized instanceof SerializedMessage)) {
-                return Stream.of(deserializeAll(serialized, allowDropped).stream().map(message::withPayload).toList());
+            if (message instanceof Message envelope && !(envelope instanceof WebRequest)) {
+                Object payload = loadJsonResource(envelope.getPayload(), callerClass);
+                if (payload instanceof SerializedObject<?> serialized && !(serialized instanceof SerializedMessage)) {
+                    return Stream.of(registerSplit(
+                            withPayloads(envelope, deserializeAll(serialized, allowDropped))));
+                }
+                if (payload != envelope.getPayload()) {
+                    return Stream.of(List.of(envelope.withPayload(payload)));
+                }
             }
-            return (event == input ? asMessages(callerClass, event)
-                    : Stream.ofNullable(event).map(Message::asMessage)).map(List::of);
-        }).peek(this::registerSplit);
-    }
-
-    /**
-     * Returns the message of a single event, or several with the same message ID if an upcaster splits it.
-     */
-    private List<Message> deserializeEvent(Object event, Class<?> callerClass) {
-        return fluxzero.apply(fc -> {
-            Message envelope = event instanceof Message message ? message : null;
-            if (!(event instanceof WebRequest)
-                && loadJsonResource(envelope == null ? event : envelope.getPayload(), callerClass)
-                        instanceof SerializedObject<?> serialized
-                && (envelope == null || !(serialized instanceof SerializedMessage))) {
-                List<?> results = deserializeAll(serialized, false);
-                Message source = envelope == null ? asMessage(results.getFirst()) : envelope;
-                return registerSplit(results.stream().map(result -> result instanceof Message message
-                        ? message : source.withPayload(result)).toList());
-            }
-            return List.of(asMessage(parseObject(event, callerClass)));
+            return (message == input ? asMessages(callerClass, message)
+                    : Stream.ofNullable(message).map(Message::asMessage)).map(List::of);
         });
     }
 
-    private List<Message> registerSplit(List<Message> results) {
+    /**
+     * Returns the message of a single input, several with the same message ID if an upcaster splits it, or none if an
+     * upcaster drops it. A resource with an array is a single payload here.
+     */
+    @SuppressWarnings("unchecked")
+    private <M extends Message> List<M> deserializeInput(boolean allowDropped, Class<?> callerClass, Object object) {
+        return fluxzero.apply(fc -> {
+            Object input = object instanceof WebRequest request ? withKnownPathParameters(request) : object;
+            if (isJsonBody(input)) {
+                return List.of((M) asMessage(parseObject(input, callerClass)));
+            }
+            Message envelope = input instanceof Message message ? message : null;
+            Object source = envelope == null ? input : envelope.getPayload();
+            Object payload = loadJsonResource(source, callerClass);
+            if (payload instanceof SerializedObject<?> serialized
+                && (envelope == null || envelope instanceof Schedule || !(serialized instanceof SerializedMessage))) {
+                List<?> results = deserializeAll(serialized, allowDropped);
+                if (results.isEmpty()) {
+                    return List.of();
+                }
+                if (serialized instanceof SerializedMessage) {
+                    return (List<M>) registerSplit(results.stream().map(Message.class::cast).map(
+                            message -> !(envelope instanceof Schedule schedule) ? message
+                                    : schedule.withPayload(message.getPayload())
+                                            .withMessageId(message.getMessageId())
+                                            .addMetadata(message.getMetadata())).toList());
+                }
+                return (List<M>) registerSplit(withPayloads(
+                        envelope == null ? asMessage(results.getFirst()) : envelope, results));
+            }
+            return List.of((M) (payload == source ? asMessage(parseObject(input, callerClass))
+                    : envelope == null ? asMessage(payload) : envelope.withPayload(payload)));
+        });
+    }
+
+    /** Returns a message for each of the given payloads. If there are several, they share the ID of the template. */
+    private static List<Message> withPayloads(Message template, List<?> payloads) {
+        return payloads.stream().map(payload -> {
+            Message result = template.withPayload(payload);
+            return payloads.size() == 1 ? result : result.withMessageId(template.getMessageId());
+        }).toList();
+    }
+
+    /**
+     * Registers the results of a message that an upcaster split, as they share its message ID.
+     */
+    private <M extends Message> List<M> registerSplit(List<M> results) {
         if (results.size() > 1) {
-            results.forEach(result -> splitEventIds.add(result.getMessageId()));
+            results.forEach(result -> splitMessageIds.add(result.getMessageId()));
         }
         return results;
+    }
+
+    /**
+     * Marks the next result of a split message as the one that is dispatched. In an application, a handler knows the
+     * position of a result from the log. Here, handlers get it from this mark, as results are dispatched separately.
+     */
+    private void markSplitResult(MessageType messageType, List<? extends Message> results, int index, int part) {
+        if (part > 0 || results.size() > 1) {
+            String messageId = results.get(index).getMessageId();
+            boolean shared = messageId.equals(results.getFirst().getMessageId());
+            boolean committedAsShared = messageType == EVENT && Objects.equals(sharedIdParts.get(messageId), part);
+            splitResults.put(messageId, new SplitResult(messageType, shared && !committedAsShared ? part : 0));
+        }
+    }
+
+    /** Waits until the previous result of a split message is handled and marks the next one. */
+    private void beginSplitResult(MessageType messageType, List<? extends Message> results, int index, int part) {
+        if (results.size() > 1) {
+            waitForConsumers();
+        }
+        markSplitResult(messageType, results, index, part);
+    }
+
+    private void endSplitResults(List<? extends Message> results) {
+        if (results.stream().anyMatch(result -> splitResults.containsKey(result.getMessageId()))) {
+            waitForConsumers();
+            results.forEach(result -> splitResults.remove(result.getMessageId()));
+        }
+    }
+
+    /** Gives a handled message its position if it is a result of a split message that this fixture dispatched. */
+    private void registerSplitHandling(DeserializingMessage message) {
+        if (message.getMessageType() == SCHEDULE) {
+            splitSchedules.stream().filter(split -> split.matches(message.getMessageId(), message.getMetadata()))
+                    .forEach(split -> split.handled = true);
+        }
+        SplitResult result = splitResults.isEmpty() ? null : splitResults.get(message.getMessageId());
+        if (result != null && (result.messageType == message.getMessageType()
+                               || result.messageType == EVENT && message.getMessageType() == NOTIFICATION)) {
+            result.handled = true;
+            message.setSplitPart(result.part);
+        }
+    }
+
+    @RequiredArgsConstructor
+    private static class SplitResult {
+        private final MessageType messageType;
+        private final int part;
+        private volatile boolean handled;
+    }
+
+    private <M extends Message> void dispatchEach(MessageType messageType, List<M> results,
+                                                  ThrowingConsumer<M> dispatch) {
+        dispatchEach(messageType, results, 0, dispatch);
+    }
+
+    /**
+     * Dispatches the results of one message, one at a time, like messages that are given separately. If one fails, the
+     * others are still dispatched, as in an application.
+     */
+    @SneakyThrows
+    @SuppressWarnings("unchecked")
+    private <M extends Message> void dispatchEach(MessageType messageType, List<M> results, int firstPart,
+                                                  ThrowingConsumer<M> dispatch) {
+        Throwable failure = null;
+        for (int i = 0; i < results.size(); i++) {
+            beginSplitResult(messageType, results, i, firstPart + i);
+            try {
+                M result = results.get(i);
+                // A Schedule that is sent as another type of message is not scheduled, so it must be awaited like others
+                dispatch.accept(results.size() > 1 && messageType != SCHEDULE && result instanceof Schedule s
+                                        ? (M) new Message(s.getPayload(), s.getMetadata(), s.getMessageId(),
+                                                          s.getTimestamp()) : result);
+            } catch (Throwable e) {
+                failure = failure == null ? e : failure;
+            }
+        }
+        endSplitResults(results);
+        if (failure != null) {
+            throw failure;
+        }
+    }
+
+    /**
+     * Sends the results of one request, one at a time, and returns the first answer. In an application, every result of
+     * a split request has the request ID of its source. So its sender gets one answer too, while a result that nobody
+     * answers goes unnoticed.
+     *
+     * @param awaitAll whether to fail if any result fails, instead of only the first that is answered
+     */
+    @SneakyThrows
+    @SuppressWarnings("unchecked")
+    private <M extends Message, R> R getAnswer(MessageType messageType, List<M> results, boolean awaitAll,
+                                               Function<M, CompletableFuture<?>> send) {
+        if (results.size() == 1) {
+            return getDispatchResult(send.apply(results.getFirst()));
+        }
+        Map<CompletableFuture<?>, SplitResult> answers = new LinkedHashMap<>();
+        dispatchEach(messageType, results, result -> {
+            SplitResult splitResult = splitResults.get(result.getMessageId());
+            CompletableFuture<?> answer;
+            try {
+                answer = send.apply(result);
+            } catch (Throwable e) {
+                answer = CompletableFuture.failedFuture(e);
+            }
+            answers.put(answer, splitResult);
+        });
+        List<Object> values = new ArrayList<>();
+        for (Map.Entry<CompletableFuture<?>, SplitResult> entry : answers.entrySet()) {
+            CompletableFuture<?> answer = entry.getKey();
+            if ((entry.getValue().handled || answer.isDone()) && (values.isEmpty() || awaitAll)) {
+                try {
+                    values.add(getDispatchResult(answer));
+                } catch (Throwable e) {
+                    if (answer.isDone() || !(e instanceof TimeoutException)) {
+                        throw e;
+                    }
+                }
+            }
+        }
+        return values.isEmpty()
+                ? getDispatchResult(CompletableFuture.anyOf(answers.keySet().toArray(CompletableFuture[]::new)))
+                : (R) values.getFirst();
+    }
+
+    /**
+     * Schedules one message, given as all results of the given input. A message that an upcaster splits is a single
+     * schedule until it is due. So it is stored in its old form, and only split by the consumer that handles it.
+     * Handlers that do not read from the log, like all of the synchronous fixture, only get the first result. The
+     * others are handled right after it, unless the schedule is cancelled or replaced before it is handled.
+     */
+    @SneakyThrows
+    private void schedule(Object input, List<Schedule> results, Class<?> callerClass,
+                          ThrowingConsumer<Schedule> schedule) {
+        if (results.isEmpty()) {
+            cancelReplaced(input);
+            return;
+        }
+        Schedule first = results.size() == 1 ? results.getFirst() : withOwnParents(results.getFirst());
+        Throwable failure = null;
+        try {
+            withSplitSource(SCHEDULE, input, results, callerClass, () -> schedule.accept(first));
+        } catch (Throwable e) {
+            failure = e;
+        }
+        if (!synchronous) {
+            splitSchedules.removeIf(split -> split.logged);
+        }
+        try {
+            handleOtherScheduleResults(true);
+        } catch (Throwable e) {
+            failure = failure == null ? e : failure;
+        }
+        if (failure != null) {
+            throw failure;
+        }
+    }
+
+    /** A schedule that an upcaster drops still replaces an earlier one with the same ID when it is stored. */
+    private void cancelReplaced(Object dropped) {
+        if (dropped instanceof Schedule schedule) {
+            getFluxzero().messageScheduler().cancelSchedule(schedule.getScheduleId());
+        }
+    }
+
+    /**
+     * Selects the parents that the payload declares. The scheduler cannot find them itself once the schedule has its
+     * old data, as it does not know which of the results to look at.
+     */
+    private static Schedule withOwnParents(Schedule schedule) {
+        List<Object> parents = EntityMetadata.scheduleParentReferences(schedule.getPayloadClass()).stream()
+                .filter(EntityMetadata.ParentReference::deleteOnParentDeletion)
+                .flatMap(reference -> reference.readIds(schedule.getPayload()).stream()
+                        .map(id -> (Object) reference.repositoryId(id))).toList();
+        return parents.isEmpty() || schedule.getMetadata().containsKey("$scheduleParents")
+                ? schedule : schedule.withParents(parents.toArray());
+    }
+
+    /**
+     * Runs an action that dispatches the first result of the given input. If there are more, the message is stored with
+     * the old data of the input instead. Dispatch interceptors may still change its ID or deadline, so a split schedule
+     * is registered as it is stored.
+     */
+    @SneakyThrows
+    private void withSplitSource(MessageType messageType, Object input, List<?> results, Class<?> callerClass,
+                                 ThrowingRunnable action) {
+        Object source = results.size() == 1
+                ? null : loadJsonResource(input instanceof Message m ? m.getPayload() : input, callerClass);
+        splitSource.set(new SplitSource(
+                messageType, source == null ? null : withBytes((SerializedObject<?>) source).data()));
+        try {
+            action.run();
+        } finally {
+            splitSource.remove();
+        }
+    }
+
+    private SerializedMessage restoreSplitSource(SerializedMessage message, Message original, MessageType messageType) {
+        SplitSource source = splitSource.get();
+        if (source == null || source.messageType != messageType) {
+            return message;
+        }
+        splitSource.remove();
+        // The old data still has its protected values
+        SerializedMessage result = source.data == null ? message : message.withData(source.data).withMetadata(
+                message.getMetadata().without(DataProtectionInterceptor.METADATA_KEY));
+        if (messageType == SCHEDULE) {
+            Schedule schedule = (Schedule) original;
+            splitSchedules.removeIf(replaced -> replaced.schedule.getScheduleId().equals(schedule.getScheduleId()));
+            if (source.data != null) {
+                splitSchedules.add(new SplitSchedule(schedule, result));
+            }
+        }
+        return result;
+    }
+
+    private void withClockAndSplitSchedules(Clock clock) {
+        forgetReplacedSchedules();
+        getFluxzero().withClock(clock);
+        try {
+            handleOtherScheduleResults(true);
+        } catch (Throwable e) {
+            log.error("Failed to handle a schedule", e); // like the task scheduler does for other schedules
+        }
+    }
+
+    /**
+     * Handles the other results of each split schedule whose first result has just been handled.
+     *
+     * @param handleDue whether to include each schedule that is due although no handler wanted its first result
+     */
+    @SneakyThrows
+    private void handleOtherScheduleResults(boolean handleDue) {
+        forgetReplacedSchedules();
+        for (SplitSchedule split : splitSchedules) {
+            Schedule first = split.schedule;
+            boolean due = handleDue && !first.getDeadline().isAfter(getCurrentTime());
+            if (!split.handled && !due || !splitSchedules.remove(split)) {
+                continue;
+            }
+            if (split.handled || getStoredSchedule(split).filter(split::isStoredAs).isPresent()) {
+                waitForConsumers();
+                List<Schedule> others = getFluxzero().serializer()
+                        .deserializeMessages(Stream.of(split.source), SCHEDULE).skip(1)
+                        .map(DeserializingMessage::toMessage).map(result -> new Schedule(
+                                result.getPayload(), result.getMetadata(), result.getMessageId(),
+                                result.getTimestamp(), first.getScheduleId(), first.getDeadline())).toList();
+                dispatchEach(SCHEDULE, others, 1, schedule ->
+                        ((DefaultMessageScheduler) getFluxzero().messageScheduler()).handleLocally(schedule));
+            }
+        }
+    }
+
+    /** Forgets split schedules that a handler or a scheduled command has replaced by another one with the same ID. */
+    private void forgetReplacedSchedules() {
+        splitSchedules.removeIf(split -> !split.handled && getStoredSchedule(split)
+                .filter(current -> !split.isStoredAs(current)).isPresent());
+    }
+
+    /** Returns the schedule as it is stored, or as the scheduler keeps it in memory for a local handler. */
+    private Optional<Object> getStoredSchedule(SplitSchedule split) {
+        String scheduleId = split.schedule.getScheduleId();
+        return ((DefaultMessageScheduler) getFluxzero().messageScheduler()).getInMemorySchedules().stream()
+                .filter(schedule -> schedule.getScheduleId().equals(scheduleId)).<Object>map(schedule -> schedule)
+                .findFirst().or(() -> Optional.ofNullable(
+                        getFluxzero().client().getSchedulingClient().getSchedule(scheduleId)));
+    }
+
+    /** The message that is being dispatched, with its old data if it is the first result of a split. */
+    private record SplitSource(MessageType messageType, Data<byte[]> data) {
+    }
+
+    @RequiredArgsConstructor
+    private static class SplitSchedule {
+        private final Schedule schedule;
+        private final SerializedMessage source;
+        private volatile boolean logged;
+        private volatile boolean handled;
+
+        /** The same message may be scheduled more than once, so its ID alone is not enough. */
+        private boolean matches(String messageId, Metadata metadata) {
+            return source.getMessageId().equals(messageId)
+                   && Objects.equals(source.getMetadata().get(Schedule.scheduleIdMetadataKey),
+                                     metadata.get(Schedule.scheduleIdMetadataKey));
+        }
+
+        /** A schedule in memory has the first result, a stored one has the old data. A replacement has neither. */
+        private boolean isStoredAs(Object current) {
+            return current instanceof SerializedSchedule serialized
+                    ? serialized.getMessage().getMessageId().equals(source.getMessageId())
+                      && serialized.getMessage().getData().equals(source.getData())
+                    : current.equals(schedule.withMetadata(source.getMetadata()));
+        }
+    }
+
+    private static boolean hasNoPayload(List<Message> results) {
+        return results.stream().allMatch(result -> result.getPayload() == null);
     }
 
     private Stream<Object> parseElements(Collection<?> elements, Class<?> callerClass) {
@@ -2767,15 +3180,28 @@ public class TestFixture implements Given<TestFixture>, When {
             results = serializer.deserializeMessages(Stream.of(source), EVENT).map(DeserializingMessage::toMessage)
                     .map(message -> synchronous ? synchronousConsumers.remember(source, message) : message).toList();
         } else {
-            SerializedObject<byte[]> bytes = serialized.data().getValue() instanceof byte[]
-                    ? (SerializedObject<byte[]>) serialized : serializer.normalize(serialized);
-            results = serializer.deserialize(Stream.of(bytes), UnknownTypeStrategy.FAIL)
+            results = serializer.deserialize(Stream.of(withBytes(serialized)), UnknownTypeStrategy.FAIL)
                     .map(DeserializingObject::getPayload).toList();
         }
         if (results.isEmpty() && !allowDropped) {
             throw new DeserializationException("An upcaster dropped the %s with revision %s".formatted(
                     serialized.getType(), serialized.getRevision()));
         }
+        return results;
+    }
+
+    @SuppressWarnings("unchecked")
+    private SerializedObject<byte[]> withBytes(SerializedObject<?> serialized) {
+        return serialized.data().getValue() instanceof byte[]
+                ? (SerializedObject<byte[]>) serialized : fluxzero.serializer().normalize(serialized);
+    }
+
+    /**
+     * Returns the messages of the input of the when phase: several with the same message ID if an upcaster splits it.
+     */
+    private <M extends Message> List<M> traceAll(Object object, MessageType messageType, String topic) {
+        List<M> results = deserializeInput(false, getCallerClass(), object);
+        traceMessages(results, messageType, topic);
         return results;
     }
 
@@ -2909,28 +3335,12 @@ public class TestFixture implements Given<TestFixture>, When {
 
     @SuppressWarnings("unchecked")
     protected <T> T parseObject(Object object, Class<?> callerClass) {
-        if (object instanceof WebRequest message && WebUtils.hasPathParameter(message.getPath())) {
-            String replacementUrl = message.getPath();
-            var webParams = fixtureResult.getKnownWebParams();
-            for (Map.Entry<String, String> entry : webParams.entrySet()) {
-                replacementUrl = WebUtils.replacePathParameter(replacementUrl, entry.getKey(), entry.getValue());
-            }
-            var remaining = WebUtils.extractPathParameters(replacementUrl);
-            if (remaining.size() > 1) {
-                throw new IllegalStateException("Multiple path parameters are unknown: %s ".formatted(remaining));
-            }
-            if (remaining.size() == 1) {
-                String value = lastResultValue().map(Object::toString).orElseThrow(
-                        () -> new IllegalStateException(
-                                "Path parameters is unknown: %s ".formatted(remaining.getFirst())));
-                replacementUrl = WebUtils.replacePathParameter(replacementUrl, remaining.getFirst(), value);
-                webParams.put(remaining.getFirst(), value);
-            }
-            object = message.toBuilder().url(replacementUrl).build();
+        if (object instanceof WebRequest request) {
+            object = withKnownPathParameters(request);
         }
-        if (object instanceof WebRequest message
-            && message.getPayload() instanceof String payload && payload.endsWith(".json")) {
-            return (T) message.toBuilder().payload(JsonUtils.fromFile(callerClass, payload, JsonNode.class))
+        if (isJsonBody(object)) {
+            WebRequest message = (WebRequest) object;
+            return (T) message.toBuilder().payload(JsonUtils.fromFile(callerClass, message.getPayload(), JsonNode.class))
                     .clearHeader("Content-Type").contentType(JSON_FORMAT).build();
         }
         if (object instanceof Message message) {
@@ -2941,12 +3351,37 @@ public class TestFixture implements Given<TestFixture>, When {
             Message message = fluxzero.serializer().deserializeMessage(s, EVENT).toMessage();
             object = synchronous ? synchronousConsumers.remember(s, message) : message;
         } else if (object instanceof SerializedObject<?> s) {
-            SerializedObject<byte[]> eventBytes = s.data().getValue() instanceof byte[]
-                    ? (SerializedObject<byte[]>) s
-                    : fluxzero.serializer().normalize(s);
-            object = fluxzero.serializer().deserialize(eventBytes);
+            object = fluxzero.serializer().deserialize(withBytes(s));
         }
         return (T) object;
+    }
+
+    private static boolean isJsonBody(Object object) {
+        return object instanceof WebRequest request
+               && request.getPayload() instanceof String payload && payload.endsWith(".json");
+    }
+
+    private WebRequest withKnownPathParameters(WebRequest request) {
+        if (!WebUtils.hasPathParameter(request.getPath())) {
+            return request;
+        }
+        String replacementUrl = request.getPath();
+        var webParams = fixtureResult.getKnownWebParams();
+        for (Map.Entry<String, String> entry : webParams.entrySet()) {
+            replacementUrl = WebUtils.replacePathParameter(replacementUrl, entry.getKey(), entry.getValue());
+        }
+        var remaining = WebUtils.extractPathParameters(replacementUrl);
+        if (remaining.size() > 1) {
+            throw new IllegalStateException("Multiple path parameters are unknown: %s ".formatted(remaining));
+        }
+        if (remaining.size() == 1) {
+            String value = lastResultValue().map(Object::toString).orElseThrow(
+                    () -> new IllegalStateException(
+                            "Path parameters is unknown: %s ".formatted(remaining.getFirst())));
+            replacementUrl = WebUtils.replacePathParameter(replacementUrl, remaining.getFirst(), value);
+            webParams.put(remaining.getFirst(), value);
+        }
+        return request.toBuilder().url(replacementUrl).build();
     }
 
     private Object loadJsonResource(Object object, Class<?> callerClass) {
@@ -3009,7 +3444,7 @@ public class TestFixture implements Given<TestFixture>, When {
         private record ScheduleInputKey(String namespace, String scheduleId) {}
         /*
             Counts for each message how often the SDK reported its dispatch minus how often the client reported that it
-            was stored. The results of an event that is split by an upcaster share an ID, so each of them counts. Any
+            was stored. The results of a message that is split by an upcaster share an ID, so each of them counts. Any
             other message with the same ID is the same message, for example a request that is retried, and counts once.
          */
         private final Map<InterceptedMessage, Integer> unstoredDispatches = new ConcurrentHashMap<>();
@@ -3036,13 +3471,13 @@ public class TestFixture implements Given<TestFixture>, When {
             unstoredDispatches.compute(key, (k, count) -> {
                 previous.set(count == null ? 0 : count);
                 int updated = previous.get() + change;
-                return updated == 0 ? null : isSplitResult(key) ? updated : Integer.signum(updated);
+                return updated == 0 ? null : isSplitResult(key.messageId()) ? updated : Integer.signum(updated);
             });
             return previous.get();
         }
 
-        private boolean isSplitResult(InterceptedMessage key) {
-            return key.messageType() == EVENT && testFixture.splitEventIds.contains(key.messageId());
+        private boolean isSplitResult(String messageId) {
+            return testFixture.splitMessageIds.contains(messageId);
         }
 
         protected void interceptClientDispatch(MessageType messageType, String topic,
@@ -3052,6 +3487,10 @@ public class TestFixture implements Given<TestFixture>, When {
                         messageType, topic, serializedMessage.getMessageId());
                 try {
                     if (messageType == SCHEDULE) {
+                        testFixture.splitSchedules.stream()
+                                .filter(split -> split.matches(serializedMessage.getMessageId(),
+                                                               serializedMessage.getMetadata()))
+                                .forEach(split -> split.logged = true);
                         String scheduleId = serializedMessage.getMetadata().get(Schedule.scheduleIdMetadataKey);
                         if (scheduleId != null) {
                             scheduleInputs.put(new ScheduleInputKey(namespace, scheduleId), serializedMessage);
@@ -3065,31 +3504,31 @@ public class TestFixture implements Given<TestFixture>, When {
                                         serializedMessage.getSegment(), serializedMessage.getIndex()));
                         continue;
                     }
-                    DeserializingMessage message = null;
+                    List<DeserializingMessage> results = null;
                     if (tracksStoredSchedules(messageType, namespace)) {
-                        message = testFixture.fluxzero.serializer().deserializeMessage(serializedMessage, messageType);
+                        results = deserializeAll(serializedMessage, messageType);
                         // Local schedule monitors report only accepted writes, unlike SDK dispatch attempts.
                         // A rejected lifetime or ignored ifAbsent must not replace accepted pending work.
-                        registerPendingMessage(message.toMessage(), messageType, topic, namespace,
-                                               serializedMessage.getSegment(), serializedMessage.getIndex());
+                        results.forEach(result -> registerPendingMessage(
+                                result.toMessage(), messageType, topic, namespace,
+                                serializedMessage.getSegment(), serializedMessage.getIndex()));
                         recordStoredPosition(messageType, topic, namespace, serializedMessage);
                     }
                     int previousCount = countDispatch(key, -1);
                     if (previousCount > 0) {
-                        if (message == null) {
+                        if (results == null) {
                             recordStoredPosition(messageType, topic, namespace, serializedMessage);
                         }
                         continue;
                     }
-                    if (previousCount < 0 && !isSplitResult(key)) {
+                    if (previousCount < 0 && !isSplitResult(key.messageId())) {
                         continue;
                     }
                     try {
-                        if (message == null) {
-                            message = testFixture.fluxzero.serializer().deserializeMessages(
-                                    Stream.of(serializedMessage), messageType).findFirst().orElseThrow();
+                        if (results == null) {
+                            results = deserializeAll(serializedMessage, messageType);
                         }
-                        monitorStoredDispatch(message, messageType, topic, namespace);
+                        results.forEach(result -> monitorStoredDispatch(result, messageType, topic, namespace));
                     } catch (Exception e) {
                         countDispatch(key, 1);
                         throw e;
@@ -3099,6 +3538,10 @@ public class TestFixture implements Given<TestFixture>, When {
                     log.warn("Failed to intercept a published message. This may cause your test to fail.");
                 }
             }
+        }
+
+        private List<DeserializingMessage> deserializeAll(SerializedMessage message, MessageType messageType) {
+            return testFixture.fluxzero.serializer().deserializeMessages(Stream.of(message), messageType).toList();
         }
 
         public Message interceptDispatch(Message message, MessageType messageType, String topic) {
@@ -3118,7 +3561,7 @@ public class TestFixture implements Given<TestFixture>, When {
             }
             InterceptedMessage key = new InterceptedMessage(messageType, topic, message.getMessageId());
             int previousCount = countDispatch(key, 1);
-            if (previousCount < 0 || previousCount > 0 && !isSplitResult(key)) {
+            if (previousCount < 0 || previousCount > 0 && !isSplitResult(key.messageId())) {
                 return; // already monitored
             }
             monitorDispatch(message, messageType, topic, namespace, request, null, null, localOnly);
@@ -3421,6 +3864,7 @@ public class TestFixture implements Given<TestFixture>, When {
                 Function<DeserializingMessage, Object> function, HandlerInvoker invoker) {
             return received -> testFixture.fluxzero.apply(ignored -> {
                 DeserializingMessage m = testFixture.atJumpTime(received);
+                testFixture.registerSplitHandling(m);
                 ActiveHandler activeHandler = testFixture.synchronous ? testFixture.activeHandler(m, invoker) : null;
                 Deque<ActiveHandler> activeHandlers = null;
                 Deque<Handling> asyncHandlings = testFixture.synchronous ? null : testFixture.beginAsyncHandling(m, invoker);
@@ -3431,7 +3875,8 @@ public class TestFixture implements Given<TestFixture>, When {
                 }
                 try {
                     if (m.containsMetadata(DataProtectionInterceptor.METADATA_KEY)) {
-                        m.putContext(DataProtectionInterceptor.DropObserver.class, testFixture.droppedProtectedData::add);
+                        m.putContext(DataProtectionInterceptor.DropObserver.class,
+                                     id -> testFixture.droppedProtectedData.add(protectedDataKey(m)));
                     }
                     testFixture.recordObservation(TestFixtureObservation.handling(m, invoker));
                     var traceScope = testFixture.fixtureResult.getTrace().beginHandling(m, invoker);
@@ -3632,6 +4077,12 @@ public class TestFixture implements Given<TestFixture>, When {
         @Override
         public Message interceptDispatch(Message message, MessageType messageType, String topic) {
             return delegate.interceptDispatch(message, messageType, topic);
+        }
+
+        @Override
+        public SerializedMessage modifySerializedMessage(SerializedMessage serializedMessage, Message message,
+                                                         MessageType messageType, String topic) {
+            return delegate.testFixture.restoreSplitSource(serializedMessage, message, messageType);
         }
 
         @Override
@@ -3891,16 +4342,22 @@ public class TestFixture implements Given<TestFixture>, When {
             if (messages.isEmpty()) {
                 return;
             }
-            // Messages may share an ID, like the results of an event that is split by an upcaster. So also match by index
+            // Messages may share an ID, like the results of a message that is split by an upcaster. So also match by index
             // or, if the index of a pending message is still unknown, let each handled message complete just one of them.
             Map<String, Set<Long>> handled = new HashMap<>();
             batch.getMessages().forEach(message -> handled.computeIfAbsent(
                     message.getMessageId(), id -> new HashSet<>()).add(message.getIndex()));
+            // The results of a stored message that is only split when it is read share their index too.
+            Map<String, Set<Long>> matched = new HashMap<>();
             messages.removeIf(pending -> {
-                Set<Long> indices = handled.get(pending.message().getMessageId());
-                return pending.index() != null && (indices != null && indices.remove(pending.index())
-                                                   || isCompleted(pending.segment(), pending.index()));
+                String messageId = pending.message().getMessageId();
+                if (pending.index() != null && handled.getOrDefault(messageId, Set.of()).contains(pending.index())) {
+                    matched.computeIfAbsent(messageId, id -> new HashSet<>()).add(pending.index());
+                    return true;
+                }
+                return isCompleted(pending.segment(), pending.index());
             });
+            matched.forEach((messageId, indices) -> handled.get(messageId).removeAll(indices));
             messages.removeIf(pending -> {
                 Set<Long> indices = handled.get(pending.message().getMessageId());
                 return pending.index() == null && indices != null && !indices.isEmpty()
@@ -3924,6 +4381,10 @@ public class TestFixture implements Given<TestFixture>, When {
          * Removes only the message that was stored at the given index, as others may have the same ID.
          */
         void removeMessage(String messageId, Long index) {
+            if (messages.removeIf(pending -> pending.index() != null && pending.index().equals(index)
+                                             && Objects.equals(messageId, pending.message().getMessageId()))) {
+                return;
+            }
             int position = indexOf(messageId, index);
             if (position >= 0) {
                 messages.remove(position);

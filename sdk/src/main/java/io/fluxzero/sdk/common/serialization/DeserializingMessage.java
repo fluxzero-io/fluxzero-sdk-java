@@ -85,6 +85,15 @@ import java.util.stream.StreamSupport;
 @AllArgsConstructor(access = AccessLevel.NONE)
 @NonFinal
 public class DeserializingMessage implements HasMessage {
+    /**
+     * Metadata key with the position of a message among the results of a stored message that an upcaster split, for a
+     * result that is sent as a message of its own, like that of a scheduled command. It keeps the message ID of its
+     * source, as that also determines its segment.
+     *
+     * @hidden
+     */
+    public static final String SPLIT_PART_METADATA_KEY = "$splitPart";
+
     private static final int INITIAL_CONTEXT_CAPACITY = 2;
     /**
      * The formatter used to produce a human-readable representation of this message, primarily for logging or
@@ -476,11 +485,51 @@ public class DeserializingMessage implements HasMessage {
         return message == null ? null : message.getMessageId();
     }
 
-    private enum SplitCommand { INSTANCE }
+    /** The zero-based position of a message among the results of one stored message that an upcaster split. */
+    private record SplitPart(int number) {
+    }
 
-    /** Whether this tracked command shares its position with another part after upcasting. */
+    /** Whether this tracked command is one of several results of the same stored command after upcasting. */
     public boolean isSplitCommand() {
-        return getContext(SplitCommand.class).isPresent();
+        return messageType == MessageType.COMMAND
+               && (getContext(SplitPart.class).isPresent() || containsMetadata(SPLIT_PART_METADATA_KEY));
+    }
+
+    /**
+     * Records the zero-based position of this message among the results of the stored message that an upcaster split.
+     *
+     * @hidden
+     */
+    public void setSplitPart(int number) {
+        putContext(SplitPart.class, new SplitPart(number));
+    }
+
+    /**
+     * Takes over the position of the given message if this is the same message, for example a copy that a handler made.
+     *
+     * @hidden
+     */
+    public void copySplitPart(DeserializingMessage source) {
+        if (source != null && Objects.equals(getMessageId(), source.getMessageId())) {
+            source.getContext(SplitPart.class).ifPresent(part -> putContext(SplitPart.class, part));
+        }
+    }
+
+    /**
+     * Returns an ID that this message does not share with the other results of the same stored message. An upcaster
+     * that splits a message leaves its message ID on every result. The first result keeps that ID here, and so does a
+     * message that was not split. The outcome is the same whenever the stored message is delivered again.
+     *
+     * @hidden
+     */
+    public String getPartId() {
+        String sentPart = getMetadataValue(SPLIT_PART_METADATA_KEY);
+        int part = getContext(SplitPart.class).map(SplitPart::number).orElse(0);
+        if (part > 0) {
+            // A result that was sent as a message of its own may be split again when it is read
+            return getMessageId() + "$split-" + (sentPart == null ? "" : sentPart + ".") + part;
+        }
+        return sentPart == null || sentPart.equals("0") ? getMessageId() : getMessageId() + "$split-" + sentPart;
     }
 
     /**
@@ -821,12 +870,12 @@ public class DeserializingMessage implements HasMessage {
                 DeserializingMessage message = messages.get(i);
                 // A split upcast yields consecutive messages for the same transport index. Establish
                 // this before the first part can be handed to an asynchronous handler.
-                if (message.messageType == MessageType.COMMAND && i + 1 < messages.size()) {
+                if (i + 1 < messages.size()) {
                     Long index = message.getIndex();
                     DeserializingMessage next = messages.get(i + 1);
                     if (index != null && index.equals(next.getIndex())) {
-                        message.putContext(SplitCommand.class, SplitCommand.INSTANCE);
-                        next.putContext(SplitCommand.class, SplitCommand.INSTANCE);
+                        SplitPart part = message.computeContextIfAbsent(SplitPart.class, ignored -> new SplitPart(0));
+                        next.setSplitPart(part.number() + 1);
                     }
                 }
                 if (ownsBatch) {
