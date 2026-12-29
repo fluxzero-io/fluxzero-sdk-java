@@ -239,8 +239,9 @@ public abstract class AbstractSerializer<I> implements Serializer {
 
     private Type collectionType(Collection<?> collection) {
         Class<?> type = collection.getClass();
-        if (type.getTypeParameters().length != 1) {
-            return collection.isEmpty() ? type : containerType(collection);
+        int count = ReflectionUtils.getTypeMetadata(type).typeParameterCount();
+        if (count != 1) {
+            return collection.isEmpty() ? type : containerType(collection, count);
         }
         List<Class<?>> children = ReflectionUtils.determineCommonAncestors(collection);
         if (!children.isEmpty()) {
@@ -251,8 +252,9 @@ public abstract class AbstractSerializer<I> implements Serializer {
 
     private Type mapType(Map<?, ?> map) {
         Class<?> type = map.getClass();
-        if (type.getTypeParameters().length != 2) {
-            return map.isEmpty() ? type : containerType(map);
+        int count = ReflectionUtils.getTypeMetadata(type).typeParameterCount();
+        if (count != 2) {
+            return map.isEmpty() ? type : containerType(map, count);
         }
         List<Class<?>> keys = ReflectionUtils.determineCommonAncestors(map.keySet());
         if (!keys.isEmpty()) {
@@ -264,9 +266,8 @@ public abstract class AbstractSerializer<I> implements Serializer {
         return type;
     }
 
-    private Type containerType(Object container) {
+    private Type containerType(Object container, int count) {
         Class<?> type = container.getClass();
-        int count = type.getTypeParameters().length;
         if (count == 0) {
             return type;
         }

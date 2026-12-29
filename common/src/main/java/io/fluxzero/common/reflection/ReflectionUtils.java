@@ -1277,6 +1277,7 @@ public class ReflectionUtils {
      */
     public static final class TypeMetadata {
         private final Class<?> type;
+        private volatile int typeParameterCount = -1;
         private volatile Members members;
 
         private final ConcurrentHashMap<Class<? extends Annotation>, Optional<? extends Annotation>> typeAnnotationCache =
@@ -1331,6 +1332,16 @@ public class ReflectionUtils {
          */
         public Class<?> type() {
             return type;
+        }
+
+        /** Returns the number of declared type parameters without copying the reflective array on every call. */
+        public int typeParameterCount() {
+            int count = typeParameterCount;
+            if (count < 0) {
+                count = type.getTypeParameters().length;
+                typeParameterCount = count;
+            }
+            return count;
         }
 
         /**
