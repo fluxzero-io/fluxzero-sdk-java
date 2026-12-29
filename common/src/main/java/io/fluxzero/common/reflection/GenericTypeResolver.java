@@ -14,7 +14,6 @@
 
 package io.fluxzero.common.reflection;
 
-import java.lang.reflect.Array;
 import java.lang.reflect.GenericArrayType;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
@@ -45,8 +44,10 @@ public class GenericTypeResolver {
             throw new IllegalArgumentException("Expected %d type arguments for %s but got %d".formatted(
                     rawType.getTypeParameters().length, rawType.getTypeName(), actualTypeArguments.length));
         }
-        if (Arrays.stream(actualTypeArguments).anyMatch(Objects::isNull)) {
-            throw new IllegalArgumentException("Type arguments must not contain null");
+        for (Type argument : actualTypeArguments) {
+            if (argument == null) {
+                throw new IllegalArgumentException("Type arguments must not contain null");
+            }
         }
         return new ParameterizedTypeImpl(rawType, actualTypeArguments, rawType.getEnclosingClass());
     }
@@ -122,12 +123,7 @@ public class GenericTypeResolver {
             }
 
             Map<TypeVariable<?>, Type> newMap = new HashMap<>(typeVarMap);
-            TypeVariable<?>[] vars = rawType.getTypeParameters();
-            Type[] args = pt.getActualTypeArguments();
-            for (int i = 0; i < vars.length; i++) {
-                newMap.put(vars[i], resolveTypeVariable(args[i], typeVarMap));
-            }
-
+            bindArguments(pt, typeVarMap, newMap);
             return resolveType(rawType, target, newMap);
         } else if (candidate instanceof Class) {
             Class<?> raw = (Class<?>) candidate;
@@ -137,6 +133,18 @@ public class GenericTypeResolver {
             return resolveType(raw, target, typeVarMap);
         }
         return null;
+    }
+
+    private static void bindArguments(ParameterizedType type, Map<TypeVariable<?>, Type> context,
+                                      Map<TypeVariable<?>, Type> bindings) {
+        if (type.getOwnerType() instanceof ParameterizedType owner) {
+            bindArguments(owner, context, bindings);
+        }
+        TypeVariable<?>[] variables = ((Class<?>) type.getRawType()).getTypeParameters();
+        Type[] arguments = type.getActualTypeArguments();
+        for (int i = 0; i < variables.length; i++) {
+            bindings.put(variables[i], reifyType(arguments[i], context));
+        }
     }
 
     private static Type reifyType(Type type, Map<TypeVariable<?>, Type> typeVarMap) {
@@ -149,59 +157,83 @@ public class GenericTypeResolver {
             ParameterizedType pt = (ParameterizedType) type;
             Type raw = pt.getRawType();
             Type[] args = Arrays.stream(pt.getActualTypeArguments())
-                    .map(t -> resolveTypeVariable(t, typeVarMap, new HashSet<>(resolving)))
+                    .map(t -> reifyType(t, typeVarMap, new HashSet<>(resolving)))
                     .toArray(Type[]::new);
-            return new ParameterizedTypeImpl((Class<?>) raw, args, pt.getOwnerType());
-        } else if (type instanceof GenericArrayType) {
-            Type component = reifyType(((GenericArrayType) type).getGenericComponentType(), typeVarMap, resolving);
-            return Array.newInstance((Class<?>) erase(component), 0).getClass();
-        } else if (type instanceof TypeVariable<?>) {
-            return resolveTypeVariable(type, typeVarMap, resolving);
-        } else {
-            return type;
-        }
-    }
-
-    private static Type resolveTypeVariable(Type type, Map<TypeVariable<?>, Type> typeVarMap) {
-        return resolveTypeVariable(type, typeVarMap, new HashSet<>());
-    }
-
-    private static Type resolveTypeVariable(Type type, Map<TypeVariable<?>, Type> typeVarMap,
-                                            Set<TypeVariable<?>> resolving) {
-        if (type instanceof TypeVariable<?>) {
-            TypeVariable<?> variable = (TypeVariable<?>) type;
+            Type owner = pt.getOwnerType();
+            return new ParameterizedTypeImpl((Class<?>) raw, args, owner instanceof ParameterizedType
+                    ? reifyType(owner, typeVarMap, resolving) : owner);
+        } else if (type instanceof GenericArrayType array) {
+            Type component = reifyType(array.getGenericComponentType(), typeVarMap, resolving);
+            return component instanceof Class<?> c ? c.arrayType() : new ResolvedArray(component);
+        } else if (type instanceof WildcardType wildcard) {
+            Type[] lower = wildcard.getLowerBounds();
+            Type bound = lower.length == 0 ? wildcard.getUpperBounds()[0] : lower[0];
+            Type resolved = reifyType(bound, typeVarMap, resolving);
+            return resolved.equals(bound) ? wildcard : new ResolvedWildcard(resolved, lower.length != 0);
+        } else if (type instanceof TypeVariable<?> variable) {
             if (!resolving.add(variable)) {
                 return variable;
             }
             Type resolved = typeVarMap.get(type);
             if (resolved != null) {
-                return resolveTypeVariable(resolved, typeVarMap, resolving);
+                return reifyType(resolved, typeVarMap, resolving);
             } else {
                 // Use the bound or Object as fallback
                 Type[] bounds = variable.getBounds();
-                return bounds.length > 0 ? resolveTypeVariable(bounds[0], typeVarMap, resolving) : Object.class;
+                return bounds.length > 0 ? reifyType(bounds[0], typeVarMap, resolving) : Object.class;
             }
-        } else if (type instanceof ParameterizedType) {
-            return reifyType(type, typeVarMap, resolving);
-        } else if (type instanceof GenericArrayType) {
-            return reifyType(type, typeVarMap, resolving);
-        } else {
-            return type;
+        }
+        return type;
+    }
+
+    private record ResolvedArray(Type component) implements GenericArrayType {
+        @Override
+        public Type getGenericComponentType() {
+            return component;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof GenericArrayType array && component.equals(array.getGenericComponentType());
+        }
+
+        @Override
+        public int hashCode() {
+            return component.hashCode();
+        }
+
+        @Override
+        public String toString() {
+            return component.getTypeName() + "[]";
         }
     }
 
-    private static Type erase(Type type) {
-        if (type instanceof Class<?>) {
-            return type;
-        } else if (type instanceof ParameterizedType) {
-            return ((ParameterizedType) type).getRawType();
-        } else if (type instanceof GenericArrayType) {
-            return Array.newInstance((Class<?>) erase(((GenericArrayType) type).getGenericComponentType()), 0)
-                    .getClass();
-        } else if (type instanceof TypeVariable<?>) {
-            return Object.class;
-        } else {
-            throw new IllegalArgumentException("Cannot erase type: " + type);
+    private record ResolvedWildcard(Type bound, boolean lower) implements WildcardType {
+        @Override
+        public Type[] getUpperBounds() {
+            return new Type[]{lower ? Object.class : bound};
+        }
+
+        @Override
+        public Type[] getLowerBounds() {
+            return lower ? new Type[]{bound} : new Type[0];
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof WildcardType wildcard
+                   && Arrays.equals(getLowerBounds(), wildcard.getLowerBounds())
+                   && Arrays.equals(getUpperBounds(), wildcard.getUpperBounds());
+        }
+
+        @Override
+        public int hashCode() {
+            return Arrays.hashCode(getLowerBounds()) ^ Arrays.hashCode(getUpperBounds());
+        }
+
+        @Override
+        public String toString() {
+            return ParameterizedTypeImpl.typeName(this);
         }
     }
 

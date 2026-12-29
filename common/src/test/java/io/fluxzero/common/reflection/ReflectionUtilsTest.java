@@ -336,6 +336,22 @@ class ReflectionUtilsTest {
 
         static class MappedCollection<Tag, Element> extends java.util.ArrayList<Element> {}
 
+        interface History<T> extends java.util.function.Supplier<Map<? super T, List<? extends T[]>[]>> {}
+
+        abstract static class Names implements History<String> {
+            java.util.function.Supplier<Map<? super String, List<? extends String[]>[]>> expected;
+        }
+
+        @Test
+        void preservesWildcardBoundsAndGenericArrayComponentsAcrossInterfaces() throws Exception {
+            Type expected = Names.class.getDeclaredField("expected").getGenericType();
+            Type resolved = ReflectionUtils.getGenericType(Names.class, java.util.function.Supplier.class);
+            assertEquals(expected, resolved);
+            assertEquals(resolved, expected);
+            assertEquals(expected.hashCode(), resolved.hashCode());
+            assertEquals(expected.getTypeName(), resolved.getTypeName());
+        }
+
         @Test
         void createsParameterizedTypes() {
             ParameterizedType type = GenericTypeResolver.parameterize(Map.class, String.class, Integer.class);
