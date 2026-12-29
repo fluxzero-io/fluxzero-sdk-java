@@ -45,6 +45,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import static io.fluxzero.common.ObjectUtils.asStream;
@@ -88,6 +89,7 @@ public final class ModelReducer {
     private final Map<Class<?>, List<MutationPlan.CompiledHandler>> memberInterceptors;
     private final List<Class<?>> boundReceiverTypes;
     private final EntityMetadata.HandlerMethod unsupportedApply;
+    private final List<MutationPlan.UnusableHandler> unusableMemberApplies;
 
     ModelReducer(
             MutationPlan.HandlerPlan handlers,
@@ -113,11 +115,17 @@ public final class ModelReducer {
         this.dynamicMembers = embedded.stream().anyMatch(EmbeddedModelPlan::dynamic);
         this.memberDependencies = embedded.stream().anyMatch(EmbeddedModelPlan::lateDependencies);
         Map<Class<?>, List<MutationPlan.CompiledHandler>> memberInterceptors = new LinkedHashMap<>();
+        List<MutationPlan.UnusableHandler> unusableMemberApplies = new ArrayList<>();
         for (EmbeddedModelPlan plan : embedded) {
             List<EntityMetadata.HandlerMethod> methods = plan.methods().stream()
                     .filter(method -> method.kind() == EntityMetadata.HandlerKind.INTERCEPT_APPLY).toList();
-            if (!methods.isEmpty()) { memberInterceptors.put(plan.rootType(), compiler.compileHandlers(methods).all()); }
+            if (!methods.isEmpty()) { memberInterceptors.put(plan.rootType(), compiler.compileHandlers(
+                    methods, EmbeddedModelPlan.possibleTypes(plan.rootType())).all()); }
+            plan.methods().stream().filter(method -> method.kind() == EntityMetadata.HandlerKind.APPLY)
+                    .map(method -> compiler.unusable(method, EmbeddedModelPlan.possibleTypes(plan.rootType())))
+                    .filter(Objects::nonNull).forEach(unusableMemberApplies::add);
         }
+        this.unusableMemberApplies = List.copyOf(unusableMemberApplies);
         this.memberInterceptors = Map.copyOf(memberInterceptors);
         this.handlers = Objects.requireNonNull(handlers, "handlers");
         this.boundReceiverTypes = handlers.all().stream()
@@ -640,6 +648,7 @@ public final class ModelReducer {
     private Map<String, AppliedValue> applyEmbedded(DeserializingMessage message, CommitAttempt context, CommitAttempt before,
                                                    Set<String> applyReads, DependencyLoader loader) {
         if (embedded.isEmpty()) { return null; }
+        unusableMemberApplies.forEach(method -> method.canHandle(message));
         Map<String, AppliedValue> result = new LinkedHashMap<>();
         Set<String> previous = context.collectReads(applyReads);
         try {
@@ -809,25 +818,43 @@ public final class ModelReducer {
                                                       DeserializingMessage message, CommitAttempt context) {
         EntityMetadata.HandlerMethod handler = compiled.method();
         ModelPipeline.ExplicitModelTarget explicit = ModelPipeline.ExplicitModelTarget.of(message);
-        if (explicit != null && !MutationPlan.acceptsExplicitTarget(handler, explicit.modelType())) {
-            return null;
+        if (explicit != null && isForOtherType(handler, explicit.modelType())) {
+            return compiled.compatibilityMatcher().canHandle(message)
+                    ? new IncompatibleApply(explicit.modelId(), true, true, explicit.modelType()) : null;
         }
+        if (explicit != null && !MutationPlan.acceptsExplicitTarget(handler, explicit.modelType())) { return null; }
         MutationPlan.ApplyCompatibility compatibility = compiled.compatibility();
-        Entity<?> incompatible = null;
-        if (handler.receiverModelType() != null) {
-            Entity<?> target = context.resolve(handler.receiverModelType(), null);
-            if (target != null && target.isEmpty()) {
-                incompatible = target;
-            } else if (target != null && !handler.receiverModelType().isInstance(target.get())
-                       && compiled.compatibilityMatcher().canHandle(message)) {
-                return new IncompatibleApply(target.id().toString(), true, true, target.get().getClass());
-            }
+        Entity<?> incompatible = handler.receiverModelType() == null ? null
+                : unsuitable(context.resolve(handler.receiverModelType(), null), handler.receiverModelType());
+        for (EntityMetadata.ModelParameter parameter : handler.modelParameters()) {
+            if (incompatible != null) { break; }
+            if (parameter.collectionWrapped()) { continue; }
+            Entity<?> target = unsuitable(
+                    context.resolve(parameter.modelType(), parameter.associationProperty()), parameter.modelType());
+            if (target != null && (target.isPresent() || compatibility.required().contains(parameter))) { incompatible = target; }
         }
-        if (incompatible == null) { incompatible = missingModel(compatibility, context); }
         if (incompatible == null || !compiled.compatibilityMatcher().canHandle(message)) {
             return null;
         }
-        return new IncompatibleApply(incompatible.id().toString(), false, compatibility.check());
+        return incompatible.isEmpty() ? new IncompatibleApply(incompatible.id().toString(), false, compatibility.check())
+                : new IncompatibleApply(incompatible.id().toString(), true, true, incompatible.get().getClass());
+    }
+
+    /** Returns the Model if it does not exist, or has another type than this one. */
+    private static Entity<?> unsuitable(Entity<?> target, Class<?> type) {
+        return target == null || type.isInstance(target.get()) ? null : target;
+    }
+
+    /** Whether the apply gets or returns only other types of this Model than the given one, such as another record. */
+    private static boolean isForOtherType(EntityMetadata.HandlerMethod apply, Class<?> modelType) {
+        Class<?> widest = EntityMetadata.widestModelType(modelType);
+        Stream<Class<?>> inputs = Stream.concat(Stream.ofNullable(apply.receiverModelType()),
+                                                apply.modelParameters().stream().map(EntityMetadata.ModelParameter::modelType));
+        return Stream.of(inputs, apply.targetModelTypes().stream()).anyMatch(types -> {
+            List<Class<?>> sameModel = types.<Class<?>>map(type -> type)
+                    .filter(type -> EntityMetadata.widestModelType(type) == widest).toList();
+            return !sameModel.isEmpty() && sameModel.stream().noneMatch(type -> EntityMetadata.compatibleTypes(type, modelType));
+        });
     }
 
     /** Returns the first Model that an apply needs and that does not exist. */
@@ -1189,17 +1216,21 @@ public final class ModelReducer {
     /** Refuses an update that was made through a Graph, but only changes Models of other types than that Graph has. */
     private void requireChangesOfTarget(DeserializingMessage message) {
         ModelPipeline.ExplicitModelTarget target = ModelPipeline.ExplicitModelTarget.of(message);
-        if (target == null || !onlyChangesOthersThan(target.modelType())) { return; }
+        if (target == null || !onlyChangesOthersThan(target.modelType(), EmbeddedModelPlan::applies)) { return; }
         String changed = applyMethods().stream().flatMap(apply -> apply.targetModelTypes().stream()).map(Class::getSimpleName)
                 .distinct().collect(java.util.stream.Collectors.joining(", "));
         throw target.unchanged(message.getPayloadClass(), changed.isEmpty() ? "other Models" : changed);
     }
 
-    /** Whether the update changes Models, but none of the given type. */
+    /** Whether the update, or one that it is replaced by, changes Models, but none of the given type. */
     boolean onlyChangesOthersThan(Class<?> modelType) {
+        return onlyChangesOthersThan(modelType, EmbeddedModelPlan::writes);
+    }
+
+    private boolean onlyChangesOthersThan(Class<?> modelType, Predicate<EmbeddedModelPlan> changesMember) {
         return !applyMethods().isEmpty()
                && applyMethods().stream().noneMatch(apply -> MutationPlan.acceptsExplicitTarget(apply, modelType))
-               && embedded.stream().noneMatch(plan -> plan.writes()
+               && embedded.stream().noneMatch(plan -> changesMember.test(plan)
                        && EntityMetadata.compatibleTypes(plan.rootType(), modelType));
     }
 
@@ -1985,7 +2016,7 @@ public final class ModelReducer {
                     steps.add(new CommitAttempt.Step(current.message(), List.of(), -1, context.aliasReplayBindings()));
                     continue;
                 }
-                if (changes) { resolved.reducer().requireChangesOfTarget(applied); }
+                resolved.reducer().requireChangesOfTarget(applied);
                 SubstepRules rules = null;
                 if (rulesApply) {
                     rules = substepRules(attempt, steps.size(), applied, context, resolved.reducer(), resolver,

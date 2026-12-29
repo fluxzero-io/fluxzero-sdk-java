@@ -971,8 +971,13 @@ final class ModelPipeline {
         Retry retry = effectiveConflictPolicy == ModelConflictPolicy.ACCEPT
                 ? Retry.accepting((result, current) -> {
                     try {
-                        return CompletableFuture.completedFuture(requireReplay(
-                                rebase(entry, message, current, result.getRebaseStateIndex(), migration)));
+                        CommitAttempt rebased = rebase(
+                                entry, message, current, result.getRebaseStateIndex(), migration);
+                        if (!rebased.createsSameModelsAs(current)) {
+                            // Another application created the same Model, which the original decision did not know.
+                            throw new ModelCommitConflictException(result);
+                        }
+                        return CompletableFuture.completedFuture(requireReplay(rebased));
                     } catch (Throwable failure) {
                         return CompletableFuture.failedFuture(failure);
                     }
@@ -1219,11 +1224,9 @@ final class ModelPipeline {
             if (change.metadata().parentReferences().isEmpty()) {
                 return;
             }
-            LinkedHashSet<String> before = parentIds(change, change.before());
-            LinkedHashSet<String> after = parentIds(change, change.after());
-            if (!before.equals(after)) {
-                before.forEach(parent -> markRelationshipWrite(accesses, namespace, parent));
-                after.forEach(parent -> markRelationshipWrite(accesses, namespace, parent));
+            if (!EntityMetadata.sameParents(change.before(), change.after())) {
+                markRelationshipWrites(accesses, namespace, change, change.before());
+                markRelationshipWrites(accesses, namespace, change, change.after());
             }
         });
         evaluation.cascadeRootIds().forEach(modelId -> accesses.add(
@@ -1231,19 +1234,12 @@ final class ModelPipeline {
         return accesses.build();
     }
 
-    private static LinkedHashSet<String> parentIds(Change change, Object value) {
-        LinkedHashSet<String> result = new LinkedHashSet<>();
-        change.metadata().parentRelationships(change.modelId(), value)
-                .forEach(relationship -> result.add(relationship.parentId()));
-        return result;
-    }
-
-    private static void markRelationshipWrite(
-            ModelCommitAdmission.Scope.Builder accesses,
-            String namespace,
-            String parentId) {
-        accesses.add(new ModelCommitAdmission.Key(namespace, parentId, false), true);
-        accesses.add(new ModelCommitAdmission.Key(namespace, parentId, true), true);
+    private static void markRelationshipWrites(
+            ModelCommitAdmission.Scope.Builder accesses, String namespace, Change change, Object value) {
+        change.metadata().parentRelationships(change.modelId(), value).forEach(relationship -> {
+            accesses.add(new ModelCommitAdmission.Key(namespace, relationship.parentId(), false), true);
+            accesses.add(new ModelCommitAdmission.Key(namespace, relationship.parentId(), true), true);
+        });
     }
 
     void close() {
@@ -2279,19 +2275,17 @@ final class ModelPipeline {
                                && !metadata.hasAliases() && metadata.parentReferences().isEmpty()
                                && (policy == ModelConflictPolicy.DEFAULT || policy == ModelConflictPolicy.RETRY);
                     });
-            // Only the parents of a changed Model matter to the repository, which selects ancestors.
-            Map<String, Object> stagedValues = values(staged);
             CommitAttempt loaded = deferred ? repository.loadDeferredDocumentContext(resolution)
                     : boundary == null && (requiresStorageBoundary || documentOnly) && !migration
-                    ? repository.loadCurrentContext(resolution, stagedValues, !durableOnly)
+                    ? repository.loadCurrentContext(resolution, staged, !durableOnly)
                     : advanceIncompleteDocumentBoundary
                     ? repository.loadRebaseContext(
-                            resolution, boundary, stagedValues, true, migration)
+                            resolution, boundary, staged, true, migration)
                     : migration
                             ? repository.loadContext(
-                                    resolution, boundary, stagedValues, true, true)
+                                    resolution, boundary, staged, true, true)
                             : repository.loadContext(
-                                    resolution, boundary, stagedValues, !durableOnly);
+                                    resolution, boundary, staged, !durableOnly);
             if (first == null) { first = loaded; }
             if (incompleteHistory == null) { incompleteHistory = loaded.incompleteHistory(); }
             if (durableOnly) { loaded.durableReadsOnly(); }
@@ -2317,13 +2311,6 @@ final class ModelPipeline {
                 aliasResolutions = Map.copyOf(combined);
             }
             return loaded;
-        }
-
-        private static Map<String, Object> values(Map<String, Entity<?>> entities) {
-            if (entities.isEmpty()) { return Map.of(); }
-            Map<String, Object> result = new LinkedHashMap<>();
-            entities.forEach((id, entity) -> result.put(id, entity.get()));
-            return result;
         }
 
         private void provisional(CommitAttempt context) {
@@ -2386,15 +2373,16 @@ final class ModelPipeline {
 
                 @Override
                 public boolean requiresBatchSegmentOrder() {
-                    /*
-                     * The generic tracker segment is deliberately coarse and may collide for unrelated models. Exact
-                     * read-set coordination in the shared model batch scope owns automatic model ordering.
-                     */
-                    return false;
+                    // The generic tracker segment is deliberately coarse and may collide for unrelated Models. The batch
+                    // scope orders commits by the Models that they read, but these are only certain if the message
+                    // itself identifies them.
+                    return !ModelBatchScope.coordinates(commitPolicy) || !identifiesItsModel(message);
                 }
 
                 @Override
                 public Registration prepareAsyncInvocation() {
+                    // Any other commit finishes with its handler.
+                    if (!ModelBatchScope.coordinates(commitPolicy)) { return null; }
                     return preparedEntry = ModelBatchScope.registerAsync(
                             ModelPipeline.this, message, commitPolicy, batchLifecycle);
                 }
@@ -2451,6 +2439,17 @@ final class ModelPipeline {
                 || definition.reducer().requiresCascadeStorageBoundary(message, type, assertOnly)) { return true; }
         }
         return false;
+    }
+
+    /** Whether an update changes one Model that the message identifies, and depends on nothing that is found on the way. */
+    private boolean identifiesItsModel(DeserializingMessage message) {
+        MutationPlan definition = definitionFor(message.getPayloadClass());
+        if (!definition.targets().isDirectSingleTarget() || definition.reducer().requiresStorageBoundary()) {
+            return false;
+        }
+        MutationPlan.ResolvedModel target = definition.targets().resolveSingle(message);
+        return target != null && Modifier.isFinal(target.modelType().getModifiers())
+               && !EntityMetadata.validate(target.modelType()).hasAliases();
     }
 
     private PrefetchSlot prefetch(DeserializingMessage message) {
@@ -2522,7 +2521,7 @@ final class ModelPipeline {
             List<EntityMetadata.ParentRelationship> parents = value == null ? List.of()
                     : EntityMetadata.validate(value.getClass())
                             .parentRelationships(modelId, value);
-            relationships.add(new StagedRelationships(modelId, parents));
+            relationships.add(new StagedRelationships(modelId, RelationshipChange.of(entity), parents));
         });
         return new AncestorPlanKey(resolution, List.copyOf(relationships));
     }
@@ -2534,6 +2533,7 @@ final class ModelPipeline {
 
     private record StagedRelationships(
             String modelId,
+            RelationshipChange change,
             List<EntityMetadata.ParentRelationship> parents) {
     }
 }

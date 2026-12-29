@@ -35,6 +35,7 @@ import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.tracking.handling.Association;
 import io.fluxzero.sdk.web.ApiDoc;
+import jakarta.annotation.Nullable;
 
 import java.lang.reflect.AccessibleObject;
 import java.lang.reflect.Constructor;
@@ -54,6 +55,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -153,6 +155,15 @@ public final class EntityMetadata {
         for (Class<?> parent = type.getSuperclass(); parent != null; parent = parent.getSuperclass()) { types.add(parent); }
         types.addAll(ReflectionUtils.getAllInterfaces(type));
         return types.stream().filter(candidate -> candidate == type || of(candidate).isModel()).toList();
+    }
+
+    /** Returns the given type and, if it is sealed, each of its subtypes, supertypes first. */
+    static Set<Class<?>> permittedTypes(Class<?> type) {
+        Set<Class<?>> result = new LinkedHashSet<>(List.of(type));
+        if (type.isSealed()) {
+            for (Class<?> subtype : type.getPermittedSubclasses()) { result.addAll(permittedTypes(subtype)); }
+        }
+        return result;
     }
 
     /**
@@ -477,7 +488,7 @@ public final class EntityMetadata {
 
     private String nestedRepositoryId(Object functionalId) {
         if (entityId == null || !Id.class.isAssignableFrom(entityId.type())
-            || entityId.type().isInstance(functionalId)) {
+            || entityId.type().isInstance(functionalId) || Modifier.isAbstract(entityId.type().getModifiers())) {
             return functionalId.toString();
         }
         String value = functionalId instanceof Id<?> id ? id.getFunctionalId() : functionalId.toString();
@@ -538,6 +549,30 @@ public final class EntityMetadata {
     /** Returns parent declarations that enable one or more SDK validation shorthands. */
     List<ParentReference> constrainedParentReferences() {
         return constrainedParentReferences;
+    }
+
+    /**
+     * Whether a Model with one of these values has the same parents as with the other one. Only if not, a commit stores
+     * the parents of the new value.
+     */
+    public static boolean sameParents(Object before, Object after) {
+        if (before == null || after == null) { return before == after; }
+        List<ParentReference> references = of(before.getClass()).parentReferences;
+        if (before.getClass() != after.getClass() && !references.equals(of(after.getClass()).parentReferences)) {
+            return false;
+        }
+        for (ParentReference reference : references) {
+            Iterator<?> previous = reference.readIds(before).iterator(), next = reference.readIds(after).iterator();
+            while (previous.hasNext() && next.hasNext()) {
+                Object first = previous.next(), second = next.next();
+                if (!Objects.equals(reference.repositoryId(first), reference.repositoryId(second))
+                    || !Objects.equals(reference.parentModelType(first), reference.parentModelType(second))) {
+                    return false;
+                }
+            }
+            if (previous.hasNext() || next.hasNext()) { return false; }
+        }
+        return true;
     }
 
     /**
@@ -786,6 +821,24 @@ public final class EntityMetadata {
                             ModelNames.name(modelType, modelNamePrefix), metadata.revision());
                 })
                 .toList();
+    }
+
+    /**
+     * Whether a Model of this type can have an ancestor of the given type, reached through the given path in that
+     * ancestor unless it is null. This follows from the declared parents. A type that leaves its parents to its
+     * subtypes can have any ancestor.
+     */
+    public static boolean mayHaveAncestor(Class<?> type, Class<?> ancestorType, @Nullable String path) {
+        return mayHaveAncestor(type, ancestorType, path, new java.util.HashSet<>());
+    }
+
+    private static boolean mayHaveAncestor(Class<?> type, Class<?> ancestorType, String path, Set<Class<?>> visited) {
+        if (!visited.add(type)) { return false; }
+        return java.lang.reflect.Modifier.isAbstract(type.getModifiers()) || Object.class.equals(type)
+               || of(type).parentReferences().stream().anyMatch(reference -> reference.parentModelTypes().isEmpty()
+                || reference.parentModelTypes().stream().anyMatch(parent ->
+                        (path == null || path.equals(reference.pathInParent())) && compatibleTypes(parent, ancestorType)
+                        || mayHaveAncestor(parent, ancestorType, path, visited)));
     }
 
     /** Returns every materialized projection root reachable through this model's typed parent relationships. */
@@ -1235,6 +1288,10 @@ public final class EntityMetadata {
         if (isModelType(resultType)) {
             return new ApplyResult(
                     List.of(resultType), false, false);
+        }
+        if (model != null && !Object.class.equals(resultType) && resultType.isAssignableFrom(type)) {
+            // A Model that is updated by a method it shares with other types, which returns the shared type.
+            return new ApplyResult(List.of(type), false, false);
         }
         if (Graph.class.isAssignableFrom(resultType)) {
             return graphApplyResult(result);

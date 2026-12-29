@@ -440,6 +440,68 @@ class ModelDeadlineTest {
                 .expectOnlyActiveScheduledCommands();
     }
 
+    /** The deletion of the parent carries nothing about its children, and nothing in the commit reads them. */
+    @ParameterizedTest
+    @CsvSource({"false, false", "false, true", "true, false", "true, true"})
+    void deletionOfAParentCancelsTheDeadlinesOfItsChildren(boolean async, boolean contextual) {
+        Class<?> child = contextual ? Entry.class : Task.class;
+        (async ? TestFixture.createAsync(Group.class, child) : TestFixture.create(Group.class, child))
+                .atFixedTime(START)
+                .givenCommands(new CreateGroup("group"), contextual
+                        ? new PutEntry("child", "group", 1) : new PutTask("child", "group"))
+                .whenCommand(new DeleteGroup("group"))
+                .expectSuccessfulResult().expectNoErrors().expectNoSchedules()
+                .expectThat(fc -> assertNull(Fluxzero.loadModel("child", child).get()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void deletionOfAParentKeepsADeadlineOfItsChildThatOutlivesIt(boolean async) {
+        (async ? TestFixture.createAsync(Group.class, Notice.class, new Reminders())
+                : TestFixture.create(Group.class, Notice.class, new Reminders()))
+                .atFixedTime(START)
+                .givenCommands(new CreateGroup("group"), new PutNotice("notice", "group"), new DeleteGroup("group"))
+                .whenTimeAdvancesTo(DUE)
+                .expectEvents("reminded").expectNoErrors().expectNoSchedules();
+    }
+
+    @Model(searchable = false)
+    record Notice(@EntityId String noticeId, @Parent(Group.class) String groupId) {
+        @Deadline(command = false, cancelOnDeletion = false)
+        Schedule reminder() {
+            return new Schedule("remind", DUE);
+        }
+    }
+
+    record PutNotice(String noticeId, String groupId) {
+        @Apply
+        Notice apply() {
+            return new Notice(noticeId, groupId);
+        }
+    }
+
+    @Model(searchable = false)
+    record Task(@EntityId String taskId, @Parent(Group.class) String groupId) {
+        @Deadline
+        Schedule expiry() {
+            return new Schedule("task expired", DUE);
+        }
+    }
+
+    record PutTask(String taskId, String groupId) {
+        @Apply
+        Task apply() {
+            return new Task(taskId, groupId);
+        }
+    }
+
+    record DeleteGroup(String groupId) {
+        @Apply
+        Group apply(Group group) {
+            return null;
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void firesThroughExistingCommandScheduler(boolean async) {

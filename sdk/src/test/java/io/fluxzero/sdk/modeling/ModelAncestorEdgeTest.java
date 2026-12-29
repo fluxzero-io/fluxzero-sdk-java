@@ -633,7 +633,7 @@ class ModelAncestorEdgeTest {
 
     private static void assertNoAncestor(Runnable task) {
         Throwable failure = assertThrows(Throwable.class, task::run);
-        assertTrue(hasCause(failure, "No reachable ancestor"), () -> "Unexpected failure: " + failure);
+        assertTrue(hasCause(failure, "Not found."), () -> "Unexpected failure: " + failure);
     }
 
     private static boolean hasCause(Throwable failure, String message) {

@@ -54,6 +54,22 @@ class ModelReadBoundaryTest {
                 Metadata.of(ModelEventMetadata.CASCADE_SUBSTEPS, "4")));
     }
 
+    /** Such changes precede or follow the event; its handlers see the state after the last of them. */
+    @Test
+    void anEventCanReportChangesOfOtherSubsteps() {
+        Metadata boundary = Metadata.of(ModelEventMetadata.COMMIT_ID, "graphs", ModelEventMetadata.SUBSTEP, 3);
+        assertEquals(List.of(3), ModelEventMetadata.changeSubsteps(boundary));
+        Metadata reporting = boundary.with(ModelEventMetadata.CHANGE_SUBSTEPS, "0,2,5");
+        assertEquals(List.of(0, 2, 3, 5), ModelEventMetadata.changeSubsteps(reporting));
+        assertEquals(ModelReadBoundary.commit("graphs", 3), ModelEventMetadata.readBoundary(reporting));
+        assertEquals(ModelReadBoundary.commit("graphs", 5),
+                     ModelEventMetadata.readBoundary(reporting, MessageType.EVENT, 42L));
+        for (String invalid : List.of("", "3", "2,2", "2,1", "-1", "2,", "other")) {
+            assertThrows(IllegalArgumentException.class, () -> ModelEventMetadata.changeSubsteps(
+                    boundary.with(ModelEventMetadata.CHANGE_SUBSTEPS, invalid)), invalid);
+        }
+    }
+
     @Test
     void readsOneValidatedCommitBoundaryFromEventMetadata() {
         assertEquals(

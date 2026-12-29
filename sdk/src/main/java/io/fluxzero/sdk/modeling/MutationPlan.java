@@ -20,6 +20,8 @@ import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.common.api.modeling.ModelConflictPolicy;
 import io.fluxzero.common.handling.HandlerConfiguration;
 import io.fluxzero.common.handling.HandlerMatcher;
+import io.fluxzero.common.handling.PreparedParameterResolver;
+import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.common.handling.ParameterResolver;
 import io.fluxzero.common.reflection.MemberInvoker;
 import io.fluxzero.common.reflection.ReflectionUtils;
@@ -27,6 +29,8 @@ import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
+import io.fluxzero.sdk.tracking.handling.PayloadParameterResolver;
+import io.fluxzero.sdk.web.WebPayloadParameterResolver;
 import io.fluxzero.sdk.tracking.handling.TimestampParameterResolver;
 import io.fluxzero.sdk.tracking.handling.TriggerParameterResolver;
 import io.fluxzero.sdk.tracking.handling.authentication.SenderIdParameterResolver;
@@ -240,10 +244,16 @@ public final class MutationPlan {
         }
 
         HandlerPlan compileHandlers(Collection<EntityMetadata.HandlerMethod> selectedHandlers) {
+            return compileHandlers(selectedHandlers, null);
+        }
+
+        /** @param entityTypes the types of the Models and members that take part, or {@code null} if not all are known */
+        HandlerPlan compileHandlers(Collection<EntityMetadata.HandlerMethod> selectedHandlers,
+                                    Collection<Class<?>> entityTypes) {
             @SuppressWarnings("unchecked")
             List<EntityMetadata.HandlerMethod> handlers = selectedHandlers instanceof List<?> list
                     ? (List<EntityMetadata.HandlerMethod>) list : List.copyOf(selectedHandlers);
-            return new HandlerPlan(handlers, this);
+            return new HandlerPlan(handlers, this, entityTypes);
         }
 
         ModelReducer compileReducer(
@@ -284,7 +294,9 @@ public final class MutationPlan {
                                                                             || !elementPlan(type, payloadType).empty())));
             DirectSingleTargetApply direct = !elements && embedded.isEmpty() && handlers.size() == 1 && fields.isEmpty()
                     ? directSingleTargetApply(handlers.getFirst(), payloadType) : null;
-            return new ModelReducer(compileHandlers(handlers), direct, fields, this, embedded, elements);
+            Set<Class<?>> entityTypes = new LinkedHashSet<>(modelTypes);
+            embedded.forEach(plan -> entityTypes.addAll(EmbeddedModelPlan.possibleTypes(plan.rootType())));
+            return new ModelReducer(compileHandlers(handlers, entityTypes), direct, fields, this, embedded, elements);
         }
 
         AssertionPlan assertions(Class<?> type) {
@@ -342,8 +354,73 @@ public final class MutationPlan {
         }
 
         private HandlerMatcher<Object, DeserializingMessage> compileMatcher(
-                EntityMetadata.HandlerMethod handler) {
-            return compileMatcher(handler, parameterResolvers);
+                EntityMetadata.HandlerMethod handler, Collection<Class<?>> entityTypes) {
+            UnusableHandler unusable = unusable(handler, entityTypes);
+            return unusable == null ? compileMatcher(handler, parameterResolvers) : unusable;
+        }
+
+        /** Returns why the method can never be called, or {@code null} if that is possible for some update. */
+        UnusableHandler unusable(EntityMetadata.HandlerMethod handler, Collection<Class<?>> entityTypes) {
+            Executable executable = handler.executable();
+            Set<Parameter> models = EntityMetadata.modelParameters(executable).parameters().keySet();
+            // Without the types that take part, the method can also belong to a value in the update or in a Model.
+            boolean ofUpdate = !handler.modelHandler() && entityTypes != null && entityTypes.stream().noneMatch(
+                    type -> executable.getDeclaringClass().isAssignableFrom(type));
+            // Only the update itself can be the value of these parameters, so it needs to have all of these types.
+            List<Class<?>> updateTypes = new ArrayList<>();
+            if (ofUpdate) { updateTypes.add(executable.getDeclaringClass()); }
+            for (Parameter parameter : executable.getParameters()) {
+                Class<?> type = parameter.getType();
+                if (models.contains(parameter) || supplies(parameter, handler, entityTypes)) { continue; }
+                if (updateTypes.stream().anyMatch(other -> !canBeBoth(type, other))) {
+                    return new UnusableHandler(handler, parameter, List.copyOf(updateTypes),
+                                               compileMatcher(handler, parameterResolvers));
+                }
+                updateTypes.add(type);
+            }
+            return null;
+        }
+
+        /** Whether the parameter can have another value than the update. */
+        private boolean supplies(Parameter parameter, EntityMetadata.HandlerMethod handler,
+                                 Collection<Class<?>> entityTypes) {
+            Class<?> type = parameter.getType();
+            // A method of the update can also be for a legacy aggregate, of which the types are not known here.
+            boolean unknownEntities = entityTypes == null || entityTypes.contains(Object.class) || !handler.modelHandler();
+            if (Entity.class.isAssignableFrom(type) || unknownEntities && canBeEntity(type) || entityTypes != null
+                    && entityTypes.stream().anyMatch(entity -> entity != Object.class && canBeBoth(entity, type))) {
+                return true;
+            }
+            Executable executable = parameter.getDeclaringExecutable();
+            Annotation annotation = ReflectionUtils.getAnnotation(executable, annotationType(handler.kind())).orElse(null);
+            return parameterResolvers.stream()
+                    .filter(resolver -> resolver.getClass() != EntityParameterResolver.class
+                                        && resolver.getClass() != PayloadParameterResolver.class
+                                        && resolver.getClass() != WebPayloadParameterResolver.class)
+                    .anyMatch(resolver -> resolver.mayApply(executable, executable.getDeclaringClass())
+                                          && resolver.mayApply(parameter, annotation, executable.getDeclaringClass())
+                                          && (resolves(resolver, parameter, annotation)
+                                              || resolver instanceof PreparedParameterResolver<?>));
+        }
+
+        /** Whether the resolver knows this parameter. One that says itself what it matches can fail for others. */
+        private static boolean resolves(ParameterResolver<? super DeserializingMessage> resolver, Parameter parameter,
+                                        Annotation annotation) {
+            try {
+                return resolver.resolve(parameter, annotation) != null;
+            } catch (RuntimeException unknownParameter) {
+                return false;
+            }
+        }
+
+        private static boolean canBeEntity(Class<?> type) {
+            return !type.isPrimitive() && !type.isArray() && !type.getName().startsWith("java.");
+        }
+
+        private static boolean canBeBoth(Class<?> left, Class<?> right) {
+            return EntityMetadata.compatibleTypes(left, right)
+                   || left.isInterface() && !Modifier.isFinal(right.getModifiers())
+                   || right.isInterface() && !Modifier.isFinal(left.getModifiers());
         }
 
         private HandlerMatcher<Object, DeserializingMessage> compileCompatibilityMatcher(
@@ -548,7 +625,7 @@ public final class MutationPlan {
                     || type == TimestampParameterResolver.class) { return true; }
                 if (type != EntityParameterResolver.class
                     && resolver.mayApply(parameter, apply, parameter.getDeclaringExecutable().getDeclaringClass())
-                    && resolver.resolve(parameter, apply) != null) { return false; }
+                    && resolves(resolver, parameter, apply)) { return false; }
             }
             return true;
         }
@@ -642,11 +719,12 @@ public final class MutationPlan {
         static final HandlerPlan EMPTY = new HandlerPlan(
                 List.of(), HandlerPhase.EMPTY, HandlerPhase.EMPTY);
 
-        private HandlerPlan(List<EntityMetadata.HandlerMethod> handlers, Compiler compiler) {
+        private HandlerPlan(List<EntityMetadata.HandlerMethod> handlers, Compiler compiler,
+                            Collection<Class<?>> entityTypes) {
             this(handlers.stream().map(handler -> {
                 validateApplyResult(handler);
                 return new CompiledHandler(
-                        handler, compiler.compileMatcher(handler),
+                        handler, compiler.compileMatcher(handler, entityTypes),
                         EffectOverrides.of(handler.executable()),
                         handler.kind() == EntityMetadata.HandlerKind.APPLY
                                 ? compiler.compileCompatibilityMatcher(handler) : null,
@@ -669,6 +747,45 @@ public final class MutationPlan {
         CompiledHandler singleApply() {
             return payload.applies().isEmpty()
                     ? model.applies().getFirst() : payload.applies().getFirst();
+        }
+    }
+
+    /**
+     * A method that no update can call, as nothing supplies one of its parameters. An update that such a method was
+     * written for is refused, as it would otherwise be accepted without its rule or change.
+     *
+     * @param updateTypes the types that the update already has to have, which the parameter does not fit
+     */
+    record UnusableHandler(EntityMetadata.HandlerMethod method, Parameter parameter, List<Class<?>> updateTypes,
+                           HandlerMatcher<Object, DeserializingMessage> matcher)
+            implements HandlerMatcher<Object, DeserializingMessage> {
+        private static final io.fluxzero.sdk.tracking.handling.PayloadFilter FILTER =
+                new io.fluxzero.sdk.tracking.handling.PayloadFilter();
+
+        @Override
+        public boolean canHandle(DeserializingMessage message) {
+            if (matcher.canHandle(message)) { return true; }
+            Class<?> payloadType = message.getPayloadClass();
+            // Stored events were accepted without this method.
+            if (!Entity.isLoading() && updateTypes.stream().allMatch(type -> type.isAssignableFrom(payloadType))
+                && FILTER.test(message, method.executable(), Compiler.annotationType(method.kind()),
+                               method.executable().getDeclaringClass())) {
+                throw new IllegalStateException(
+                        "Invalid @%s method %s: nothing can supply its parameter of type %s".formatted(
+                                Compiler.annotationType(method.kind()).getSimpleName(),
+                                method.executable().toGenericString(), parameter.getType().getName()));
+            }
+            return false;
+        }
+
+        @Override
+        public Stream<Executable> matchingMethods(DeserializingMessage message) {
+            return canHandle(message) ? matcher.matchingMethods(message) : Stream.empty();
+        }
+
+        @Override
+        public Optional<HandlerInvoker> getInvoker(Object target, DeserializingMessage message) {
+            return canHandle(message) ? matcher.getInvoker(target, message) : Optional.empty();
         }
     }
 
@@ -1009,7 +1126,8 @@ public final class MutationPlan {
                 ancestors.add(new AncestorDependency(
                         parameter.modelType(), parameter.associationProperty(),
                         plan.executable().toGenericString(),
-                        !ReflectionUtils.isNullable(parameter.parameter()), Access.READ_ONLY,
+                        // A handler of a message decides for itself what it does without the ancestor.
+                        scope != null && !ReflectionUtils.isNullable(parameter.parameter()), Access.READ_ONLY,
                         ReflectionUtils.getMethodAnnotation(plan.executable(), AssertLegal.class).isPresent(), null));
             } else if (direct.modelId() != null) {
                 String source = parameter.associationProperty() == null
@@ -1291,8 +1409,7 @@ public final class MutationPlan {
         private List<Class<?>> typesOf(Class<?> type, Collection<Class<?>> known) {
             Class<?> widest = EntityMetadata.widestModelType(type);
             if (Modifier.isFinal(widest.getModifiers())) { return List.of(widest); }
-            Set<Class<?>> result = new LinkedHashSet<>();
-            addPermitted(widest, result);
+            Set<Class<?>> result = EntityMetadata.permittedTypes(widest);
             // The subtypes of a type that is not sealed are found through the index of all Models.
             boolean open = result.stream().anyMatch(candidate -> !candidate.isSealed()
                                                                  && !Modifier.isFinal(candidate.getModifiers()));
@@ -1301,12 +1418,6 @@ public final class MutationPlan {
                     .filter(widest::isAssignableFrom).forEach(result::add);
             return result.stream().sorted(Comparator.comparingInt(
                     candidate -> EntityMetadata.modelTypes(candidate).size())).toList();
-        }
-
-        private static void addPermitted(Class<?> type, Set<Class<?>> result) {
-            if (result.add(type) && type.isSealed()) {
-                for (Class<?> subtype : type.getPermittedSubclasses()) { addPermitted(subtype, result); }
-            }
         }
 
         /** Whether invoking a method on a supertype already invokes the method that the subtype inherits or overrides. */
@@ -1546,25 +1657,24 @@ public final class MutationPlan {
                     .forEach(type -> slots.add(new Slot(type, payload.required(type, "@AssertLegal fields"),
                                                        false, Access.READ_ONLY, null, true, false, null)));
         }
-        joinReceivers(slots);
+        joinTypes(slots);
         List<EntityMetadata.HandlerMethod> immutableHandlers = List.copyOf(handlers);
         return new TargetPlan(
                 payload, null, List.copyOf(slots), List.copyOf(deferred), List.copyOf(ancestors),
                 List.copyOf(handlerMethods),
-                ancestors.stream().noneMatch(ancestor -> ancestor.dependency().access().writes())
-                        ? null : memoize(() -> ancestorSelectionRoots(payload, immutableHandlers, slots, ancestors)));
+                ancestors.isEmpty() ? null : memoize(() -> ancestorSelectionRoots(payload, immutableHandlers, slots, ancestors)));
     }
 
     /**
-     * Gives the receivers with the same ID that are types of one Model a type in common. That is the type that has all
+     * Gives the types with the same ID that are types of one Model a type in common. That is the type that has all
      * applies, as a Model of another type cannot be changed. Rules and interceptors only run for the types that have them.
      */
-    private static void joinReceivers(List<Slot> slots) {
+    private static void joinTypes(List<Slot> slots) {
         for (Slot slot : slots) {
-            if (!slot.receiver) { continue; }
+            if (!slot.updates() && !(slot.receiver && !slot.replacesType())) { continue; }
             Class<?> widest = EntityMetadata.widestModelType(slot.requestedType);
             if (widest == slot.requestedType && Modifier.isFinal(widest.getModifiers())) { continue; }
-            slot.join(slots.stream().filter(other -> other.receiver && other.access.writes()
+            slot.join(slots.stream().filter(other -> other.updates()
                                                      && other.property.equals(slot.property)
                                                      && EntityMetadata.widestModelType(other.requestedType) == widest)
                               .<Class<?>>map(other -> other.requestedType)
@@ -1590,6 +1700,13 @@ public final class MutationPlan {
                         EntityMetadata.compatibleTypes(type, ancestor.dependency().modelType())))
                 .ifPresent(type -> roots.add(
                         new Slot(type, property, false, Access.READ_ONLY, null, false, true, null))));
+        if (ancestors.stream().noneMatch(ancestor -> ancestor.dependency().access().writes())) {
+            // An ancestor is that of a Model which the handlers name. Only if none of these can have it, another
+            // Model in the payload leads to it.
+            List<AncestorDependency> unrelated = ancestors.stream().map(PlannedAncestor::dependency)
+                    .filter(ancestor -> slots.stream().noneMatch(slot -> mayHave(slot, ancestor))).toList();
+            roots.removeIf(root -> unrelated.stream().noneMatch(ancestor -> mayHave(root, ancestor)));
+        }
         List<Slot> unique = new ArrayList<>();
         for (Slot root : roots) {
             if (!root.property.missing()
@@ -1599,6 +1716,10 @@ public final class MutationPlan {
             }
         }
         return List.copyOf(unique);
+    }
+
+    private static boolean mayHave(Slot root, AncestorDependency ancestor) {
+        return EntityMetadata.mayHaveAncestor(root.modelType, ancestor.modelType(), ancestor.association());
     }
 
     private static boolean sameReader(Slot left, Slot right) {
@@ -2593,6 +2714,15 @@ public final class MutationPlan {
             modelType = collection || property.missing() ? type : property.modelType().filter(type::isAssignableFrom)
                     .filter(idType -> EntityMetadata.of(idType).isModel()).orElse(type);
             metadata = EntityMetadata.of(modelType);
+        }
+
+        /** Whether an apply gets the current Model and returns its next value. */
+        private boolean updates() { return apply && access == Access.READ_WRITE; }
+
+        /** Whether this Model has an apply that only returns another type of the same Model, which is never valid. */
+        private boolean replacesType() {
+            return apply && !access.writes() && handler != null && handler.targetModelTypes().stream().anyMatch(type ->
+                    EntityMetadata.widestModelType(type) == EntityMetadata.widestModelType(requestedType));
         }
 
         private boolean associated() { return parameter != null && parameter.associationProperty() != null; }

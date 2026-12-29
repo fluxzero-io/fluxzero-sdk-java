@@ -173,7 +173,7 @@ class ModelParentWriteTest {
         fixture = TestFixture.create();
         fixture.givenCommands(new MoveReservation(reservationId, null))
                 .whenCommand(new ExpireReservation(reservationId))
-                .expectExceptionalResult(IllegalStateException.class).expectNoEvents()
+                .expectExceptionalResult(Entity.NOT_FOUND_EXCEPTION).expectNoEvents()
                 .expectThat(fc -> assertEquals(new Reservation(reservationId, null),
                                               Fluxzero.loadModel(reservationId).get()));
     }

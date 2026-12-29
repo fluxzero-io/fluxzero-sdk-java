@@ -1614,6 +1614,17 @@ public final class CommitAttempt {
         return withEntities(revisions);
     }
 
+    /** This context with the values that earlier messages of a batch gave to Models. */
+    CommitAttempt withPending(Map<String, Entity<?>> values) {
+        LinkedHashMap<String, Entity<?>> revisions = new LinkedHashMap<>();
+        values.forEach((id, pending) -> {
+            Entity<?> current = visible(id);
+            revisions.put(id, current == null ? pending : withValue(
+                    current, pending.type(), pending.get(), null, RelationshipChange.of(pending)));
+        });
+        return withEntities(revisions);
+    }
+
     /** This context with other revisions of these Models. */
     CommitAttempt withEntities(Map<String, Entity<?>> values) {
         if (values.isEmpty()) {
@@ -1769,10 +1780,18 @@ public final class CommitAttempt {
 
     @SuppressWarnings({"rawtypes", "unchecked"})
     private static Entity<?> withValue(Entity<?> current, Class modelType, Object value, Entity<?> replaced) {
+        return withValue(current, modelType, value, replaced, RelationshipChange.of(current).then(current.get(), value));
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static Entity<?> withValue(Entity<?> current, Class modelType, Object value, Entity<?> replaced,
+                                       RelationshipChange relationships) {
         if (replaced == null && value == null && current.isPresent()) { replaced = current; }
-        if (replaced != null && current instanceof ImmutableModelRoot root) {
+        if (current instanceof ImmutableModelRoot<?>) {
             // The stored position stays that of the loaded revision, which is what the commit expects.
-            return root.toBuilder().previous(replaced).type(modelType).value(value).build();
+            var result = ((ImmutableModelRoot<Object>) current).toBuilder().value(value)
+                    .relationshipChange(relationships);
+            return (replaced == null ? result : result.previous((Entity<Object>) replaced)).type(modelType).build();
         }
         return current instanceof ImmutableEntity<?> immutable
                 ? immutable.toBuilder().type(modelType).value(value).build()
@@ -2041,6 +2060,17 @@ public final class CommitAttempt {
         return protectedAssertions && result == ModelConflictPolicy.ACCEPT ? ModelConflictPolicy.FAIL : result;
     }
 
+    /** Whether every Model that the given attempt creates is still created by this reevaluation of that attempt. */
+    boolean createsSameModelsAs(CommitAttempt previous) {
+        Set<String> created = created();
+        return created.containsAll(previous.created());
+    }
+
+    private Set<String> created() {
+        return changes.stream().filter(change -> !change.existedBefore() && change.beforeSequenceNumber() < 0L)
+                .map(Change::modelId).collect(java.util.stream.Collectors.toSet());
+    }
+
     private ModelConflictPolicy resolveConflictPolicy(ModelConflictPolicy configured) {
         ModelConflictPolicy application = ModelConflictPolicy.resolve(configured);
         if (changes.size() == 1 && readModelTypes.size() == 1
@@ -2114,9 +2144,7 @@ public final class CommitAttempt {
 
     private static ModelConflictPolicy transitionPolicy(
             Change change, ModelConflictPolicy application) {
-        boolean creation = !change.existedBefore() && change.beforeSequenceNumber() < 0L;
-        ModelConflictPolicy result = inherit(change.conflictPolicy(), application);
-        return creation && result == ModelConflictPolicy.ACCEPT ? ModelConflictPolicy.FAIL : result;
+        return inherit(change.conflictPolicy(), application);
     }
 
     private static ModelConflictPolicy modelPolicy(Class<?> type) {

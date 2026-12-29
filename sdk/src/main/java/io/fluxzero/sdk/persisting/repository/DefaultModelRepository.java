@@ -942,9 +942,18 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         if (scoped != null) { return scoped; }
         PinnedBoundary handler = handlerBoundary();
         CommitAttempt context = loadAllContext(ids, modelType);
-        return context.modelIds().stream().map(id -> asGraph(new LoadedModel<T>(
-                cast(context.entity(id)), context.readStateIndex(),
-                ModelBatchScope.currentValue(messageBatchNamespace(), id, modelDefinitionCompiler) != null), handler)).toList();
+        return context.modelIds().stream().map(id -> asGraph(
+                this.<T>loadedModel(cast(context.entity(id)), context.readStateIndex()), handler)).toList();
+    }
+
+    /** Returns the Graph of a current value that was read as handler parameter, reading relationships on demand. */
+    public <T> Graph<T> loadedGraph(Entity<T> entity, long stateIndex) {
+        return asGraph(loadedModel(entity, stateIndex), null);
+    }
+
+    private <T> LoadedModel<T> loadedModel(Entity<T> entity, long stateIndex) {
+        return new LoadedModel<>(entity, stateIndex, ModelBatchScope.currentValue(
+                messageBatchNamespace(), entity.id().toString(), modelDefinitionCompiler) != null);
     }
 
     private <T> Graph<T> asGraph(LoadedModel<T> loaded, PinnedBoundary handler) {
@@ -1563,23 +1572,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                                 ancestorType, null,
                                 "Graph.ancestor(%s)".formatted(
                                         ancestorType.getName()))));
-        Map<String, Object> stagedValues;
-        if (!boundary.includeMessageBatch()) {
-            stagedValues = Map.of();
-        } else {
-            Map<String, Entity<?>> staged =
-                    ModelBatchScope.currentValues(
-                            messageBatchNamespace(), modelDefinitionCompiler);
-            if (staged.isEmpty()) {
-                stagedValues = Map.of();
-            } else {
-                LinkedHashMap<String, Object> values =
-                        new LinkedHashMap<>(staged.size());
-                staged.forEach((id, value) ->
-                        values.put(id, value.get()));
-                stagedValues = values;
-            }
-        }
+        Map<String, Entity<?>> stagedValues = boundary.includeMessageBatch()
+                ? ModelBatchScope.currentValues(messageBatchNamespace(), modelDefinitionCompiler) : Map.of();
         AncestorResolution resolved = resolveAncestors(
                 request,
                 boundary.withoutMessageBatch(),
@@ -1820,7 +1814,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     }
 
     /** Loads the parameters of a handler method like {@link #loadContext}, where these values replace stored ones. */
-    public CommitAttempt loadContext(MutationPlan.Resolution resolution, Map<String, Object> stagedValues) {
+    public CommitAttempt loadContext(MutationPlan.Resolution resolution, Map<String, Entity<?>> stagedValues) {
         if (stagedValues.isEmpty()) { return loadContext(resolution); }
         PinnedBoundary handlerBoundary = handlerBoundary();
         CommitAttempt context = loadContext(resolution, boundary(handlerBoundary), stagedValues, true);
@@ -1844,7 +1838,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     public CommitAttempt loadContext(
             MutationPlan.Resolution resolution,
             Long maxStateIndex,
-            Map<String, Object> stagedValues,
+            Map<String, Entity<?>> stagedValues,
             boolean includeMessageBatch) {
         return loadContext(
                 resolution,
@@ -1859,7 +1853,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     public CommitAttempt loadContext(
             MutationPlan.Resolution resolution,
             Long maxStateIndex,
-            Map<String, Object> stagedValues,
+            Map<String, Entity<?>> stagedValues,
             boolean includeMessageBatch,
             boolean migration) {
         return loadContext(
@@ -1875,7 +1869,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     public CommitAttempt loadRebaseContext(
             MutationPlan.Resolution resolution,
             Long maxStateIndex,
-            Map<String, Object> stagedValues,
+            Map<String, Entity<?>> stagedValues,
             boolean includeMessageBatch,
             boolean migration) {
         return loadContext(
@@ -1891,7 +1885,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
      * Direct DOCUMENT-only contexts retain document authority, verifying all heads at one namespace boundary and
      * retrying the complete preparation before user code runs instead of replaying published history.
      */
-    public CommitAttempt loadCurrentContext(MutationPlan.Resolution resolution, Map<String, Object> stagedValues,
+    public CommitAttempt loadCurrentContext(MutationPlan.Resolution resolution, Map<String, Entity<?>> stagedValues,
                                             boolean includeMessageBatch) {
         if (!resolution.hasAncestorDependencies() && (resolution.models().stream().allMatch(target ->
                 EntityMetadata.validate(target.modelType()).rootConfiguration().orElseThrow().eventSourced())
@@ -1981,7 +1975,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     private CommitAttempt loadContext(
             MutationPlan.Resolution resolution,
             ModelReadBoundary boundary,
-            Map<String, Object> stagedValues,
+            Map<String, Entity<?>> stagedValues,
             boolean includeMessageBatch) {
         return loadContext(
                 resolution, boundary, stagedValues,
@@ -1991,7 +1985,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     private CommitAttempt loadContext(
             MutationPlan.Resolution resolution,
             ModelReadBoundary boundary,
-            Map<String, Object> stagedValues,
+            Map<String, Entity<?>> stagedValues,
             boolean includeMessageBatch,
             boolean migration,
             boolean advanceIncompleteDocumentBoundary) {
@@ -2000,19 +1994,19 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     }
 
     private CommitAttempt loadContext(MutationPlan.Resolution resolution, ModelReadBoundary boundary,
-                                       Map<String, Object> stagedValues, boolean includeMessageBatch,
+                                       Map<String, Entity<?>> stagedValues, boolean includeMessageBatch,
                                        boolean migration, boolean advanceIncompleteDocumentBoundary,
                                        boolean forceStorageBoundary) {
         String namespace = includeMessageBatch ? messageBatchNamespace() : null;
-        Map<String, Object> effectiveStagedValues = stagedValues;
+        Map<String, Entity<?>> effectiveStagedValues = stagedValues;
         if (includeMessageBatch) {
-            Map<String, Object> batchValues = ModelBatchScope.currentValues(
+            Map<String, Entity<?>> batchValues = ModelBatchScope.currentValues(
                     namespace, resolution, modelDefinitionCompiler);
             if (!batchValues.isEmpty()) {
                 if (stagedValues.isEmpty()) {
                     effectiveStagedValues = batchValues;
                 } else {
-                    LinkedHashMap<String, Object> combined = new LinkedHashMap<>(batchValues);
+                    LinkedHashMap<String, Entity<?>> combined = new LinkedHashMap<>(batchValues);
                     combined.putAll(stagedValues);
                     effectiveStagedValues = combined;
                 }
@@ -2042,7 +2036,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     private AncestorResolution resolveAncestors(
             MutationPlan.Resolution resolution,
             ModelReadBoundary boundary,
-            Map<String, Object> stagedValues,
+            Map<String, Entity<?>> stagedValues,
             boolean includeMessageBatch,
             boolean requireAncestors,
             boolean closestAncestorsOnly,
@@ -3086,7 +3080,10 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             Set<String> cascadeRoots = evaluation.cascadeRootIds();
             Map<String, Integer> deletionSteps = cascadeRoots.isEmpty() ? Map.of() : new LinkedHashMap<>();
             Map<String, String> deletionSources = cascadeRoots.isEmpty() ? Map.of() : new LinkedHashMap<>();
-            Map<String, Integer> publicationSteps = cascadeRoots.isEmpty() ? Map.of() : new LinkedHashMap<>();
+            Map<String, List<Integer>> publishedChanges = graphPublications.isEmpty() ? Map.of() : new LinkedHashMap<>();
+            boolean referenced = !cascadeRoots.isEmpty() || !graphPublications.isEmpty();
+            Map<String, Integer> publicationSteps = referenced ? new LinkedHashMap<>() : Map.of();
+            graphPublications.keySet().forEach(messageId -> publishedChanges.put(messageId, new ArrayList<>()));
             for (CommitAttempt.Step step : evaluation.steps()) {
                 DeserializingMessage message = step.message();
                 List<Change> transitions = step.changes().stream()
@@ -3131,9 +3128,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                                 .toBuilder().expectedSequenceNumber(null).build();
                         protocolSteps.add(new ModelCommitStep(
                                 publication, true, List.of(publicationTarget)));
-                        if (!cascadeRoots.isEmpty()) {
-                            publicationSteps.put(message.getMessageId(), protocolSteps.size() - 1);
-                        }
+                        publicationSteps.put(message.getMessageId(), protocolSteps.size() - 1);
                     }
                 }
                 Long existingEventIndex = existingEventIndex(message);
@@ -3197,10 +3192,13 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 }
                 int protocolIndex = protocolSteps.size();
                 protocolSteps.add(new ModelCommitStep(event, publishEvent, List.copyOf(targets)));
+                if (!direct && referenced
+                    && !(message.getPayload() instanceof io.fluxzero.sdk.modeling.CascadedModelDeletion)) {
+                    publicationSteps.put(message.getMessageId(), protocolIndex);
+                } else if (direct && publishedChanges.containsKey(message.getMessageId())) {
+                    publishedChanges.get(message.getMessageId()).add(protocolIndex);
+                }
                 if (!cascadeRoots.isEmpty()) {
-                    if (!direct && !(message.getPayload() instanceof io.fluxzero.sdk.modeling.CascadedModelDeletion)) {
-                        publicationSteps.put(message.getMessageId(), protocolIndex);
-                    }
                     if (message.getPayload() instanceof io.fluxzero.sdk.modeling.CascadedModelDeletion cascade) {
                         int cause = cascade.parentIds().stream().map(id -> publicationSteps.getOrDefault(
                                         deletionSources.get(id), deletionSteps.get(id)))
@@ -3224,6 +3222,17 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     }
                 }
             }
+            publishedChanges.forEach((messageId, changes) -> {
+                if (changes.isEmpty()) { return; }
+                Integer publication = publicationSteps.get(messageId);
+                ModelCommitStep step = publication == null ? null : protocolSteps.get(publication);
+                if (step != null && step.isPublishEvent() && step.getEvent().getIndex() == null) {
+                    protocolSteps.set(publication, step.toBuilder().event(BinaryWire.prepareEnvelope(
+                            step.getEvent().withMetadata(step.getEvent().getMetadata().with(
+                                    ModelEventMetadata.CHANGE_SUBSTEPS, changes.stream().map(String::valueOf)
+                                            .collect(java.util.stream.Collectors.joining(",")))))).build());
+                }
+            });
             // Replay can revisit a source event even when document-only state has no last-event evidence.
             // Always consult durable receipts for migration commits, including document-only Models.
             boolean possibleDuplicate = migration || possibleDuplicate(evaluation, preparedChanges.values());
@@ -3562,8 +3571,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 serialized.setSegment(ConsistentHashing.computeSegment(routingTarget));
             }
             Metadata eventMetadata = serialized.getMetadata();
-            if (eventMetadata.containsKey(ModelEventMetadata.CASCADE_SUBSTEPS)) {
-                eventMetadata = eventMetadata.without(ModelEventMetadata.CASCADE_SUBSTEPS);
+            for (String references : List.of(ModelEventMetadata.CASCADE_SUBSTEPS, ModelEventMetadata.CHANGE_SUBSTEPS)) {
+                if (eventMetadata.containsKey(references)) { eventMetadata = eventMetadata.without(references); }
             }
             serialized.setMetadata(eventMetadata.with(
                     ModelEventMetadata.COMMIT_ID, commitId,
@@ -3677,17 +3686,13 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             if (metadata.parentReferences().isEmpty()) {
                 return RelationshipUpdate.UNCHANGED;
             }
-            List<ModelRelationship> before = metadata.parentRelationships(
-                            transition.modelId(), transition.before()).stream()
-                    .map(relationship -> relationship.asCommitRelationship(modelNamePrefix))
-                    .toList();
-            List<ModelRelationship> after = metadata.parentRelationships(
+            if (EntityMetadata.sameParents(transition.before(), transition.after())) {
+                return RelationshipUpdate.UNCHANGED;
+            }
+            return new RelationshipUpdate(true, metadata.parentRelationships(
                             transition.modelId(), transition.after()).stream()
                     .map(relationship -> relationship.asCommitRelationship(modelNamePrefix))
-                    .toList();
-            boolean update = !before.equals(after);
-            return new RelationshipUpdate(
-                    update, update ? after : List.of());
+                    .toList());
         }
 
         private static long nextSequence(

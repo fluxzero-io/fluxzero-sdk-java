@@ -2309,12 +2309,12 @@ class ModelCommitHandlerRegistryTest {
             Map<String, Object> durable) {
         org.mockito.stubbing.Answer<CommitAttempt> answer = invocation -> {
             MutationPlan.Resolution resolution = invocation.getArgument(0);
-            Map<String, Object> staged = invocation.getArgument(2);
+            Map<String, Entity<?>> staged = invocation.getArgument(2);
             if (invocation.<Boolean>getArgument(3)) {
-                Map<String, Object> batch = ModelBatchScope.currentValues(
+                Map<String, Entity<?>> batch = ModelBatchScope.currentValues(
                         null, resolution);
                 if (!batch.isEmpty()) {
-                    LinkedHashMap<String, Object> combined = new LinkedHashMap<>(batch);
+                    LinkedHashMap<String, Entity<?>> combined = new LinkedHashMap<>(batch);
                     combined.putAll(staged);
                     staged = combined;
                 }
@@ -2328,7 +2328,7 @@ class ModelCommitHandlerRegistryTest {
                 for (MutationPlan.ResolvedModel target :
                         resolution.models()) {
                     Object child = staged.containsKey(target.modelId())
-                            ? staged.get(target.modelId())
+                            ? staged.get(target.modelId()).get()
                             : durable.get(target.modelId());
                     if (child == null) {
                         continue;
@@ -2359,7 +2359,7 @@ class ModelCommitHandlerRegistryTest {
             LinkedHashMap<String, Entity<?>> loaded = new LinkedHashMap<>();
             for (MutationPlan.ResolvedModel target : targets.values()) {
                 Object value = staged.containsKey(target.modelId())
-                        ? staged.get(target.modelId())
+                        ? staged.get(target.modelId()).get()
                         : durable.get(target.modelId());
                 loaded.put(target.modelId(),
                            ImmutableModelRoot.<Object>builder()

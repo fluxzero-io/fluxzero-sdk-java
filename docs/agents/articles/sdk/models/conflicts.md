@@ -27,7 +27,8 @@ The default conflict budget is three retries after the initial attempt. Override
 A changed Product or parent collection therefore reevaluates a new child's creation. This does not make a factory an
 upsert: the normal apply-compatibility check still rejects an occupied target after retry. An intentionally nullable
 existing-Model apply is a separate upsert choice. A staged Graph update that started from absence also cannot overwrite
-a concurrent creation. Explicit ACCEPT still fails a first-creation conflict instead of rebasing it into an overwrite.
+a concurrent creation. Explicit ACCEPT rebases a creation too when something else changed. It fails only if the same
+Model was created concurrently, because rebasing would then overwrite it.
 ACCEPT validates apply dependencies and writes, excluding
 assertion-/interceptor-only reads; RETRY and FAIL validate the full evaluation readset. Conflict-free eligible Runtime
 commits use the same cached-head/atomic-boundary optimization regardless of policy.

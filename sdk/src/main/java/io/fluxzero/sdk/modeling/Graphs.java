@@ -498,13 +498,18 @@ public final class Graphs {
                 ((ModelGraphResolver) repository).graphStagedValues(boundary).withValues(models)).root(), repository);
     }
 
-    /** Creates a graph that reuses all values loaded for the same handler boundary. */
+    /** Creates the Graph of a handler parameter, which for a current read is the same as that of a loaded Model. */
     static <T> Graph<T> lazy(Entity<T> entity, CommitAttempt context, ModelRepository repository) {
         context.ensureReadBoundary();
+        ModelReadBoundary boundary =
+                context.mutationContext() || CommitAttempt.currentReplayContext(repository) != null
+                        ? context.graphReadBoundary() : handlerBoundary(context.readStateIndex());
+        if (boundary == null && repository instanceof DefaultModelRepository standard) {
+            return standard.loadedGraph(entity, context.readStateIndex());
+        }
         GraphState state = GraphState.entity(
                 entity, context.readStateIndex(), repository, context.graphEntities(), false, true,
-                context.mutationContext() || CommitAttempt.currentReplayContext(repository) != null ? context.graphReadBoundary()
-                        : handlerBoundary(context.readStateIndex()), Map.of());
+                boundary == null ? ModelReadBoundary.state(context.readStateIndex(), true) : boundary, Map.of());
         if (context.mutationContext()) { state.valueHistory(false); }
         return withReadProof(context.trackGraph(state.root(), repository),
                              context.injectedAliasReadProof(entity.id().toString()));
@@ -559,6 +564,8 @@ public final class Graphs {
         return head != null && id.equals(head.getModelId()) && head.getStateIndex() <= stateIndex ? head : null;
     }
 
+    /** The boundary of the event that is handled or replayed, or null if the current state is read. */
+    @Nullable
     private static ModelReadBoundary handlerBoundary(long stateIndex) {
         DeserializingMessage message = DeserializingMessage.getCurrent();
         if (Entity.isLoading()) {
@@ -578,7 +585,7 @@ public final class Graphs {
                 return boundary.resolved(stateIndex);
             }
         }
-        return ModelReadBoundary.state(stateIndex, true);
+        return null;
     }
 
     /** Creates a complete graph from one coherent repository reconstruction. */
@@ -635,13 +642,7 @@ public final class Graphs {
                     repository, historical, boundary, Map.of()).root();
         }
         LinkedHashMap<String, Entity<?>> models = new LinkedHashMap<>(durableModels);
-        LinkedHashSet<ModelGraphEdge> edges = new LinkedHashSet<>(durableEdges);
-        edges.removeIf(edge -> staged.containsKey(edge.getChildId()));
-        staged.forEach((modelId, value) -> {
-            if (value.get() != null) {
-                addParentEdges(modelId, value.type(), value.get(), edges);
-            }
-        });
+        LinkedHashSet<ModelGraphEdge> edges = new LinkedHashSet<>(relationships(durableEdges, staged));
 
         LinkedHashSet<String> selected = selectedIds(rootId, edges, options);
         for (String modelId : selected) {
@@ -652,9 +653,7 @@ public final class Graphs {
             }
             GraphView<?> supplemental = adapt(supplementalLoader.apply(candidate));
             models.putAll(supplemental.state().knownModels);
-            supplemental.state().edges.stream()
-                    .filter(edge -> !staged.containsKey(edge.getChildId()))
-                    .forEach(edges::add);
+            edges.addAll(relationships(supplemental.state().edges, staged));
         }
 
         LinkedHashSet<String> finalSelection = selectedIds(rootId, edges, options);
@@ -708,11 +707,35 @@ public final class Graphs {
                 null).modelIds());
     }
 
-    static void addParentEdges(
-            String modelId, Class<?> modelType, Object value, Collection<ModelGraphEdge> edges) {
-        EntityMetadata.validate(modelType).parentRelationships(modelId, value).stream()
-                .map(relationship -> relationship.asGraphEdge(modelId))
-                .forEach(edges::add);
+    /**
+     * The stored relationships with those that changes in memory ended and started. The parents of a Model that was not
+     * changed, or that kept its parents, are those that are stored: its value can still name a parent that was deleted.
+     */
+    public static List<ModelGraphEdge> relationships(
+            Collection<ModelGraphEdge> stored, Map<String, ? extends Entity<?>> known) {
+        List<ModelGraphEdge> result = new ArrayList<>(stored.size());
+        for (ModelGraphEdge edge : stored) {
+            if (!RelationshipChange.of(known.get(edge.getChildId())).parents()
+                && !RelationshipChange.of(known.get(edge.getParentId())).endsChildren()) {
+                result.add(edge);
+            }
+        }
+        known.forEach((id, entity) -> {
+            if (entity.isPresent() && replacesParents(entity)) {
+                EntityMetadata.validate(entity.type()).parentRelationships(id, entity.get()).stream()
+                        .filter(parent -> !RelationshipChange.deleted(known.get(parent.parentId())))
+                        .map(parent -> parent.asGraphEdge(id)).forEach(result::add);
+            }
+        });
+        return result;
+    }
+
+    /** Whether the value of this Model tells its parents, instead of the stored relationships. */
+    public static boolean replacesParents(Entity<?> entity) { return RelationshipChange.of(entity).parents(); }
+
+    /** Whether this Model has the stored relationships, those with its children included. */
+    public static boolean keepsRelationships(Entity<?> entity) {
+        return RelationshipChange.of(entity).equals(RelationshipChange.NONE);
     }
 
     /** One reachable parent identity in deterministic traversal order. */
@@ -1528,21 +1551,19 @@ final class GraphState {
                 || overlay.isEmpty() && (identityRead == null || identityRead.present())) {
                 return loaded;
             }
-            if (overlay.containsKey(data.id()) && overlay.get(data.id()).get() == null) {
+            if (RelationshipChange.deleted(overlay.get(data.id()))) {
                 return navigated(GraphState.composed(data.id(), stateIndex(), Map.of(data.id(), overlay.get(data.id())),
                                                     List.of(), repository, historical, boundary(), Map.of())).root();
             }
             LinkedHashMap<String, Entity<?>> models = new LinkedHashMap<>(graph.state().knownModels);
-            LinkedHashSet<ModelGraphEdge> mergedEdges = new LinkedHashSet<>(graph.state().edges);
-            mergedEdges.removeIf(edge -> overlay.containsKey(edge.getChildId()));
-            overlay.forEach((modelId, known) -> addParentEdges(modelId, known, mergedEdges));
+            LinkedHashSet<ModelGraphEdge> mergedEdges = new LinkedHashSet<>(
+                    Graphs.relationships(graph.state().edges, overlay));
             for (String id : Graphs.selectedIds(data.id(), mergedEdges, Graph.Options.DEFAULT)) {
                 Entity<?> staged = overlay.get(id);
                 if (staged != null && !models.containsKey(id) && ModelBatchScope.existedBefore(staged)) {
                     GraphView<?> supplemental = Graphs.adapt(loadProjection(id, staged.type()));
                     models.putAll(supplemental.state().knownModels);
-                    supplemental.state().edges.stream().filter(edge -> !overlay.containsKey(edge.getChildId()))
-                            .forEach(mergedEdges::add);
+                    mergedEdges.addAll(Graphs.relationships(supplemental.state().edges, overlay));
                 }
             }
             models.putAll(overlay);
@@ -1567,11 +1588,6 @@ final class GraphState {
             this.identityRead = identity;
         }
         return this;
-    }
-
-    private static void addParentEdges(String modelId, Entity<?> entity, Collection<ModelGraphEdge> edges) {
-        Object value = entity.get();
-        Graphs.addParentEdges(modelId, entity.type(), value, edges);
     }
 
     List<Graph<?>> directParents(Node node, ViewContext context) {
@@ -1645,7 +1661,7 @@ final class GraphState {
             // Successive changes are stored as one.
             updated.put(modelId, entity = root.withPrevious(
                     changes.containsKey(modelId) && previous instanceof ImmutableModelRoot<T> changed
-                    && changed.replaced() != null ? changed.replaced() : previous));
+                    && changed.replaced() != null ? changed.replaced() : previous).changedFrom(previous));
         }
         changes.merge(modelId, addition, GraphMutation::then);
         return inheritSnapshot(GraphState.entity(entity, stateIndex(), repository, updated, historical,
@@ -1938,14 +1954,6 @@ final class GraphState {
             this.stagedSnapshot = snapshot;
             LinkedHashMap<String, Entity<?>> overlay = new LinkedHashMap<>(stagedSnapshot.values());
             overlay.putAll(knownModels);
-            if (identityRead != null && !identityRead.present()) {
-                Entity<?> source = overlay.get(identityRead.modelId());
-                if (source != null && source.isEmpty() && !ModelBatchScope.existedBefore(source)
-                    && !stagedSnapshot.values().containsKey(identityRead.modelId())) {
-                    // An absent value is not a deletion of relationships pointing to that ID.
-                    overlay.remove(identityRead.modelId());
-                }
-            }
             this.staged = Map.copyOf(overlay);
             byId.forEach((id, nodes) -> data.put(id, nodes.getFirst().data()));
             if (repository instanceof ModelTypeResolver types) {
@@ -3528,7 +3536,7 @@ final class GraphView<T> implements Graph<T> {
         // A value that a commit replaced is always present: do not read the document to find out.
         boolean replacedInCommit = node.data().resolvedEntity() instanceof ImmutableModelRoot<?> root
                                    && root.replaced() != null;
-        if (!replacedInCommit && context.documentFallbackEnabled() && Graphs.documentOnly(node.data().type())
+        if (!replacedInCommit && !Entity.isLoading() && Graphs.documentOnly(node.data().type())
             && state.repository() instanceof ModelGraphResolver resolver) {
             long revision = revisionStateIndex();
             if (revision < 0) { return null; }
@@ -3552,9 +3560,20 @@ final class GraphView<T> implements Graph<T> {
             if (identity == null || !identity.hasIdentity()) { return null; }
             Graph<T> previous = GraphState.identity(identity.modelId(), identity.modelId(), true, type(), state.repository())
                     .retainIdentity(identity).valueHistory(true).root();
-            return CommitAttempt.historicalGraph(Graphs.cast(context.decorateHistorical(previous)));
+            Graph<T> result = CommitAttempt.historicalGraph(Graphs.cast(context.decorateHistorical(previous)));
+            return context.documentFallbackEnabled() || available(result) ? result : previousRetained();
         }
         return previousRetained();
+    }
+
+    /** Whether a strict view can show this value: not every revision of a DOCUMENT-only Model is kept. */
+    private static boolean available(Graph<?> graph) {
+        try {
+            graph.get();
+            return true;
+        } catch (EventSourcingException unavailable) {
+            return false;
+        }
     }
 
     private Graph<T> previousRetained() {

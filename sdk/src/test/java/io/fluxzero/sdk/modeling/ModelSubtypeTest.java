@@ -33,6 +33,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -61,7 +62,8 @@ class ModelSubtypeTest {
     enum Update {
         ON_SUPERTYPE(Feed::new, FeedAndCount::new), ON_MIDDLE_TYPE(Stroke::new, StrokeAndCount::new),
         ON_ONE_RECORD(Groom::new, GroomAndCount::new), ON_EACH_RECORD(Wash::new, WashAndCount::new),
-        ON_UPDATE(Weigh::new, WeighAndCount::new), ON_MEMBER(Throw::new, ThrowAndCount::new),
+        ON_UPDATE(Weigh::new, WeighAndCount::new), ON_UPDATE_FOR_EACH_RECORD(Brush::new, BrushAndCount::new),
+        ON_MEMBER(Throw::new, ThrowAndCount::new),
         ON_OPEN_MEMBER(Chew::new, ChewAndCount::new);
 
         final BiFunction<String, String, Object> single, counted;
@@ -126,7 +128,7 @@ class ModelSubtypeTest {
     }
 
     @ParameterizedTest(name = "registered={0}, async={1}")
-    @CsvSource({"NOTHING,false", "SUPERTYPE,false", "RECORDS,false", "ALL,false", "ALL,true"})
+    @CsvSource({"NOTHING,false", "SUPERTYPE,false", "SUPERTYPE,true", "RECORDS,false", "ALL,false", "ALL,true"})
     void anUpdateUsesTheMethodsOfTheStoredType(Registered registered, boolean async) {
         Given<?> fixture = async ? TestFixture.createAsync(registered.types) : TestFixture.create(registered.types);
         Expected expected = new Expected();
@@ -134,7 +136,7 @@ class ModelSubtypeTest {
             for (Update update : Update.values()) {
                 // Without a Graph, the methods of a Model that is not registered are only known if the update names it.
                 if (registered == Registered.NOTHING && !route.usesGraph()
-                    && (update != Update.ON_UPDATE || route.adds() && route != Route.ADDED_BY_UPDATE)) {
+                    && (!update.name().startsWith("ON_UPDATE") || route.adds() && route != Route.ADDED_BY_UPDATE)) {
                     continue;
                 }
                 // A command is not handled automatically if only a member of an open type has an @Apply for it.
@@ -154,6 +156,53 @@ class ModelSubtypeTest {
         }
         fixture.whenExecuting(fc -> fc.cache().clear()).expectThat(fc -> expected.check("rebuilt", expected.models.keySet()));
         assertEquals("", String.join("\n", expected.differences));
+    }
+
+    /** An update of which each {@code @Apply} is for another record, or gives another record, than the one that is stored. */
+    enum Unsuitable {
+        RETURNS_RECORD(CleanOther::new), RETURNS_SUPERTYPE(TrainOther::new), RETURNS_STORED_RECORD(BecomeCat::new),
+        FACTORY(AdoptOther::new), OF_UPDATE(TeachOther::new), OF_UPDATE_AS_SUPERTYPE(TeachOtherAsPet::new),
+        OF_UPDATE_FOR_OTHER_RECORDS(TeachOthers::new);
+
+        final Function<String, Object> update;
+
+        Unsuitable(Function<String, Object> update) { this.update = update; }
+    }
+
+    /** Every route refuses it. It would otherwise be accepted without a change. */
+    @ParameterizedTest
+    @CsvSource({"SUPERTYPE,false", "SUPERTYPE,true", "RECORDS,false", "ALL,false", "ALL,true"})
+    void anUpdateForAnotherRecordIsRefused(Registered registered, boolean async) {
+        List<String> differences = new ArrayList<>();
+        (async ? TestFixture.createAsync(registered.types) : TestFixture.create(registered.types)).whenExecuting(fc -> {
+            for (Unsuitable unsuitable : Unsuitable.values()) {
+                String id = unsuitable.name();
+                Object update = unsuitable.update.apply(id);
+                Cat stored = new Cat(id, 1, 0, List.of(), List.of());
+                Fluxzero.loadModel(id, Pet.class).update(ignored -> stored);
+                Map<String, Runnable> routes = new LinkedHashMap<>();
+                routes.put("command", () -> Fluxzero.sendCommandAndWait(update));
+                routes.put("direct", () -> Fluxzero.assertAndApply(update));
+                routes.put("assertLegal", () -> Fluxzero.assertLegal(update));
+                for (Class<? extends Pet> type : List.of(Pet.class, Cat.class)) {
+                    String graph = "Graph of " + type.getSimpleName();
+                    routes.put(graph, () -> Fluxzero.loadModel(id, type).assertAndApply(update));
+                    routes.put(graph + " without rules", () -> Fluxzero.loadModel(id, type).apply(update));
+                    routes.put(graph + " assertLegal", () -> Fluxzero.loadModel(id, type).assertLegal(update));
+                    routes.put(graph + " staged", () -> Fluxzero.loadModel(id, type).stageChanges().apply(update));
+                }
+                routes.forEach((route, action) -> {
+                    try {
+                        action.run();
+                        differences.add(id + " " + route + " was accepted");
+                    } catch (Throwable expected) {
+                        // Which error it is depends on the route.
+                    }
+                });
+                if (!stored.equals(Fluxzero.loadModel(id, Pet.class).get())) { differences.add(id + " was changed"); }
+            }
+        }).expectSuccessfulResult();
+        assertEquals("", String.join("\n", differences));
     }
 
     enum RegisteredVessels {
@@ -407,6 +456,10 @@ class ModelSubtypeTest {
     record Dog(String petId, int points, int walks, @Member List<Dish> dishes, @Member List<Toy> toys) implements Pet {
         @InterceptApply List<Object> send(SendByRecord update) { return update.updates(); }
         @Apply Dog wash(Washing update) { return withPoints(points + 1); }
+        @Apply Dog clean(CleanOther update) { return withPoints(points + 1); }
+        @Apply Pet train(TrainOther update) { return withPoints(points + 1); }
+        @Apply Cat become(BecomeCat update) { return new Cat(petId, points, walks, dishes, toys); }
+        @Apply static Dog adopt(AdoptOther update) { return new Dog(update.petId(), 0, 0, List.of(), List.of()); }
         public Dog withPoints(int points) { return new Dog(petId, points, walks, dishes, toys); }
         public Dog withWalks(int walks) { return new Dog(petId, points, walks, dishes, toys); }
         public Dog withMembers(List<Dish> dishes, List<Toy> toys) { return new Dog(petId, points, walks, dishes, toys); }
@@ -433,6 +486,17 @@ class ModelSubtypeTest {
 
     @Model(searchable = false) record Tally(@EntityId String tallyId, int count) {}
 
+    record CleanOther(String petId) {}
+    record TrainOther(String petId) {}
+    record BecomeCat(String petId) {}
+    record AdoptOther(String petId) {}
+    record TeachOther(String petId) { @Apply Dog teach(Dog dog) { return dog.withPoints(dog.points() + 1); } }
+    record TeachOtherAsPet(String petId) { @Apply Pet teach(Dog dog) { return dog.withPoints(dog.points() + 1); } }
+    record TeachOthers(String petId) {
+        @Apply Dog teach(Dog dog) { return dog.withPoints(dog.points() + 1); }
+        @Apply Lion teach(Lion lion) { return lion.withPoints(lion.points() + 1); }
+    }
+
     interface Care {
         Object petId();
         @AssertLegal default void check(Pet pet) { refuse(pet, Rule.ON_UPDATE); }
@@ -457,6 +521,13 @@ class ModelSubtypeTest {
     }
     record Weigh(String petId, String note) implements Weighing {}
     record WeighAndCount(String petId, String tallyId) implements Weighing, Counted {}
+    interface Brushing extends Care {
+        @Apply default Cat brush(Cat cat) { return cat.withPoints(cat.points() + 1); }
+        @Apply default Lion brush(Lion lion) { return lion.withPoints(lion.points() + 1); }
+        @Apply default Dog brush(Dog dog) { return dog.withPoints(dog.points() + 1); }
+    }
+    record Brush(String petId, String note) implements Brushing {}
+    record BrushAndCount(String petId, String tallyId) implements Brushing, Counted {}
     interface Throwing extends Care { String dishId(); }
     record Throw(String petId, String dishId, String note) implements Throwing {
         Throw(String petId, String note) { this(petId, "bowl", note); }

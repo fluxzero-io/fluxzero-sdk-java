@@ -311,8 +311,9 @@ public final class ModelCommitHandlerRegistry implements HandlerRegistry, Handle
         if (!EntityMetadata.of(modelType).isModel()) {
             return List.of();
         }
-        return List.copyOf(Stream.concat(EntityMetadata.of(modelType)
-                .handlerMethods().stream(), EmbeddedModelPlan.methods(modelType).stream())
+        // The records of a sealed interface are known, and have methods of their own.
+        return List.copyOf(EntityMetadata.permittedTypes(modelType).stream().flatMap(type -> Stream.concat(
+                        EntityMetadata.of(type).handlerMethods().stream(), EmbeddedModelPlan.methods(type).stream()))
                 .filter(handler -> handler.kind() != EntityMetadata.HandlerKind.ASSERT_LEGAL)
                 .filter(handler -> handlerFilter.test(
                         handler.executable().getDeclaringClass(), handler.executable()))

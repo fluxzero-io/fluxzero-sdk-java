@@ -105,21 +105,6 @@ class ModelConflictPoliciesTest {
     }
 
     @Test
-    void newIdentityAcceptFailsInsteadOfRebasingIntoAnOverwrite()
-            throws Exception {
-        Change creation =
-                Change.applied(
-                        "new", DefaultModel.class,
-                        -1L, null,
-                        new DefaultModel("new"),
-                        method("accept"), null, false);
-
-        assertEquals(
-                ModelConflictPolicy.FAIL,
-                evaluation(creation).conflictPolicy(ModelConflictPolicy.ACCEPT));
-    }
-
-    @Test
     void newIdentityPreservesExplicitRetry()
             throws Exception {
         Change creation =

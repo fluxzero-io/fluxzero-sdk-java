@@ -308,7 +308,10 @@ public final class GraphChangeHandlerDecorator {
         String commitId = boundary.commitId();
         int substep = boundary.substep();
         var eventStore = fluxzero.client().forNamespace(namespace).getEventStoreClient();
-        GetModelChangeResult change = eventStore.getModelChange(new GetModelChange(commitId, substep));
+        List<GetModelChangeResult> reported = ModelEventMetadata.changeSubsteps(message.getMetadata()).stream()
+                .map(number -> eventStore.getModelChange(new GetModelChange(commitId, number))).toList();
+        GetModelChangeResult change = reported.stream().filter(result -> result.getSubstep() == substep)
+                .findFirst().orElseThrow();
         if (message.getIndex() != null
             && change.getEventIndex() != null
             && !message.getIndex().equals(change.getEventIndex())) {
@@ -330,27 +333,27 @@ public final class GraphChangeHandlerDecorator {
         List<GetModelChangeResult> cascades = new ArrayList<>();
         for (int cascade : ModelEventMetadata.cascadeSubsteps(message.getMetadata())) {
             GetModelChangeResult deletion = eventStore.getModelChange(new GetModelChange(commitId, cascade));
-            if (deletion.getEventIndex() != null || deletion.getStateIndex() <= change.getStateIndex()) {
+            if (deletion.getEventIndex() != null || deletion.getStateIndex() <= reported.getLast().getStateIndex()) {
                 throw new IllegalStateException("Model cascade reference does not identify a later internal change");
             }
             cascades.add(deletion);
         }
-        return new GraphChanges(repository, ancestors, payloadTypes, change, cascades,
+        return new GraphChanges(repository, ancestors, payloadTypes, reported, cascades,
                                 new LinkedHashMap<>(), new LinkedHashMap<>(), new LinkedHashSet<>());
     }
 
     private record GraphChanges(ModelRepository repository, ModelAncestorResolver ancestors,
-                                Map<String, Class<?>> payloadTypes, GetModelChangeResult change,
+                                Map<String, Class<?>> payloadTypes, List<GetModelChangeResult> reported,
                                 List<GetModelChangeResult> cascades, Map<AncestryKey, List<GraphRoot>> ancestry,
                                 Map<AncestryKey, ModelGraphResolver.ModelNode> knownNodes,
                                 Set<AncestryKey> absentSources) {
         private <T> List<Graph<T>> graphs(Class<T> rootType) {
-            List<Graph<T>> result = graphsForChange(change, rootType, this, false);
+            List<Graph<T>> result = graphsForChange(reported, rootType, this, false);
             if (cascades.isEmpty()) { return result; }
             result = new ArrayList<>(result);
             for (GetModelChangeResult deletion : cascades) {
                 // Keep the cascade's own boundary, including surviving ancestors in shared graphs.
-                result.addAll(graphsForChange(deletion, rootType, this, true));
+                result.addAll(graphsForChange(List.of(deletion), rootType, this, true));
             }
             return List.copyOf(result);
         }
@@ -381,20 +384,22 @@ public final class GraphChangeHandlerDecorator {
         }
     }
 
-    private static <T> List<Graph<T>> graphsForChange(GetModelChangeResult change, Class<T> rootType,
+    private static <T> List<Graph<T>> graphsForChange(List<GetModelChangeResult> reported, Class<T> rootType,
                                                      GraphChanges changes, boolean cascade) {
         ModelRepository repository = changes.repository();
         Map<String, Class<?>> payloadTypes = changes.payloadTypes();
-        List<ModelChangeTarget> targets = change.getTargets().isEmpty()
+        List<ModelChangeTarget> stored = reported.stream().flatMap(change -> change.getTargets().stream())
+                .distinct().toList();
+        List<ModelChangeTarget> targets = stored.isEmpty()
                 ? payloadTypes.entrySet().stream()
                         .map(entry -> new ModelChangeTarget(
                                 entry.getKey(), repository instanceof ModelTypeResolver resolver
                                         ? resolver.modelName(entry.getValue())
                                         : ModelNames.name(entry.getValue())))
                         .toList()
-                : change.getTargets();
-        long currentState = change.getStateIndex();
-        long previousState = currentState - 1L;
+                : stored;
+        long currentState = reported.getLast().getStateIndex();
+        long previousState = reported.getFirst().getStateIndex() - 1L;
         LinkedHashMap<String, Class<? extends T>> roots = new LinkedHashMap<>();
         for (ModelChangeTarget target : targets) {
             Class<?> targetType = targetType(

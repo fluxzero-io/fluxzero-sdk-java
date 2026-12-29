@@ -23,6 +23,7 @@ import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.handling.Association;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import jakarta.annotation.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -475,7 +476,7 @@ class ModelCascadingAssertionsTest {
     }
     record CorrectCollection(List<String> taskIds) implements ProjectChange {
         @Apply(ancestorValidation = AncestorValidation.DISABLED)
-        List<Task> apply(List<Task> tasks) { return tasks; }
+        List<Task> apply(@Association("taskIds") List<Graph<Task>> tasks) { return tasks.stream().map(Graph::get).toList(); }
     }
     record CorrectDynamic(String taskId) implements ProjectChange {
         @Apply(ancestorValidation = AncestorValidation.DISABLED)

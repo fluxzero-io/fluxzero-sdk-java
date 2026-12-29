@@ -91,6 +91,9 @@ payload may carry a plain or a typed ID, under the name of the Model's `@EntityI
 `@Association` property its handlers use for that Model. Any other Model that the update changes, such as an
 injected parent or a Model in a returned collection, runs its own `@AssertLegal` and `@Apply` methods on the result.
 
+Fluxzero refuses the update with an `IllegalStateException` if one of these methods matches it but declares a parameter
+that nothing can supply, such as a service without a `ParameterResolver`. The method would otherwise be skipped silently.
+
 An `@Apply` method only computes the Model's next state. It must not publish commands, events, queries, metrics, web
 requests, custom messages or schedules: it runs again whenever a Model that is not cached is rebuilt from its events,
 and what it publishes is not part of the commit. Fluxzero rejects such a publication with an `IllegalStateException`
@@ -514,7 +517,8 @@ ancestor is nullable and currently missing. Rebase reloads those selection roots
 Conflict-free eligible commits use the same cached-head/atomic-boundary Runtime optimization for all policies.
 
 A concurrent claim of the same new model identity fails under implicit defaults, including the new RETRY default,
-and is never silently `ACCEPT`-rebased into an overwrite. An explicit
+and is never silently `ACCEPT`-rebased into an overwrite. `ACCEPT` does keep a creation when only another Model that it
+read changed. An explicit
 `RETRY` instead reevaluates the complete action at the conflict boundary: create-only assertions still reject the
 existing identity, while deliberate upserts may continue from its freshly reconstructed value.
 

@@ -233,27 +233,27 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
             if (binding.isEmpty()) {
                 return false;
             }
-            if (requiresPresentModel(parameter, model, message, plan)) {
+            if (requiresPresentModel(parameter, model, message, references)) {
                 // The handler would load this context anyway; an event handler does not match an absent Model.
-                Entity<?> target = binding.get().context(message)
-                        .resolve(model.modelType(), model.associationProperty());
-                boolean present = target != null && target.isPresent();
+                boolean present = binding.get().present(parameter, model, message, references, plan);
                 if (!present && binding.get().firstSkip(parameter) && log.isInfoEnabled()) {
                     // INFO on purpose: WARN and above are forwarded to the error log, and an absent Model is often
                     // an expected reason not to react.
-                    log.info("Skipped {} for {} {}: {} '{}' does not exist. Declare the parameter @Nullable to "
+                    log.info("Skipped {} for {} {}: {}{} does not exist. Declare the parameter @Nullable to "
                              + "handle the message without it.",
                              parameter.getDeclaringExecutable().toGenericString(),
                              message.getMessageType().name().toLowerCase(), message.getPayloadClass().getSimpleName(),
-                             model.modelType().getSimpleName(), references.modelId());
+                             model.modelType().getSimpleName(),
+                             references.present() ? " '" + references.modelId() + "'" : "");
                 }
                 return present;
             }
             return true;
         }
         Entity<?> entity = context.get().resolve(model.modelType(), model.associationProperty());
-        return entity == null ? isNullable(parameter)
-                : model.graphWrapped() || entity.isPresent() || isNullable(parameter);
+        if (entity == null || entity.isEmpty()) { return isNullable(parameter) || entity != null && model.graphWrapped(); }
+        // An update with methods for several types of a Model uses those for the type that is stored.
+        return model.modelType().isInstance(entity.get());
     }
 
     private static boolean requestWithoutModelContext(Object input) {
@@ -262,18 +262,17 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
     }
 
     /**
-     * Whether an event, notification or schedule handler's bare, non-null Model parameter has to be checked for
-     * presence while matching. Such a message has already happened and cannot be refused, so its handler is skipped
+     * Whether an event, notification or schedule handler's non-null Model parameter has to be checked for presence
+     * while matching. The Graph of a Model that does not exist is empty, but without an ancestor there is no Graph. Such a message has already happened and cannot be refused, so its handler is skipped
      * when the Model is absent. The check needs the handled message as the current message so the load uses its read boundary.
      */
     private static boolean requiresPresentModel(
             Parameter parameter, EntityMetadata.ModelParameter model, DeserializingMessage message,
-            EntityMetadata.ExecutableParameters plan) {
+            MutationPlan.DirectReferences references) {
         return (message.getMessageType() == MessageType.EVENT || message.getMessageType() == MessageType.NOTIFICATION
                 || message.getMessageType() == MessageType.SCHEDULE)
-               && !model.graphWrapped() && !isNullable(parameter)
-               && DeserializingMessage.getCurrent() == message && !Entity.isLoading()
-               && documentFallbackResolver(message, plan) == null;
+               && !(model.graphWrapped() && references.present()) && !isNullable(parameter)
+               && DeserializingMessage.getCurrent() == message && !Entity.isLoading();
     }
 
     private static Object modelArgument(
@@ -311,8 +310,8 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
                 input instanceof DeserializingMessage message ? modelContext(message, plan) : null);
         Entity<?> entity = context == null ? null
                 : context.resolve(model.modelType(), model.associationProperty());
-        if (model.graphWrapped()) {
-            return entity == null ? null : Graphs.lazy(entity, context, modelRepository(input));
+        if (model.graphWrapped() && entity != null) {
+            return Graphs.lazy(entity, context, modelRepository(input));
         }
         if (entity == null || !entity.isPresent()) {
             if (isNullable(parameter)) {
@@ -501,6 +500,16 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
             return identity.entity().get();
         }
 
+        /** Whether there is a Model for this parameter, or a Graph of it. */
+        private boolean present(Parameter parameter, EntityMetadata.ModelParameter model, DeserializingMessage message,
+                                MutationPlan.DirectReferences references, EntityMetadata.ExecutableParameters plan) {
+            ModelGraphResolver fallback = documentFallbackResolver(message, plan);
+            Graph<?> graph = fallback == null ? null
+                    : graph(parameter, model, references, fallback, modelRepository(message));
+            Entity<?> entity = graph == null ? context(message).resolve(model.modelType(), model.associationProperty())
+                    : model.graphWrapped() ? null : strictEntity(graph, fallback);
+            return model.graphWrapped() ? graph != null || entity != null : entity != null && entity.isPresent();
+        }
 
         /** Whether this is the first time the handled message skips the handler for this parameter. */
         private synchronized boolean firstSkip(Parameter parameter) {

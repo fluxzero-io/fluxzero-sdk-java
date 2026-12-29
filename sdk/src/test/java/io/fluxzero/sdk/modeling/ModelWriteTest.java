@@ -432,8 +432,8 @@ class ModelWriteTest {
                     assertThrows(IllegalArgumentException.class, () -> item.apply(update));
                     assertThrows(IllegalArgumentException.class, () -> item.assertAndApply(update));
                     assertThrows(IllegalArgumentException.class, () -> item.stageChanges().apply(update));
-                    item.assertLegal(update);
-                    item.stageChanges().assertLegal(update).commit();
+                    assertThrows(IllegalArgumentException.class, () -> item.assertLegal(update));
+                    assertThrows(IllegalArgumentException.class, () -> item.stageChanges().assertLegal(update));
                 })
                 .expectSuccessfulResult().expectNoEvents().expectNoErrors();
     }

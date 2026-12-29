@@ -16,13 +16,16 @@
 
 package io.fluxzero.sdk.modeling;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.modeling.ModelHeadState;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
+import lombok.Getter;
 import lombok.ToString;
 import lombok.Value;
 import lombok.experimental.Accessors;
@@ -65,6 +68,23 @@ public class ImmutableModelRoot<T> extends ImmutableRoot<T>
     @EqualsAndHashCode.Include
     java.util.Map<String, io.fluxzero.sdk.scheduling.DeadlineInfo> deadlines = java.util.Map.of();
 
+    /** What changes in memory did to the relationships that are stored for this Model. */
+    @JsonIgnore
+    @Builder.Default
+    @ToString.Exclude
+    @Getter(AccessLevel.PACKAGE)
+    transient RelationshipChange relationshipChange = RelationshipChange.NONE;
+
+    /** This revision, whose value was changed in memory and which had these changes of relationships before. */
+    ImmutableModelRoot<T> withRelationshipChange(RelationshipChange change) {
+        return change.equals(relationshipChange) ? this : toBuilder().relationshipChange(change).build();
+    }
+
+    /** This revision, to which a change in memory of the other one led. */
+    ImmutableModelRoot<T> changedFrom(Entity<?> before) {
+        return withRelationshipChange(RelationshipChange.of(before).then(before.get(), get()));
+    }
+
     /** Returns this revision with its immutable SDK-owned deadline metadata. */
     public ImmutableModelRoot<T> withDeadlines(java.util.Map<String, io.fluxzero.sdk.scheduling.DeadlineInfo> value) {
         return deadlines.equals(value) ? this : toBuilder().deadlines(java.util.Map.copyOf(value)).build();
@@ -87,6 +107,7 @@ public class ImmutableModelRoot<T> extends ImmutableRoot<T>
               lastEventId, lastEventIndex, timestamp, sequenceNumber, previous);
         this.stateIndex = stateIndex;
         this.deadlines = java.util.Map.of();
+        this.relationshipChange = stateIndex < 0L && value != null ? RelationshipChange.CREATED : RelationshipChange.NONE;
     }
 
     private ImmutableModelRoot(
@@ -98,6 +119,7 @@ public class ImmutableModelRoot<T> extends ImmutableRoot<T>
         super(source, lastEventId, lastEventIndex, sequenceNumber, previous);
         this.stateIndex = source.stateIndex;
         this.deadlines = source.deadlines;
+        this.relationshipChange = source.relationshipChange;
     }
 
     /** Creates a new uncommitted model root with the current timestamp. */
@@ -152,6 +174,9 @@ public class ImmutableModelRoot<T> extends ImmutableRoot<T>
         }
 
         @Override
+        RelationshipChange relationshipChange() { return RelationshipChange.NONE.then(this, null); }
+
+        @Override
         public Entity<T> previous() {
             ApplyReads.noteOther();
             return replaced();
@@ -190,7 +215,7 @@ public class ImmutableModelRoot<T> extends ImmutableRoot<T>
             if (changed != null) { return (Entity<T>) changed.getOrDefault(id().toString(), this); }
         }
         Entity<T> applied = super.apply(new DeserializingMessage(update, MessageType.EVENT, null, serializer()));
-        return applied == this ? this : ((ImmutableModelRoot<T>) applied).withPrevious(this);
+        return applied == this ? this : ((ImmutableModelRoot<T>) applied).withPrevious(this).changedFrom(this);
     }
 
     @Override

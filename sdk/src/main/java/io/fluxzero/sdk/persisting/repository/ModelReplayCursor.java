@@ -868,7 +868,7 @@ final class ModelReplayCursor {
     CommitAttempt context(
             MutationPlan.Resolution resolution,
             ModelReadBoundary boundary,
-            Map<String, Object> stagedValues,
+            Map<String, Entity<?>> stagedValues,
             Function<String, Entity<?>> pendingAncestor,
             ModelCacheTracker cacheTracker,
             boolean requireBoundary) {
@@ -880,7 +880,7 @@ final class ModelReplayCursor {
     CommitAttempt context(
             MutationPlan.Resolution resolution,
             ModelReadBoundary boundary,
-            Map<String, Object> stagedValues,
+            Map<String, Entity<?>> stagedValues,
             Function<String, Entity<?>> pendingAncestor,
             ModelCacheTracker cacheTracker,
             boolean requireBoundary,
@@ -893,7 +893,7 @@ final class ModelReplayCursor {
     CommitAttempt context(
             MutationPlan.Resolution resolution,
             ModelReadBoundary boundary,
-            Map<String, Object> stagedValues,
+            Map<String, Entity<?>> stagedValues,
             Function<String, Entity<?>> pendingAncestor,
             ModelCacheTracker cacheTracker,
             boolean requireBoundary,
@@ -988,7 +988,7 @@ final class ModelReplayCursor {
     }
 
     /** Establishes a namespace boundary and validates current values before mutation evaluation begins. */
-    CommitAttempt contextAtStorage(MutationPlan.Resolution resolution, Map<String, Object> stagedValues,
+    CommitAttempt contextAtStorage(MutationPlan.Resolution resolution, Map<String, Entity<?>> stagedValues,
                                     Function<String, Entity<?>> pendingAncestor, ModelCacheTracker cacheTracker) {
         for (int attempt = 0; attempt < MAX_DOCUMENT_REBASE_ATTEMPTS; attempt++) {
             try {
@@ -1007,7 +1007,7 @@ final class ModelReplayCursor {
     private CommitAttempt contextAtBoundary(
             MutationPlan.Resolution resolution,
             ModelReadBoundary boundary,
-            Map<String, Object> stagedValues,
+            Map<String, Entity<?>> stagedValues,
             Function<String, Entity<?>> pendingAncestor,
             ModelCacheTracker cacheTracker,
             boolean requireBoundary,
@@ -1017,7 +1017,7 @@ final class ModelReplayCursor {
     }
 
     private CommitAttempt contextAtBoundary(MutationPlan.Resolution resolution, ModelReadBoundary boundary,
-                                             Map<String, Object> stagedValues,
+                                             Map<String, Entity<?>> stagedValues,
                                              Function<String, Entity<?>> pendingAncestor, ModelCacheTracker cacheTracker,
                                              boolean requireBoundary, boolean migration, boolean forceStorageBoundary) {
         return contextAtBoundary(resolution, boundary, stagedValues, pendingAncestor, cacheTracker,
@@ -1045,7 +1045,7 @@ final class ModelReplayCursor {
     }
 
     private CommitAttempt contextAtBoundary(MutationPlan.Resolution resolution, ModelReadBoundary boundary,
-                                             Map<String, Object> stagedValues,
+                                             Map<String, Entity<?>> stagedValues,
                                              Function<String, Entity<?>> pendingAncestor, ModelCacheTracker cacheTracker,
                                              boolean requireBoundary, boolean migration, boolean forceStorageBoundary,
                                              HeadProbe probe) {
@@ -1075,7 +1075,7 @@ final class ModelReplayCursor {
     }
 
     private CommitAttempt contextAtBoundary(MutationPlan.Resolution resolution, ModelReadBoundary boundary,
-                                             Map<String, Object> stagedValues, Function<String, Entity<?>> pendingAncestor,
+                                             Map<String, Entity<?>> stagedValues, Function<String, Entity<?>> pendingAncestor,
                                              ModelCacheTracker cacheTracker, boolean requireBoundary, boolean migration,
                                              boolean forceStorageBoundary, HeadProbe probe, boolean modelAliasRead) {
         ApplyReads.noteOther();
@@ -2159,18 +2159,7 @@ final class ModelReplayCursor {
             return null;
         }
         Set<String> roots = Set.of(rootId);
-        List<ModelGraphEdge> edges = new ArrayList<>();
-        for (ModelGraphEdge edge : ancestry.edges()) {
-            if (!staged.containsKey(edge.getChildId())) {
-                edges.add(edge);
-            }
-        }
-        staged.forEach((id, entity) -> {
-            if (entity.get() != null) {
-                EntityMetadata.validate(entity.type()).parentRelationships(id, entity.get()).stream()
-                        .map(relationship -> relationship.asGraphEdge(id)).forEach(edges::add);
-            }
-        });
+        List<ModelGraphEdge> edges = Graphs.relationships(ancestry.edges(), staged);
         LinkedHashSet<String> selected = new LinkedHashSet<>(roots);
         Graphs.ancestors(roots, edges, -1, -1).forEach(ancestor -> selected.add(ancestor.id()));
         edges.removeIf(edge -> !selected.contains(edge.getChildId()));
@@ -2181,7 +2170,7 @@ final class ModelReplayCursor {
         Map<String, ModelGraphResolver.ModelNode> nodes = new LinkedHashMap<>();
         for (String id : selected) {
             Entity<?> overlay = staged.get(id);
-            if (overlay != null) {
+            if (overlay != null && Graphs.replacesParents(overlay)) {
                 nodes.put(id, new ModelGraphResolver.ModelNode(
                         id, modelTypeResolver.modelName(overlay.type()), overlay.type(), () -> overlay));
                 continue;
@@ -2201,10 +2190,9 @@ final class ModelReplayCursor {
                 || !cacheTracker.relationshipsRetainedSince(id, ancestry.stateIndex())) {
                 return null;
             }
-            Entity<?> entity = current.entity();
+            Entity<?> entity = overlay == null ? current.entity() : overlay;
             nodes.put(id, new ModelGraphResolver.ModelNode(id, head.getModelType(), type, () -> entity));
         }
-        edges.removeIf(edge -> staged.containsKey(edge.getParentId()) && staged.get(edge.getParentId()).get() == null);
         return new ModelGraphResolver.Relations(boundary, nodes, edges, selected, false);
     }
 
@@ -2212,8 +2200,15 @@ final class ModelReplayCursor {
             List<String> modelIds, ModelRelationshipRead.Direction direction,
             ModelReadBoundary boundary, Map<String, Entity<?>> staged, boolean historical, boolean recursive,
             ModelCacheTracker cacheTracker, boolean retainAncestry) {
+        List<String> requested = modelIds;
+        if (direction == ModelRelationshipRead.Direction.PARENTS && staged.values().stream().anyMatch(Graphs::replacesParents)) {
+            // Storage does not know that these parents can be reached.
+            Set<String> ids = new LinkedHashSet<>(modelIds);
+            Graphs.relationships(List.of(), staged).forEach(edge -> ids.add(edge.getParentId()));
+            requested = List.copyOf(ids);
+        }
         GetModelGraphResult response = getModelGraph(new GetModelGraph(
-                modelIds, boundary, direction == ModelRelationshipRead.Direction.CHILDREN && !recursive ? 1 : -1, -1, 0, 0L,
+                requested, boundary, direction == ModelRelationshipRead.Direction.CHILDREN && !recursive ? 1 : -1, -1, 0, 0L,
                 direction == ModelRelationshipRead.Direction.CHILDREN
                         ? GetModelGraph.TraversalDirection.DESCENDANTS : GetModelGraph.TraversalDirection.ANCESTORS,
                 false).withDocumentVersionTypes(documentVersionTypes()));
@@ -2235,21 +2230,9 @@ final class ModelReplayCursor {
         }
         ModelReadBoundary pinned = boundary.resolved(stateIndex);
         Set<String> roots = new LinkedHashSet<>(modelIds);
-        List<ModelGraphEdge> edges = new ArrayList<>();
-        for (ModelGraphEdge edge : response.getEdges()) {
-            if (!staged.containsKey(edge.getChildId())) {
-                edges.add(edge);
-            }
-        }
-        staged.forEach((id, entity) -> {
-            if (entity.get() != null) {
-                EntityMetadata.validate(entity.type()).parentRelationships(id, entity.get()).stream()
-                        .map(relationship -> relationship.asGraphEdge(id)).forEach(edges::add);
-            }
-        });
+        List<ModelGraphEdge> edges = Graphs.relationships(response.getEdges(), staged);
         LinkedHashSet<String> selected = new LinkedHashSet<>(roots);
         if (direction == ModelRelationshipRead.Direction.CHILDREN) {
-            edges.removeIf(edge -> staged.containsKey(edge.getParentId()) && staged.get(edge.getParentId()).get() == null);
             if (recursive && !edges.isEmpty()) {
                 Map<String, List<String>> children = new LinkedHashMap<>();
                 edges.forEach(edge -> children.computeIfAbsent(edge.getParentId(), ignored -> new ArrayList<>())
@@ -2354,12 +2337,14 @@ final class ModelReplayCursor {
         }
         if (direction == ModelRelationshipRead.Direction.PARENTS) {
             edges.removeIf(edge -> !nodes.containsKey(edge.getParentId())
-                                  || staged.containsKey(edge.getParentId()) && staged.get(edge.getParentId()).get() == null);
+                                  || staged.containsKey(edge.getParentId()) && staged.get(edge.getParentId()).isEmpty());
         }
         Set<String> complete = new LinkedHashSet<>(roots);
         if (recursive || direction == ModelRelationshipRead.Direction.PARENTS) {
             response.getEvents().getStreams().forEach(stream -> complete.add(stream.getModelId()));
-            if (!recursive) { complete.addAll(staged.keySet()); }
+            if (!recursive) {
+                staged.forEach((id, entity) -> { if (Graphs.replacesParents(entity)) { complete.add(id); } });
+            }
             // Staged-only nodes and subtrees hidden by the overlay have not supplied complete collections.
             complete.retainAll(selected);
         }
@@ -3029,7 +3014,7 @@ final class ModelReplayCursor {
     AncestorResult resolveAncestors(
             MutationPlan.Resolution resolution,
             ModelReadBoundary boundary,
-            Map<String, Object> stagedValues,
+            Map<String, Entity<?>> stagedValues,
             Function<String, Entity<?>> pendingAncestor) {
         return resolveAncestors(
                 resolution, boundary, stagedValues, pendingAncestor,
@@ -3040,7 +3025,7 @@ final class ModelReplayCursor {
     AncestorResult resolveAncestors(
             MutationPlan.Resolution resolution,
             ModelReadBoundary boundary,
-            Map<String, Object> stagedValues,
+            Map<String, Entity<?>> stagedValues,
             Function<String, Entity<?>> pendingAncestor,
             boolean requireAncestors,
             boolean closestAncestorsOnly,
@@ -3054,9 +3039,8 @@ final class ModelReplayCursor {
         }
         LinkedHashSet<String> roots = new LinkedHashSet<>();
         resolution.models().forEach(target -> roots.add(target.modelId()));
-        LinkedHashMap<String, Object> effectiveStagedValues = new LinkedHashMap<>(stagedValues);
+        LinkedHashMap<String, Entity<?>> effectiveStagedValues = new LinkedHashMap<>(stagedValues);
         Map<String, Class<?>> stagedTypes;
-        List<ModelGraphEdge> stagedEdges;
         GetModelGraphResult graph;
         for (int expansion = 0; ; expansion++) {
             if (maxDepth >= 0 && expansion > maxDepth) {
@@ -3065,21 +3049,16 @@ final class ModelReplayCursor {
             }
             LinkedHashSet<String> requestRoots = new LinkedHashSet<>(roots);
             stagedTypes = new LinkedHashMap<>();
-            stagedEdges = new ArrayList<>();
-            for (Map.Entry<String, Object> entry : effectiveStagedValues.entrySet()) {
+            for (Map.Entry<String, Entity<?>> entry : effectiveStagedValues.entrySet()) {
                 requestRoots.add(entry.getKey());
-                Object value = entry.getValue();
+                Object value = entry.getValue().get();
                 if (value == null) {
                     continue;
                 }
-                EntityMetadata metadata = EntityMetadata.validate(value.getClass());
+                EntityMetadata.validate(value.getClass());
                 stagedTypes.put(entry.getKey(), value.getClass());
-                for (EntityMetadata.ParentRelationship relationship :
-                        metadata.parentRelationships(entry.getKey(), value)) {
-                    requestRoots.add(relationship.parentId());
-                    stagedEdges.add(relationship.asGraphEdge(entry.getKey()));
-                }
             }
+            Graphs.relationships(List.of(), effectiveStagedValues).forEach(edge -> requestRoots.add(edge.getParentId()));
             if (maxModels >= 0 && requestRoots.size() > maxModels) {
                 throw new IllegalStateException(
                         "Model commit requires more than %d ancestor traversal roots".formatted(maxModels));
@@ -3091,11 +3070,7 @@ final class ModelReplayCursor {
                 break;
             }
         }
-        List<ModelGraphEdge> edges = new ArrayList<>(graph.getEdges());
-        if (!effectiveStagedValues.isEmpty()) {
-            edges.removeIf(edge -> effectiveStagedValues.containsKey(edge.getChildId()));
-            edges.addAll(stagedEdges);
-        }
+        List<ModelGraphEdge> edges = Graphs.relationships(graph.getEdges(), effectiveStagedValues);
         Map<String, ModelHeadState> heads = new LinkedHashMap<>();
         graph.getEvents().getStreams().forEach(stream -> {
             if (stream.getHead() != null) {
@@ -3122,7 +3097,7 @@ final class ModelReplayCursor {
             List<ModelGraphEdge> edges,
             Map<String, ModelHeadState> heads,
             Map<String, Class<?>> stagedTypes,
-            Map<String, Object> stagedValues,
+            Map<String, Entity<?>> stagedValues,
             long stateIndex,
             boolean requireAncestors,
             boolean closestAncestorsOnly,
@@ -3173,9 +3148,9 @@ final class ModelReplayCursor {
                 if (!requireAncestors || !dependency.required()) {
                     continue;
                 }
-                Map<String, Object> staged = stagedValues;
+                Map<String, Entity<?>> staged = stagedValues;
                 Predicate<String> exists = root -> staged.containsKey(root)
-                        ? staged.get(root) != null : heads.get(root) != null && !heads.get(root).isDeleted()
+                        ? staged.get(root).isPresent() : heads.get(root) != null && !heads.get(root).isDeleted()
                                 && resolution.models().stream().noneMatch(target -> target.modelId().equals(root)
                                         && aliasOfOtherModel(target, root, heads.get(root)));
                 if (staged != null && (dependency.assertion() && dependency.association() == null
@@ -3188,6 +3163,12 @@ final class ModelReplayCursor {
                     // that the missing Model is reported. Other handlers keep the error, as does an explicit qualifier
                     // of an assertion that matches nothing: it names a property or path.
                     continue;
+                }
+                if (staged != null && !Entity.isLoading() && resolution.models().stream().anyMatch(
+                        target -> EntityMetadata.mayHaveAncestor(
+                                target.modelType(), dependency.modelType(), dependency.association()))) {
+                    // The Models can have this ancestor, but do not have one now. It is missing like any other Model.
+                    throw ModelErrors.notFound();
                 }
                 throw new IllegalStateException(
                         "No reachable ancestor of type %s%s was found for %s from model roots %s"
@@ -3306,24 +3287,21 @@ final class ModelReplayCursor {
     }
 
     /** Whether at most the target itself was changed in memory, without a change of its parents. */
-    private static boolean keepsParents(MutationPlan.ResolvedModel target, Map<String, Object> stagedValues,
+    private static boolean keepsParents(MutationPlan.ResolvedModel target, Map<String, Entity<?>> stagedValues,
                                         ModelCacheTracker cacheTracker) {
         if (stagedValues.isEmpty()) { return true; }
         String id = target.modelId();
-        Object staged = stagedValues.size() == 1 ? stagedValues.get(id) : null;
+        Entity<?> staged = stagedValues.size() == 1 ? stagedValues.get(id) : null;
         ModelCacheTracker.CurrentModel stored =
                 staged == null ? null : cacheTracker.peekCurrentVersion(id, target.modelType());
-        if (stored == null || stored.entity().isEmpty() || stored.entity().get().getClass() != staged.getClass()) {
-            return false;
-        }
-        EntityMetadata metadata = EntityMetadata.of(staged.getClass());
-        return metadata.parentRelationships(id, stored.entity().get()).equals(metadata.parentRelationships(id, staged));
+        return stored != null && stored.entity().isPresent() && staged.isPresent()
+               && stored.entity().get().getClass() == staged.get().getClass() && Graphs.keepsRelationships(staged);
     }
 
     private boolean addPendingAncestorValues(
             Collection<String> requestRoots,
             GetModelGraphResult graph,
-            Map<String, Object> stagedValues,
+            Map<String, Entity<?>> stagedValues,
             Function<String, Entity<?>> pendingAncestor) {
         LinkedHashSet<String> candidateIds = new LinkedHashSet<>(requestRoots);
         graph.getEvents().getStreams().forEach(
@@ -3339,7 +3317,7 @@ final class ModelReplayCursor {
             }
             Entity<?> pending = pendingAncestor.apply(modelId);
             if (pending != null) {
-                stagedValues.put(modelId, pending.get());
+                stagedValues.put(modelId, pending);
                 changed = true;
             }
         }
@@ -4804,13 +4782,11 @@ final class ModelReplayCursor {
             Map<String, String> aliases = new LinkedHashMap<>();
             resolution = selectRetainedAliases(resolution, context.replayedAliasSelections(), aliases);
             if (resolution.hasAncestorDependencies()) {
-                Map<String, Object> staged = new LinkedHashMap<>();
-                context.entities().forEach((id, entity) -> staged.put(id, entity.get()));
                 resolution = resolveAncestors(resolution,
                         membership.getSubstep() == 0 ? ModelReadBoundary.at(membership.getReadStateIndex())
                                 : ModelReadBoundary.commit(membership.getCommitId(), membership.getSubstep() - 1),
-                        staged, null, true, false, false, COMMIT_ANCESTOR_MAX_DEPTH, COMMIT_ANCESTOR_MAX_MODELS)
-                        .resolution();
+                        context.entities(), null, true, false, false, COMMIT_ANCESTOR_MAX_DEPTH,
+                        COMMIT_ANCESTOR_MAX_MODELS).resolution();
             }
             List<MutationPlan.ResolvedModel> missing = resolution.models().stream()
                     .filter(value -> !context.entities().containsKey(value.modelId())).toList();

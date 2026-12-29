@@ -437,8 +437,7 @@ final class DeadlinePlan {
         if (declaration.parameters().stream().anyMatch(p -> p.modelType().isAssignableFrom(change.modelType())
                 || change.modelType().isAssignableFrom(p.modelType()))) { return true; }
         // Moving an intermediate ancestor can change which value is injected even if its own type is not injected.
-        return !change.metadata().parentRelationships(change.modelId(), first.before())
-                .equals(change.metadata().parentRelationships(change.modelId(), change.after()));
+        return !EntityMetadata.sameParents(first.before(), change.after());
     }
 
     private static boolean potentiallyRelated(Class<?> owner, Class<?> changed, boolean graph) {

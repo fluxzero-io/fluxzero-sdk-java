@@ -22,6 +22,7 @@ import io.fluxzero.common.api.Metadata;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * Reserved metadata keys identifying events emitted by an independent-model commit.
@@ -56,28 +57,46 @@ public final class ModelEventMetadata {
      */
     public static final String CASCADE_SUBSTEPS = "$modelCascadeSubsteps";
 
+    /**
+     * Comma-separated other substeps with changes that this event reports. An update that changes Models through their
+     * Graphs is published once, while these changes are stored in substeps of their own. Handlers of the event observe
+     * the state after the last of them. Without this key, the event reports the changes of {@link #SUBSTEP}.
+     */
+    public static final String CHANGE_SUBSTEPS = "$modelChangeSubsteps";
+
     /** Immutable metadata keys scoped to one committed Model change. */
-    public static final Set<String> IDENTITY_KEYS = Set.of(COMMIT_ID, SUBSTEP, ALIAS_BINDINGS, CASCADE_SUBSTEPS);
+    public static final Set<String> IDENTITY_KEYS = Set.of(
+            COMMIT_ID, SUBSTEP, ALIAS_BINDINGS, CASCADE_SUBSTEPS, CHANGE_SUBSTEPS);
 
     /** Returns the bounded, ordered cascade references, rejecting malformed or backward references. */
     public static List<Integer> cascadeSubsteps(Metadata metadata) {
-        String value = metadata == null ? null : metadata.get(CASCADE_SUBSTEPS);
+        return substeps(metadata, CASCADE_SUBSTEPS, false);
+    }
+
+    /** Returns the ordered substeps with the changes that an event reports, its own substep included. */
+    public static List<Integer> changeSubsteps(Metadata metadata) {
+        List<Integer> others = substeps(metadata, CHANGE_SUBSTEPS, true);
+        return Stream.concat(Stream.of(readBoundary(metadata).substep()), others.stream()).sorted().toList();
+    }
+
+    private static List<Integer> substeps(Metadata metadata, String key, boolean preceding) {
+        String value = metadata == null ? null : metadata.get(key);
         if (value == null) {
             return List.of();
         }
         ModelReadBoundary boundary = readBoundary(metadata);
         if (boundary == null || value.length() > 60_000) {
-            throw new IllegalArgumentException("Invalid Model cascade references");
+            throw new IllegalArgumentException("Invalid Model substep references");
         }
         List<Integer> result = new ArrayList<>();
-        int preceding = boundary.substep();
+        int previous = preceding ? -1 : boundary.substep();
         for (String field : value.split(",", -1)) {
             int substep = Integer.parseInt(field);
-            if (substep <= preceding) {
-                throw new IllegalArgumentException("Invalid Model cascade substep " + substep);
+            if (substep <= previous || substep == boundary.substep()) {
+                throw new IllegalArgumentException("Invalid Model substep " + substep);
             }
             result.add(substep);
-            preceding = substep;
+            previous = substep;
         }
         return List.copyOf(result);
     }
@@ -104,7 +123,7 @@ public final class ModelEventMetadata {
     }
 
     /**
-     * Returns the Model boundary carried by a Model event, or falls back to an existing global event index.
+     * Returns the Model boundary after the changes that an event reports, or falls back to an existing global event index.
      *
      * <p>The fallback lets events that predate Model metadata address state reconstructed from that same published
      * event. Without migration coordination, an event without a Model mapping retains ordinary current-state behavior.
@@ -114,6 +133,9 @@ public final class ModelEventMetadata {
     public static ModelReadBoundary readBoundary(
             Metadata metadata, MessageType messageType, Long messageIndex) {
         ModelReadBoundary boundary = readBoundary(metadata);
+        if (boundary != null && metadata.containsKey(CHANGE_SUBSTEPS)) {
+            return ModelReadBoundary.commit(boundary.commitId(), changeSubsteps(metadata).getLast());
+        }
         return boundary != null
                || messageType != MessageType.EVENT
                || messageIndex == null

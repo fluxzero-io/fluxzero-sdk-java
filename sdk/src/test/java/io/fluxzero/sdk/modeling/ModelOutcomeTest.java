@@ -477,8 +477,8 @@ class ModelOutcomeTest {
             fixture.givenCommands(new CountTo("c", 0, 0, document), new CountTo("c", 1, 3, document))
                     .whenCommand(new CountTo("c", 4, 5, document)).expectSuccessfulResult();
             Object live = load(fixture, "c", type);
-            // An apply receives the Model as it was before the update. Only the last document of a commit is kept.
-            assertEquals(document ? new CounterDocument("c", 5, List.of(-1, -1, 0, 1, -1, 3))
+            // An apply receives the Model as it was before the update.
+            assertEquals(document ? new CounterDocument("c", 5, List.of(-1, -1, 0, 1, 2, 3))
                                  : new Counter("c", 5, List.of(-1, -1, 0, 1, 2, 3)), live);
             fixture.getFluxzero().cache().clear();
             assertEquals(live, load(fixture, "c", type));

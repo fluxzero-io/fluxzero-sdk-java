@@ -38,6 +38,13 @@ record EmbeddedModelPlan(Class<?> rootType, List<EntityMetadata.HandlerMethod> m
         return result;
     }
 
+    /** The types of the root and of what it can contain. That is {@code Object} if a member can have an unknown type. */
+    static List<Class<?>> possibleTypes(Class<?> root) {
+        List<Class<?>> result = entityTypes(root);
+        if (open(root)) { result.add(Object.class); }
+        return result;
+    }
+
     /** See {@link AnnotatedEntityHolder#requireWithers(Class)}. */
     static void requireWithers(Class<?> root) {
         entityTypes(root).stream().filter(type -> !java.lang.reflect.Modifier.isAbstract(type.getModifiers()))
@@ -45,6 +52,12 @@ record EmbeddedModelPlan(Class<?> rootType, List<EntityMetadata.HandlerMethod> m
     }
 
     boolean dynamic() { return open(rootType); }
+
+    /** Whether the update itself can change a member, and not only an update that a member replaces it by. */
+    boolean applies() {
+        return writes && (dynamic() || methods.stream().anyMatch(
+                method -> method.kind() == EntityMetadata.HandlerKind.APPLY));
+    }
 
     private static boolean open(Class<?> root) {
         return structure(root).open();

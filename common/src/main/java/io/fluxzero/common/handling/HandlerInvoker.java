@@ -58,7 +58,8 @@ public interface HandlerInvoker extends HandlerDescriptor {
      * Whether asynchronous invocations in one tracked batch must retain the generic message-segment order.
      *
      * <p>The default is {@code true}. Framework invokers may return {@code false} only when they own a stricter
-     * ordering mechanism based on the actual state read and written by the invocation.</p>
+     * ordering mechanism based on the actual state read and written by the invocation. If they also prepare a
+     * {@link PreparedInvocation}, they still start after earlier handlers that do not own such a mechanism.</p>
      */
     default boolean requiresBatchSegmentOrder() {
         return true;
@@ -73,6 +74,15 @@ public interface HandlerInvoker extends HandlerDescriptor {
      */
     default Registration prepareAsyncInvocation() {
         return null;
+    }
+
+    /**
+     * A preparation of which later messages with the same segment can already be handled before the result of the
+     * invocation is complete, because they can see what it is going to store.
+     */
+    interface PreparedInvocation extends Registration {
+        /** Completes, normally or not, once later messages can see the changes of this invocation. */
+        java.util.concurrent.CompletionStage<?> visible();
     }
 
     /** Returns the original invoker beneath any standard delegating invokers. */

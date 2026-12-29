@@ -114,6 +114,22 @@ class ModelNoLostUpdateTest {
                 .expectThat(shop(shop -> shop.getItems().getFirst().getStock(), -1));
     }
 
+    /** A member can replace an update of another Model. Through the Graph of its owner, that update changes nothing. */
+    @ParameterizedTest
+    @EnumSource
+    void anotherModelThanThatOfTheGraph(Route route) {
+        ThrowingPredicate<Throwable> anotherModel = e -> String.valueOf(e.getMessage()).contains("Branch");
+        Then<?> made = route.when(shop(false), new Sell("shop", "listed", "known", 5, false));
+        if (route == Route.GRAPH || route == Route.STAGED) {
+            made.expectExceptionalResult(anotherModel).andThen()
+                    .whenExecuting(fc -> Fluxzero.loadModel("shop", Shop.class)
+                            .assertLegal(new Sell("shop", "listed", "known", 5, false)))
+                    .expectExceptionalResult(anotherModel);
+        }
+        made.expectThat(model("known", Branch.class, Branch::stock,
+                              route == Route.GRAPH || route == Route.STAGED ? 1 : 6));
+    }
+
     /** The parent of a missing Model is unknown. That must not hide that the Model itself is missing. */
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
@@ -180,6 +196,9 @@ class ModelNoLostUpdateTest {
         @EntityId @EqualsAndHashCode.Include String itemId;
         int stock;
 
+        @InterceptApply Object replace(Sell update) {
+            return update.checked() ? update : new Sell(update.shopId(), itemId, update.branchId(), update.stock() + 1, true);
+        }
         @Apply Item apply(Restock update) { return withStock(update.stock()); }
         @Apply Item apply(CopyStock update, Branch branch) { return withStock(branch.stock()); }
         @Apply Item apply(CopyStockIfKnown update, @Nullable Branch branch) {
@@ -222,6 +241,9 @@ class ModelNoLostUpdateTest {
         }
     }
 
+    record Sell(String shopId, String itemId, String branchId, int stock, boolean checked) {
+        @Apply Branch apply(Branch branch) { return new Branch(branchId, branch.shopId(), stock); }
+    }
     record Restock(String shopId, String itemId, int stock) {}
 
     record CopyStock(String shopId, String itemId, String branchId) {}

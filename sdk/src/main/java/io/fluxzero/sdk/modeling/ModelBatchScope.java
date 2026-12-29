@@ -15,6 +15,7 @@
 package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.Registration;
+import io.fluxzero.common.handling.HandlerInvoker;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
@@ -103,7 +104,7 @@ public final class ModelBatchScope {
             scope.stageModel(
                     repositoryOwner, producer,
                     effectiveNamespace, modelId, type, initial.existedBefore(), initial.beforeAliases(), value,
-                    initial.beforeSequenceNumber(), position, segment);
+                    initial.beforeSequenceNumber(), position, segment, evaluation.transitions());
         });
     }
 
@@ -142,6 +143,11 @@ public final class ModelBatchScope {
                  || cause instanceof ModelCommitConflictException conflict && conflict.getReadConflict() != null);
     }
 
+    /** Whether commits with this policy are ordered by what they read and write, instead of finishing with their handler. */
+    static boolean coordinates(ModelCommitPolicy policy) {
+        return policy.commitAfterBatch() || policy.awaitAfterBatch();
+    }
+
     static CommitCoordination register(
             Object key, DeserializingMessage message,
             ModelCommitPolicy policy, BatchLifecycle lifecycle) {
@@ -157,8 +163,7 @@ public final class ModelBatchScope {
     private static CommitCoordination register(
             Object key, DeserializingMessage message,
             ModelCommitPolicy policy, BatchLifecycle lifecycle, boolean asynchronous) {
-        if (policy == null || DeserializingMessage.getCurrent() == null
-            || !policy.commitAfterBatch() && !policy.awaitAfterBatch()) {
+        if (policy == null || DeserializingMessage.getCurrent() == null || !coordinates(policy)) {
             return CommitCoordination.direct();
         }
         ModelBatchScope scope = DeserializingMessage.computeForMessageBatchIfAbsent(
@@ -219,15 +224,16 @@ public final class ModelBatchScope {
             return durable;
         }
         String id = lookup.removed() ? requestedId : lookup.modelId();
-        if (durable instanceof ImmutableEntity<?> immutable) {
-            return (Entity<T>) immutable.toBuilder()
-                    .id(id).type((Class) actualType)
-                    .idProperty(EntityMetadata.of(actualType).entityIdName())
-                    .value(lookup.removed() ? null : stagedValue).build();
-        }
-        return (Entity<T>) ImmutableModelRoot.initial(
-                id, (Class) actualType, EntityMetadata.of(actualType).entityIdName(),
-                lookup.removed() ? null : stagedValue);
+        Entity<T> result = durable instanceof ImmutableEntity<?> immutable
+                ? (Entity<T>) immutable.toBuilder()
+                        .id(id).type((Class) actualType)
+                        .idProperty(EntityMetadata.of(actualType).entityIdName())
+                        .value(lookup.removed() ? null : stagedValue).build()
+                : (Entity<T>) ImmutableModelRoot.initial(
+                        id, (Class) actualType, EntityMetadata.of(actualType).entityIdName(),
+                        lookup.removed() ? null : stagedValue);
+        return result instanceof ImmutableModelRoot<T> root ? root.withRelationshipChange(
+                lookup.removed() ? RelationshipChange.NONE : lookup.relationships()) : result;
     }
 
     /** Overlays pending exact values without changing the durable context's pinned state boundary. */
@@ -239,7 +245,7 @@ public final class ModelBatchScope {
 
     /** Overlays only pending values produced by this repository family at the durable boundary. */
     public static CommitAttempt overlayCurrent(String namespace, CommitAttempt durable, Object repositoryOwner) {
-        return durable.withValues(currentValues(namespace, durable.modelIds(), repositoryOwner));
+        return durable.withPending(currentValues(namespace, durable.modelIds(), repositoryOwner));
     }
 
     /** Returns pending exact values visible to the current message, in message order. */
@@ -400,20 +406,20 @@ public final class ModelBatchScope {
     }
 
     /** Returns the pending values needed to reconstruct one resolved context, including ancestor dependencies. */
-    public static Map<String, Object> currentValues(
+    public static Map<String, Entity<?>> currentValues(
             String namespace,
             MutationPlan.Resolution resolution) {
         return currentValues(namespace, resolution, null);
     }
 
     /** Resolves the pending context and ancestor dependencies within this repository family only. */
-    public static Map<String, Object> currentValues(String namespace, MutationPlan.Resolution resolution,
+    public static Map<String, Entity<?>> currentValues(String namespace, MutationPlan.Resolution resolution,
                                                    Object repositoryOwner) {
         ModelBatchScope scope = current();
         if (scope == null) {
             return Map.of();
         }
-        LinkedHashMap<String, Object> result = new LinkedHashMap<>();
+        LinkedHashMap<String, Entity<?>> result = new LinkedHashMap<>();
         int position = DeserializingMessage.getMessageBatchIndex();
         String effectiveNamespace = normalize(namespace);
         if (resolution.hasAncestorDependencies()) {
@@ -425,7 +431,7 @@ public final class ModelBatchScope {
                             EntityMetadata.compatibleTypes(
                                     dependency.modelType(), candidate.type()))) {
                     dependOn(candidate);
-                    result.put(key.modelId(), candidate.value());
+                    result.put(key.modelId(), stagedEntity(candidate));
                 }
             });
         }
@@ -438,7 +444,7 @@ public final class ModelBatchScope {
                 continue;
             }
             Object stagedValue = value.value();
-            result.put(modelId, stagedValue);
+            result.put(modelId, stagedEntity(value));
             if (stagedValue != null) {
                 EntityMetadata.validate(stagedValue.getClass())
                         .parentRelationships(modelId, stagedValue)
@@ -448,22 +454,22 @@ public final class ModelBatchScope {
         return immutable(result);
     }
 
-    static Map<String, Object> currentValues(
+    static Map<String, Entity<?>> currentValues(
             String namespace,
             Collection<String> modelIds) {
         return currentValues(namespace, modelIds, null);
     }
 
-    static Map<String, Object> currentValues(String namespace, Collection<String> modelIds, Object repositoryOwner) {
+    static Map<String, Entity<?>> currentValues(String namespace, Collection<String> modelIds, Object repositoryOwner) {
         ModelBatchScope scope = current();
         if (scope == null) {
             return Map.of();
         }
-        LinkedHashMap<String, Object> result = new LinkedHashMap<>();
+        LinkedHashMap<String, Entity<?>> result = new LinkedHashMap<>();
         modelIds.forEach(modelId -> {
             PendingValue value = scope.lookup(namespace, modelId, true, repositoryOwner);
             if (value != null) {
-                result.put(modelId, value.value());
+                result.put(modelId, stagedEntity(value));
             }
         });
         return immutable(result);
@@ -479,13 +485,19 @@ public final class ModelBatchScope {
             Object after,
             long sequenceNumber,
             int position,
-            int segment) {
+            int segment,
+            List<Change> changes) {
         ConcurrentLinkedDeque<PendingValue> exact = candidates(repositoryOwner, namespace, modelId);
         Set<String> beforeAliases = previousAliases == null ? Set.of() : Set.copyOf(previousAliases);
         Set<String> afterAliases = aliases(after, modelType);
+        PendingValue replaced = replaced(exact, modelId, position, segment);
+        RelationshipChange relationships = replaced == null ? RelationshipChange.NONE : replaced.relationships();
+        for (Change change : changes) {
+            if (change.modelId().equals(modelId)) { relationships = relationships.then(change); }
+        }
         PendingValue value = new PendingValue(
                 producer, modelId, modelType, after,
-                existedBefore(exact, modelId, before, position, segment), sequenceNumber,
+                replaced == null ? before : replaced.existedBefore(), relationships.committed(), sequenceNumber,
                 position, segment, false);
         exact.addFirst(value);
         beforeAliases.stream().filter(alias -> !alias.equals(modelId) && !afterAliases.contains(alias))
@@ -582,16 +594,15 @@ public final class ModelBatchScope {
                 ? Status.FAILURE : Status.SUCCESS;
     }
 
-    private static boolean existedBefore(
+    /** The value of an earlier message that is not stored yet and that a new value replaces, or null. */
+    private static PendingValue replaced(
             Collection<PendingValue> candidates,
             String modelId,
-            boolean before,
             int position,
             int segment) {
         PendingValue previous = visible(candidates, modelId, position, true);
         return previous != null && previous.segment() == segment
-               && status(previous) == Status.PENDING
-                ? previous.existedBefore() : before;
+               && status(previous) == Status.PENDING ? previous : null;
     }
 
     private static Set<String> aliases(Object value, Class<?> type) {
@@ -609,14 +620,15 @@ public final class ModelBatchScope {
         return ImmutableModelRoot.staged(
                 value.modelId(), (Class<Object>) type,
                 EntityMetadata.validate(type).entityId().orElseThrow().name(), value.value(),
-                value.existedBefore() ? Math.max(0L, value.sequenceNumber()) : -1L);
+                value.existedBefore() ? Math.max(0L, value.sequenceNumber()) : -1L)
+                .withRelationshipChange(value.relationships());
     }
 
     static boolean existedBefore(Entity<?> entity) {
         return entity instanceof PersistedRoot<?> root && root.sequenceNumber() >= 0L;
     }
 
-    private static Map<String, Object> immutable(LinkedHashMap<String, Object> values) {
+    private static Map<String, Entity<?>> immutable(LinkedHashMap<String, Entity<?>> values) {
         return values.isEmpty() ? Map.of() : Collections.unmodifiableMap(values);
     }
 
@@ -643,7 +655,7 @@ public final class ModelBatchScope {
     }
 
     /** Batch-owned coordination for one commit; mutation data and attempt status stay in {@link CommitAttempt}. */
-    static final class CommitCoordination implements Registration {
+    static final class CommitCoordination implements HandlerInvoker.PreparedInvocation {
         private static final CompletableFuture<Void> COMPLETED = CompletableFuture.completedFuture(null);
         private static final AtomicLong sequence = new AtomicLong();
         private final long number = sequence.getAndIncrement();
@@ -704,6 +716,11 @@ public final class ModelBatchScope {
 
         CommitAttempt attempt() {
             return attempt;
+        }
+
+        @Override
+        public CompletableFuture<Void> visible() {
+            return initialized;
         }
 
         /**
@@ -1298,13 +1315,14 @@ public final class ModelBatchScope {
             Class<?> type,
             Object value,
             boolean existedBefore,
+            RelationshipChange relationships,
             long sequenceNumber,
             int position,
             int segment,
             boolean removed) {
 
         private PendingValue removedAlias() {
-            return new PendingValue(producer, modelId, type, null, existedBefore,
+            return new PendingValue(producer, modelId, type, null, existedBefore, relationships,
                                     sequenceNumber, position, segment, true);
         }
     }
