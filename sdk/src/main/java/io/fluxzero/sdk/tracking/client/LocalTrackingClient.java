@@ -31,6 +31,7 @@ import io.fluxzero.common.tracking.PositionStore;
 import io.fluxzero.common.tracking.TrackingStrategy;
 import io.fluxzero.common.tracking.WebSocketTracker;
 import io.fluxzero.sdk.publishing.client.GatewayClient;
+import io.fluxzero.sdk.publishing.internal.AutomaticMetrics;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import lombok.Getter;
 
@@ -39,6 +40,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import static io.fluxzero.common.tracking.DefaultTrackingStrategy.DEFAULT_INITIAL_POSITION_LAG;
@@ -94,7 +96,7 @@ public class LocalTrackingClient implements TrackingClient, GatewayClient, HasMe
     private final String topic;
     private final Duration initialPositionLag;
     private final ConsumerFilterUpdates consumerFilters = new ConsumerFilterUpdates();
-    private volatile boolean closed;
+    private final AtomicReference<AutomaticMetrics.Shutdown> closedBy = new AtomicReference<>();
 
     @Getter(lazy = true)
     private final TrackingStrategy trackingStrategy =
@@ -201,7 +203,9 @@ public class LocalTrackingClient implements TrackingClient, GatewayClient, HasMe
      */
     @Override
     public CompletableFuture<Void> append(Guarantee guarantee, SerializedMessage... messages) {
-        if (closed) {
+        var owner = closedBy.get();
+        if (owner != null) {
+            owner.checkAppend(messages);
             throw new IllegalStateException("Cannot append messages. This client has closed");
         }
         return messageStore.append(messages);
@@ -305,7 +309,8 @@ public class LocalTrackingClient implements TrackingClient, GatewayClient, HasMe
 
     @Override
     public void close() {
-        closed = true;
+        // The same client may be closed independently before the application shuts down.
+        closedBy.compareAndSet(null, AutomaticMetrics.Shutdown.current());
         consumerFilters.close();
         messageStore.close();
         getTrackingStrategy().close();

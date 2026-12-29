@@ -204,7 +204,9 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
                 SerializedMessage[] finalMessages = serializedMessages.stream().flatMap(
                         m -> ofNullable(updateRoute(interceptor.apply(m)))).toArray(SerializedMessage[]::new);
                 if (finalMessages.length > 0) {
-                    return AsyncCompletionScope.register(gatewayClient.append(guarantee, finalMessages));
+                    return AsyncCompletionScope.register(interceptor instanceof AutomaticMetrics metrics
+                            ? metrics.append(gatewayClient, guarantee, finalMessages)
+                            : gatewayClient.append(guarantee, finalMessages));
                 }
             } catch (Exception e) {
                 throw new GatewayException(FluxzeroErrors.messageDispatchFailed(

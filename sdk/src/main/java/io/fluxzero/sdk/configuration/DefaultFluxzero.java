@@ -1581,7 +1581,7 @@ public class DefaultFluxzero implements Fluxzero {
                     modelCache.close();
                 }
                 relationshipsCache.close();
-                client.shutDown();
+                automaticMetrics.shutDownClient(client);
                 shutdownPool.close();
             };
 

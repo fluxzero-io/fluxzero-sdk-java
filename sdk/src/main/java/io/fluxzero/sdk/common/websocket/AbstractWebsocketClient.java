@@ -64,6 +64,7 @@ import io.fluxzero.sdk.publishing.GatewayException;
 import io.fluxzero.sdk.publishing.client.WebsocketGatewayClient;
 import io.fluxzero.sdk.publishing.correlation.CorrelationDataProvider;
 import io.fluxzero.sdk.publishing.correlation.DefaultCorrelationDataProvider;
+import io.fluxzero.sdk.publishing.internal.AutomaticMetrics;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
@@ -265,6 +266,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
     private final Set<String> runtimeIngressBackpressureReported = ConcurrentHashMap.newKeySet();
     private final Map<String, RuntimeIngressLiveness> runtimeIngressLiveness = new ConcurrentHashMap<>();
     private final AtomicBoolean closed = new AtomicBoolean();
+    private volatile AutomaticMetrics.Shutdown closedBy;
     private final ExecutorService resultExecutor;
     private final RuntimeResultDispatcher runtimeResultDispatcher;
     private final ExecutorService reconnectExecutor;
@@ -639,10 +641,22 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
         }
     }
 
+    private WebsocketSession sessionFor(Command command) {
+        String routingKey = command.routingKey();
+        try {
+            return sessionPool.get(routingKey);
+        } catch (SessionPool.ClientClosedException failure) {
+            if (closedBy != null) {
+                closedBy.checkAppend(command);
+            }
+            throw failure;
+        }
+    }
+
     protected CompletableFuture<Void> sendCommand(Command command) {
         return AsyncCompletionScope.register(switch (command.getGuarantee()) {
             case NONE -> {
-                sendUntracked(command, captureCorrelationData(), sessionPool.get(command.routingKey()));
+                sendUntracked(command, captureCorrelationData(), sessionFor(command));
                 yield CompletableFuture.completedFuture(null);
             }
             case SENT -> sendAndForget(command);
@@ -654,7 +668,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
 
     @SneakyThrows
     private CompletableFuture<Void> sendAndForget(Command object) {
-        return send(object, captureCorrelationData(), sessionPool.get(object.routingKey()));
+        return send(object, captureCorrelationData(), sessionFor(object));
     }
 
     @SneakyThrows
@@ -1652,6 +1666,7 @@ public abstract class AbstractWebsocketClient implements WebsocketEndpoint, Auto
                     io.fluxzero.sdk.common.ClientUtils.waitForResults(Duration.ofSeconds(1),
                             pendingResponses(Command.class::isInstance));
                 }
+                closedBy = AutomaticMetrics.Shutdown.current();
                 sessionPool.close();
                 sessionBacklogs.values().forEach(Backlog::shutDown);
                 sessionBacklogs.clear();

@@ -813,9 +813,17 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                                         Schedule.loggedLocallyMetadataKey, "true")), false));
                 return true;
             }
-            if (serialized != null && AutomaticMetrics.allowsLocalAppend(message, fluxzero)) {
-                fluxzero.client().forNamespace(getConsumerNamespace(message))
-                        .getGatewayClient(message.getMessageType(), message.getTopic()).append(Guarantee.NONE, serialized);
+            if (serialized != null) {
+                var origin = AutomaticMetrics.localOrigin(message);
+                if (origin != null && !origin.allowsLocalAppend(fluxzero)) {
+                    return false;
+                }
+                var gateway = fluxzero.client().forNamespace(getConsumerNamespace(message))
+                        .getGatewayClient(message.getMessageType(), message.getTopic());
+                if (origin != null) {
+                    return origin.append(gateway, Guarantee.NONE, serialized) != null;
+                }
+                gateway.append(Guarantee.NONE, serialized);
                 return true;
             }
         }

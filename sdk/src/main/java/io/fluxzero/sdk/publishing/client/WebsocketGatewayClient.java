@@ -27,6 +27,7 @@ import io.fluxzero.common.api.tracking.TrackingWebSocketCodec;
 import io.fluxzero.common.websocket.WebSocketPayloadCodec;
 import io.fluxzero.sdk.common.websocket.AbstractWebsocketClient;
 import io.fluxzero.sdk.configuration.client.WebSocketClient;
+import io.fluxzero.sdk.publishing.internal.AutomaticMetrics;
 
 import java.net.URI;
 import java.time.Duration;
@@ -124,7 +125,11 @@ public class WebsocketGatewayClient extends AbstractWebsocketClient implements G
             for (int i = 0; i < messages.length; i++) {
                 encoded[i] = BinaryWire.prepareEnvelope(messages[i]);
             }
-            return sendCommand(new Append(messageType, Arrays.asList(encoded), resolveGuarantee(guarantee)));
+            var command = new Append(messageType, Arrays.asList(encoded), resolveGuarantee(guarantee));
+            if (messageType == METRICS) {
+                AutomaticMetrics.encoded(messages, command);
+            }
+            return sendCommand(command);
         } finally {
             if (!monitors.isEmpty()) {
                 monitors.forEach(m -> m.accept(Arrays.asList(messages)));

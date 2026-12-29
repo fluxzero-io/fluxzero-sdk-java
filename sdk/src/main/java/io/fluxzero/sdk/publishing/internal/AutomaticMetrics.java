@@ -18,13 +18,16 @@ import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
+import io.fluxzero.common.api.publishing.Append;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.publishing.DefaultGenericGateway;
 import io.fluxzero.sdk.publishing.DefaultMetricsGateway;
 import io.fluxzero.sdk.publishing.GenericGateway;
 import io.fluxzero.sdk.publishing.MetricsGateway;
+import io.fluxzero.sdk.publishing.client.GatewayClient;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.function.UnaryOperator;
@@ -35,6 +38,10 @@ import java.util.function.UnaryOperator;
  * @hidden
  */
 public final class AutomaticMetrics extends DefaultMetricsGateway implements UnaryOperator<SerializedMessage> {
+    private static final ScopedValue<Shutdown> closingApplication = ScopedValue.newInstance();
+    private static final ThreadLocal<Shutdown> appending = new ThreadLocal<>();
+    private static final ThreadLocal<Object> currentAppend = new ThreadLocal<>();
+    private final Shutdown shutdown = new Shutdown();
     private final ApplicationGateway application;
     private final boolean defaultDispatch;
     private volatile boolean stopped;
@@ -67,20 +74,68 @@ public final class AutomaticMetrics extends DefaultMetricsGateway implements Una
                 ? app.monitor : gateway;
     }
 
-    public static boolean allowsLocalAppend(DeserializingMessage message, Fluxzero fluxzero) {
-        if (message.getMessageType() != MessageType.METRICS) {
-            return true;
-        }
-        var origin = message.getContext(AutomaticMetrics.class).orElse(null);
-        if (origin == null) {
-            return true;
-        }
+    public static AutomaticMetrics localOrigin(DeserializingMessage message) {
+        return message.getMessageType() == MessageType.METRICS
+                ? message.getContext(AutomaticMetrics.class).orElse(null) : null;
+    }
+
+    public boolean allowsLocalAppend(Fluxzero fluxzero) {
         // A cache listener can run in another application's context. Either one may have stopped.
-        return !origin.stopped && !(fluxzero.metricsGateway() instanceof ApplicationGateway target && target.monitor.stopped);
+        return !stopped && !(fluxzero.metricsGateway() instanceof ApplicationGateway target && target.monitor.stopped);
     }
 
     public void stop() {
         stopped = true;
+    }
+
+    public void shutDownClient(Client client) {
+        ScopedValue.where(closingApplication, shutdown).run(client::shutDown);
+    }
+
+    /** Returns null only when shutdown abandoned this publication. */
+    public CompletableFuture<Void> append(GatewayClient client, Guarantee guarantee, SerializedMessage... messages) {
+        var previousOwner = appending.get();
+        var previousAppend = currentAppend.get();
+        appending.set(shutdown);
+        currentAppend.set(messages);
+        try {
+            var result = client.append(guarantee, messages);
+            return result == null ? CompletableFuture.completedFuture(null) : result;
+        } catch (AbandonedAppend ignored) {
+            return null;
+        } finally {
+            currentAppend.set(previousAppend);
+            appending.set(previousOwner);
+        }
+    }
+
+    /** The transport encodes the batch before it looks up a session. Match the exact command after encoding. */
+    public static void encoded(SerializedMessage[] messages, Append command) {
+        if (currentAppend.get() == messages) {
+            currentAppend.set(command);
+        }
+    }
+
+    /** Identifies the first close without retaining the application or an in-flight batch. */
+    public static final class Shutdown {
+        private static final Shutdown independent = new Shutdown();
+
+        private Shutdown() {
+        }
+
+        public static Shutdown current() {
+            return closingApplication.orElse(independent);
+        }
+
+        public void checkAppend(Object append) {
+            // A nested explicit publish on the same client must still fail normally.
+            if (appending.get() == this && currentAppend.get() == append) {
+                throw new AbandonedAppend();
+            }
+        }
+    }
+
+    private static final class AbandonedAppend extends RuntimeException {
     }
 
     @Override

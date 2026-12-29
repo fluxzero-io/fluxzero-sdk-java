@@ -23,18 +23,23 @@ import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.common.caching.Cache;
 import io.fluxzero.common.caching.CacheEviction;
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.common.websocket.SessionPool;
 import io.fluxzero.sdk.configuration.client.LocalClient;
+import io.fluxzero.sdk.configuration.client.WebSocketClient;
 import io.fluxzero.sdk.persisting.caching.CacheEvictionEvent;
 import io.fluxzero.sdk.persisting.caching.DefaultCache;
 import io.fluxzero.sdk.persisting.caching.SoftReferenceCache;
 import io.fluxzero.sdk.publishing.GatewayException;
 import io.fluxzero.sdk.publishing.client.GatewayClient;
+import io.fluxzero.sdk.publishing.client.WebsocketGatewayClient;
+import io.fluxzero.sdk.publishing.correlation.CorrelationDataProvider;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.client.LocalTrackingClient;
 import io.fluxzero.sdk.tracking.handling.HandleMetrics;
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
@@ -42,6 +47,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -52,6 +58,7 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -102,37 +109,156 @@ class CacheEvictionMetricsTest {
         }
     }
 
+    private enum PauseAt { INTERCEPTOR, APPEND, LOCAL_HANDLER_APPEND }
+
+    @ParameterizedTest
+    @EnumSource(PauseAt.class)
+    void shutdownDoesNotWaitForOrFailAnAutomaticPublication(PauseAt pauseAt) throws Exception {
+        verifyShutdownDuringDispatch(pauseAt, false);
+    }
+
     @Test
-    void shutdownDoesNotWaitForDispatchAndSkipsLateAppends() throws Exception {
+    void applicationShutdownDoesNotMaskAnIndependentClientClose() throws Exception {
+        var failure = assertThrows(ExecutionException.class, () -> verifyShutdownDuringDispatch(PauseAt.APPEND, true));
+        assertInstanceOf(GatewayException.class, failure.getCause());
+        assertInstanceOf(IllegalStateException.class, failure.getCause().getCause());
+    }
+
+    private void verifyShutdownDuringDispatch(PauseAt pauseAt, boolean closeClientFirst) throws Exception {
         var cache = new SoftReferenceCache(10, Runnable::run, null);
         var started = new CompletableFuture<Void>();
         var resume = new CompletableFuture<Void>();
+        Runnable pause = () -> {
+            started.complete(null);
+            resume.join();
+        };
         var gateway = new LocalTrackingClient(METRICS, null, null) {
             boolean attempted;
 
             @Override
             public CompletableFuture<Void> append(Guarantee guarantee, SerializedMessage... messages) {
                 attempted = true;
+                if (pauseAt != PauseAt.INTERCEPTOR) {
+                    pause.run();
+                }
                 return super.append(guarantee, messages);
             }
         };
-        var client = new LocalClient(null) {
+        var app = builder(cache).addDispatchInterceptor((message, type, topic) -> {
+            if (pauseAt == PauseAt.INTERCEPTOR) {
+                pause.run();
+            }
+            return message;
+        }, METRICS).build(metricsClient(gateway));
+        if (pauseAt == PauseAt.LOCAL_HANDLER_APPEND) {
+            app.metricsGateway().registerHandler(new Object() {
+                @HandleMetrics
+                @LocalHandler(logMessage = true)
+                void onEviction(CacheEvictionEvent event) {
+                }
+            });
+        }
+        try (app; var dispatch = new TestTask(() -> app.execute(fc -> cache.clear()), () -> resume.complete(null))) {
+            started.get(5, SECONDS);
+            if (closeClientFirst) {
+                gateway.close();
+            }
+            CompletableFuture.runAsync(() -> app.close(true)).get(5, SECONDS);
+            resume.complete(null);
+            dispatch.awaitCompletion(Duration.ofSeconds(5));
+            assertEquals(pauseAt != PauseAt.INTERCEPTOR, gateway.attempted);
+            if (pauseAt == PauseAt.APPEND) {
+                var cause = assertThrows(GatewayException.class,
+                        () -> app.metricsGateway().publish(new CacheEvictionEvent(null, manual))).getCause();
+                assertEquals(IllegalStateException.class, cause.getClass());
+                assertEquals("Cannot append messages. This client has closed", cause.getMessage());
+            }
+        }
+    }
+
+    private enum WebsocketClose { APPLICATION, CLIENT, UNRELATED_POOL }
+
+    @ParameterizedTest
+    @EnumSource(WebsocketClose.class)
+    void shutdownDuringWebsocketAppendAbandonsOnlyTheAutomaticPublication(WebsocketClose close) throws Exception {
+        var cache = new SoftReferenceCache(10, Runnable::run, null);
+        var started = new CompletableFuture<Void>();
+        var resume = new CompletableFuture<Void>();
+        // The pool opens a session lazily. Close it before the first session lookup.
+        var transport = WebSocketClient.newInstance(WebSocketClient.ClientConfig.builder()
+                .runtimeBaseUrl("ws://127.0.0.1:0").name("metrics").disableMetrics(true).build());
+        var gateway = new WebsocketGatewayClient("ws://127.0.0.1:0", transport, METRICS, null) {
+            @Override
+            public CompletableFuture<Void> append(Guarantee guarantee, SerializedMessage... messages) {
+                started.complete(null);
+                resume.join();
+                return super.append(guarantee, messages);
+            }
+        };
+        var builder = builder(cache);
+        var unrelated = new SessionPool(1, () -> { throw new AssertionError("Unexpected connection"); });
+        unrelated.close();
+        var failure = assertThrows(IllegalStateException.class, unrelated::get);
+        if (close == WebsocketClose.UNRELATED_POOL) {
+            builder.replaceCorrelationDataProvider(previous -> new CorrelationDataProvider() {
+                @Override
+                public Map<String, String> getCorrelationData() {
+                    if (resume.isDone()) {
+                        throw failure;
+                    }
+                    return previous.getCorrelationData();
+                }
+            });
+        }
+        try (var app = builder.build(metricsClient(gateway));
+             var dispatch = new TestTask(() -> app.execute(fc -> cache.clear()), () -> resume.complete(null))) {
+            started.get(5, SECONDS);
+            if (close == WebsocketClose.CLIENT) {
+                gateway.close();
+            }
+            CompletableFuture.runAsync(() -> app.close(true)).get(5, SECONDS);
+            resume.complete(null);
+            if (close == WebsocketClose.APPLICATION) {
+                dispatch.awaitCompletion(Duration.ofSeconds(5));
+                var explicit = assertThrows(GatewayException.class,
+                        () -> app.metricsGateway().publish(new CacheEvictionEvent(null, manual))).getCause();
+                assertEquals(failure.getClass(), explicit.getClass());
+                assertEquals(failure.getMessage(), explicit.getMessage());
+            } else {
+                var error = assertThrows(ExecutionException.class,
+                        () -> dispatch.awaitCompletion(Duration.ofSeconds(5)));
+                var cause = assertInstanceOf(GatewayException.class, error.getCause()).getCause();
+                if (close == WebsocketClose.UNRELATED_POOL) {
+                    assertSame(failure, cause);
+                } else {
+                    assertEquals(failure.getClass(), cause.getClass());
+                }
+            }
+        } finally {
+            transport.shutDown();
+        }
+    }
+
+    private static LocalClient metricsClient(GatewayClient gateway) {
+        return new LocalClient(null) {
             @Override
             protected GatewayClient createGatewayClient(MessageType type, String topic) {
                 return type == METRICS ? gateway : super.createGatewayClient(type, topic);
             }
         };
-        var app = builder(cache).addDispatchInterceptor((message, type, topic) -> {
-            started.complete(null);
-            resume.join();
-            return message;
-        }, METRICS).build(client);
-        try (app; var dispatch = new TestTask(cache::clear, () -> resume.complete(null))) {
-            started.get(5, SECONDS);
-            CompletableFuture.runAsync(() -> app.close(true)).get(5, SECONDS);
-            resume.complete(null);
-            dispatch.awaitCompletion(Duration.ofSeconds(5));
-            assertFalse(gateway.attempted);
+    }
+
+    @Test
+    void shutdownDoesNotMaskAnEarlierAppendFailure() {
+        var cache = new SoftReferenceCache(10, Runnable::run, null);
+        var client = LocalClient.newInstance(null);
+        var failure = new IllegalStateException("Cannot append messages. This client has closed");
+        try (var app = builder(cache).build(client)) {
+            client.getGatewayClient(METRICS).registerMonitor(messages -> {
+                app.close(true);
+                throw failure;
+            });
+            assertSame(failure, assertThrows(GatewayException.class, cache::clear).getCause());
         }
     }
 
