@@ -354,7 +354,9 @@ Both `T` and `Graph<T>` are supported. A deleted target can be injected as an em
 requires an existing model. When it does not exist, an event, notification or schedule handler is skipped and a command
 or query is answered with the functional "Not found." error (`ModelErrors.notFound()`); a command or query that carries no ID for
 the model is rejected with a `ValidationException`, also when the model is received by an `@Apply` or rule method
-of that payload. Mark the parameter `@Nullable` to receive `null` instead. `@Association` first checks metadata unless `excludeMetadata = true`.
+of that payload. Mark the parameter `@Nullable` to receive `null` instead. An event, notification or schedule handler
+that asks for one type of a Model hierarchy, such as a record of a sealed interface, is skipped when the Model has another
+type, so a class can have a handler method per type. `@Association` first checks metadata unless `excludeMetadata = true`.
 
 An ordinary event without a Model-commit boundary resolves directly addressed Models at one current pinned boundary. Complete graph-change subscriptions still require durable Model commit
 metadata because they discover every affected root rather than only IDs addressed by the event.
@@ -559,10 +561,10 @@ attach that response-only value once with `graph.withContext(value)` and read it
 `graph.context(ValueType.class)`. The context is shared by the immutable graph view and is never persisted as Model
 state.
 
-A current graph load inside an ordered tracking batch includes pending model state produced by earlier messages in the
-same routing segment. This includes newly created nodes, changed values and `@Parent` moves. Moving an existing node
+A current graph load inside an ordered tracking batch includes the changes of earlier messages in the same routing
+segment, for which it waits if they are not stored yet. This includes newly created nodes, changed values and `@Parent` moves. Moving an existing node
 into the graph also brings along its durable descendants. `loadGraphAt(...)` is deliberately different: it always
-returns the exact requested historical boundary and never overlays pending batch state.
+returns the exact requested historical boundary and does not wait for earlier messages.
 
 
 For a worked before/after example and the distinction between root revisions and descendant changes, see

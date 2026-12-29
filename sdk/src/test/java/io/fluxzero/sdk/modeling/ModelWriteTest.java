@@ -30,6 +30,7 @@ import io.fluxzero.sdk.tracking.handling.Association;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
+import io.fluxzero.sdk.tracking.handling.Trigger;
 import jakarta.annotation.Nullable;
 import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
@@ -188,14 +189,10 @@ class ModelWriteTest {
                     graph.get();
                     Fluxzero.assertAndApply(new SetLimit(2));
                     Fluxzero.loadModel(ID, EsItem.class).update(item -> new EsItem(ID, "new", item.parts()));
-                    try {
-                        return graph.update(item -> new BoxItem("boxed", item.boxId(), "mine")).get().owner();
-                    } catch (ModelCommitConflictException e) {
-                        return "refused";
-                    }
+                    return graph.update(item -> new BoxItem("boxed", item.boxId(), "mine")).get().owner();
                 })
+                .expectResult("mine")
                 // What a rule stored is not stored twice.
-                .expectResult(ruleStores ? "refused" : "mine")
                 .expectThat(fc -> assertEquals(ruleStores ? "new+" : "new",
                                                Fluxzero.loadModel(ID, EsItem.class).get().name()));
     }
@@ -708,6 +705,100 @@ class ModelWriteTest {
                 .expectThat(fc -> assertEquals(name + "!!", stored(fc, EsItem.class).name()));
     }
 
+    /** Rules and interceptors that run outside a commit of a Model compute as well. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void rulesAndInterceptorsOfAnAggregateOnlyCompute(boolean async) {
+        fixture(async).givenCommands(new CreateEs(ID))
+                .givenAppliedEvents("legacy", Legacy.class, new CreateLegacy())
+                .whenExecuting(fc -> {
+                    Fluxzero.loadAggregate("legacy", Legacy.class).assertLegal(new CheckedLegacyUpdate());
+                    Fluxzero.loadAggregate("legacy", Legacy.class).assertAndApply(new CheckedLegacyUpdate());
+                    Fluxzero.loadAggregate("legacy", Legacy.class).assertAndApply(new InterceptedLegacyUpdate());
+                    Fluxzero.loadAggregate("legacy", Legacy.class).assertLegal(new LazilyInterceptedLegacyUpdate());
+                    Fluxzero.loadAggregate("legacy", Legacy.class).assertAndApply(new LazilyInterceptedLegacyUpdate());
+                    Fluxzero.loadModel(ID, EsItem.class).assertLegal(new CheckedRename(ID));
+                    assertEquals("new", stored(fc, EsItem.class).name());
+                    assertEquals(1, fc.eventStore().getEvents(ID).count());
+                })
+                .expectSuccessfulResult().expectNoErrors();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aFilteredViewStoresItsChanges(boolean async) {
+        fixture(async).givenCommands(new CreateEs(ID), new CreateNote("note", ID, "keep"), new CreateNote("other", ID, "no"))
+                .whenExecuting(fc -> {
+                    Graph<EsItem> item = Fluxzero.loadModel(ID, EsItem.class)
+                            .filterBranches(graph -> graph.get() instanceof Note note && note.text().equals("keep"))
+                            .withContext("context");
+                    Graph<Note> note = item.children(Note.class).getFirst();
+                    item.update(current -> new EsItem(ID, "changed", List.of()));
+                    assertEquals("changed", stored(fc, EsItem.class).name());
+                    // The filter does not keep this value.
+                    note.update(current -> new Note("note", ID, "changed"));
+                    assertEquals("changed", Fluxzero.loadModel("note", Note.class).get().text());
+                    note.delete();
+                    assertNull(Fluxzero.loadModel("note", Note.class).get());
+                })
+                .expectSuccessfulResult().expectNoErrors();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void aChangeCannotGiveAModelAnotherId(boolean async, boolean document) {
+        fixture(async).givenCommands(document ? new CreateDoc(ID) : new CreateEs(ID))
+                .whenExecuting(fc -> {
+                    Graph<? extends Item> item = Fluxzero.loadModel(ID, type(document));
+                    assertThrows(IllegalStateException.class, () -> rename(item, "other"));
+                    assertThrows(IllegalStateException.class, () -> rename(item.stageChanges(), "other"));
+                    assertThrows(NullPointerException.class, () -> item.apply((Object) null));
+                    assertEquals("new", stored(fc, type(document)).name());
+                })
+                .expectSuccessfulResult().expectNoEvents().expectNoErrors();
+    }
+
+    /** Such a rule is about every update of its own Model, not about an update that has nothing to do with it. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aRuleWithoutParametersOnlyConcernsItsOwnModel(boolean async) {
+        (async ? TestFixture.createAsync(Limited.class) : TestFixture.create(Limited.class)).whenExecuting(fc -> {
+            Fluxzero.assertAndApply(new CreateUnlimited("other"));
+            assertEquals("other", Fluxzero.loadModel("other", Unlimited.class).get().otherId());
+            Fluxzero.assertAndApply(new CreateLimited(ID));
+            Fluxzero.loadModel(ID, Limited.class).apply(new Resize(10));
+            assertEquals(10, size(fc));
+            assertThrows(IllegalCommandException.class, () -> Fluxzero.assertAndApply(new CreateLimited(ID)));
+            // The rule also runs when the update finds the Model by another name.
+            assertThrows(IllegalCommandException.class, () -> Fluxzero.assertAndApply(new CopySize("missing", ID)));
+            assertThrows(IllegalCommandException.class,
+                         () -> Fluxzero.loadModel(ID, Limited.class).assertAndApply(new Resize(1)));
+        }).expectSuccessfulResult().expectNoErrors();
+    }
+
+    /** The command that commits collected changes is their trigger, as it is for a change that is stored directly. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void collectedChangesHaveTheTriggerOfADirectChange(boolean async) {
+        List<Object> handled = new CopyOnWriteArrayList<>();
+        (async ? TestFixture.createAsync(new TriggerHandlers(handled)) : TestFixture.create(new TriggerHandlers(handled)))
+                .givenCommands(new PlaceRack(ID, 3), new PlaceCrate("crate", ID))
+                .whenCommand(new ResizeTwice("crate")).expectSuccessfulResult().expectNoErrors()
+                .expectThat(fc -> assertEquals(List.of(new Resized("crate", 1), new Resized("crate", 2)), handled));
+    }
+
+    /** The other Model does not have to be stored before, or read by the update itself. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aReturnedModelCanUseAnotherReturnedModel(boolean async) {
+        fixture(async).whenExecuting(fc -> {
+            Fluxzero.assertAndApply(new PlacePair("lid", "pot"));
+            assertEquals(10, Fluxzero.loadModel("lid", Lid.class).get().size());
+            fc.cache().clear();
+            assertEquals(10, Fluxzero.loadModel("lid", Lid.class).get().size());
+        }).expectSuccessfulResult().expectNoErrors();
+    }
+
     private static <T extends Item> T stored(Fluxzero fluxzero, Class<T> type) {
         ((DefaultModelRepository) fluxzero.modelRepository()).invalidateModels(List.of(ID));
         return Fluxzero.loadModel(ID, type).get();
@@ -821,5 +912,60 @@ class ModelWriteTest {
 
     record AddDocPart(String itemId, String partId) {
         @Apply Part apply() { return new Part(partId); }
+    }
+
+    record ResizeTwice(String crateId) {}
+    record TriggerHandlers(List<Object> handled) {
+        @HandleCommand void handle(ResizeTwice command) {
+            Graph<Crate> crate = Fluxzero.loadModel(command.crateId(), Crate.class);
+            crate.apply(new Resized(command.crateId(), 1)).stageChanges().apply(new Resized(command.crateId(), 2)).commit();
+        }
+        @HandleEvent void handle(Resized event, @Trigger ResizeTwice trigger) { handled.add(event); }
+    }
+    record Resized(String crateId, int size) {
+        @Apply Crate apply(Crate crate) { return new Crate(crateId, crate.rackId(), size); }
+    }
+    record PlaceCrate(String crateId, String rackId) { @Apply Crate apply() { return new Crate(crateId, rackId, 0); } }
+    @Model(searchable = false) record Unlimited(@EntityId String otherId) {}
+    record CreateUnlimited(String otherId) { @Apply Unlimited apply() { return new Unlimited(otherId); } }
+    record CopySize(String from, String to) {
+        @Apply Limited apply(@Association("from") @jakarta.annotation.Nullable Limited from, @Association("to") Limited to) {
+            return new Limited(to.itemId(), from == null ? 0 : from.size());
+        }
+    }
+    record Resize(int size) { @Apply Limited apply(Limited limited) { return new Limited(limited.itemId(), size); } }
+    record CreateLimited(String itemId) { @Apply Limited apply() { return new Limited(itemId, 1); } }
+    static void changeItem() {
+        Graph<EsItem> item = Fluxzero.loadModel(ID, EsItem.class);
+        assertEquals("computed", item.update(current -> new EsItem(ID, "computed", List.of())).get().name());
+        assertThrows(IllegalStateException.class, item::stageChanges);
+    }
+    @Aggregate
+    record Legacy(@EntityId String legacyId) {}
+    record CreateLegacy() { @Apply Legacy apply() { return new Legacy("legacy"); } }
+    record CheckedLegacyUpdate() {
+        @AssertLegal void check(Legacy legacy) { changeItem(); }
+
+        @Apply Legacy apply(Legacy legacy) { return legacy; }
+    }
+    record InterceptedLegacyUpdate() {
+        @InterceptApply Object intercept(Legacy legacy) {
+            changeItem();
+            return this;
+        }
+
+        @Apply Legacy apply(Legacy legacy) { return legacy; }
+    }
+    record LazilyInterceptedLegacyUpdate() {
+        @InterceptApply Stream<?> intercept(Legacy legacy) {
+            return Stream.of(this).peek(update -> changeItem());
+        }
+
+        @Apply Legacy apply(Legacy legacy) { return legacy; }
+    }
+    record CheckedRename(String itemId) {
+        @AssertLegal void check(EsItem item) { changeItem(); }
+
+        @Apply EsItem apply(EsItem item) { return item; }
     }
 }

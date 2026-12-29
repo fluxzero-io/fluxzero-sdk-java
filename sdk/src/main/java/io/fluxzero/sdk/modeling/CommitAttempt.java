@@ -87,19 +87,26 @@ public final class CommitAttempt {
     private int preparationRetries;
     private boolean durableReadsOnly;
     private Collection<String> failedPreparationReads;
+    /** The Models that rules read so far, and those of which the lookup failed. */
+    private final Set<String> ruleReads = new LinkedHashSet<>();
 
     /** Retains only ordering evidence when evaluation rejects provisional state before producing an outcome. */
     void retainFailedPreparationReads(Collection<String> resolvedReads) {
         Set<String> reads = new LinkedHashSet<>(resolvedReads);
+        reads.addAll(ruleReads);
         if (graphReadTypes != null) { reads.addAll(graphReadTypes.keySet()); }
+        if (graphAliasHeads != null) { reads.addAll(graphAliasHeads); }
         failedPreparationReads = List.copyOf(reads);
     }
+
+    /** Retains what was read to find the Models of an evaluation that is refused before all of them were found. */
+    void failedLookup(Collection<String> modelIds) { ruleReads.addAll(modelIds); }
 
     /** What this attempt used, to order it among others of the same batch. Storage checks the same reads for conflicts. */
     Map<ModelBatchScope.Resource, ModelBatchScope.Access> accesses() {
         Map<ModelBatchScope.Resource, ModelBatchScope.Access> result = new LinkedHashMap<>();
         // It is not known yet what an evaluation that failed will change once it is repeated.
-        (failedPreparationReads == null ? readModelIds : failedPreparationReads).forEach(id -> access(
+        (failedPreparationReads == null ? readModelIds(ModelConflictPolicy.RETRY) : failedPreparationReads).forEach(id -> access(
                 result, id, failedPreparationReads == null ? ModelBatchScope.Access.READ : ModelBatchScope.Access.CHANGE));
         readRelationships(ModelConflictPolicy.RETRY).forEach(read -> result.putIfAbsent(
                 new ModelBatchScope.Resource(read.modelId(), read.direction() == ModelRelationshipRead.Direction.CHILDREN),
@@ -115,7 +122,7 @@ public final class CommitAttempt {
             change.changedAliases().forEach(alias -> access(result, alias, ModelBatchScope.Access.CHANGE));
             change.changedParents().forEach(parentId -> result.merge(
                     new ModelBatchScope.Resource(parentId, true), ModelBatchScope.Access.CHANGE_CHILDREN,
-                    (read, childrenChange) -> ModelBatchScope.Access.CHANGE));
+                    (other, childrenChange) -> other == childrenChange ? other : ModelBatchScope.Access.CHANGE));
         }
         return result;
     }
@@ -229,6 +236,7 @@ public final class CommitAttempt {
         nestedCheckFailed = false;
         readMoved = false;
         failedPreparationReads = null;
+        ruleReads.clear();
         cascadeRootIds = Set.of();
         deadlineUpdates = List.of();
         deadlineReevaluation = null;
@@ -627,6 +635,7 @@ public final class CommitAttempt {
                     recordGraphValue(this, id, type);
                 }
             });
+            recordMissing(this, ancestorReads);
             ancestorReads.parentCollections().forEach(id -> recordGraphRelationship(this,
                     new ModelRelationshipRead(id, ModelRelationshipRead.Direction.PARENTS, null)));
         } finally {
@@ -935,6 +944,9 @@ public final class CommitAttempt {
                                          () -> withGraphReads(context, operation));
     }
 
+    /** Runs a function of a changed Graph that did not run before, so that the updates that it starts are commits. */
+    static <R> R firstRun(Supplier<R> function) { return graphInvocation.get().withNestedUpdates(null, function); }
+
     /**
      * Internal signal: an update started another one while the evaluation reads at the boundary of a cached Model. The
      * other Model may have changed since, so the evaluation is repeated at the current boundary of the storage.
@@ -1084,6 +1096,8 @@ public final class CommitAttempt {
         result.values.putAll(second.values);
         result.relationships.addAll(first.relationships);
         result.relationships.addAll(second.relationships);
+        result.missing.addAll(first.missing);
+        result.missing.addAll(second.missing);
         result.aliases.addAll(first.aliases);
         result.aliases.addAll(second.aliases);
         result.selections.putAll(first.selections);
@@ -1095,12 +1109,7 @@ public final class CommitAttempt {
         CommitAttempt owner = context.graphReadOwner;
         ApplyReads.noteOther(owner);
         synchronized (owner) {
-            if (owner.graphAliases == null) {
-                owner.graphAliases = new LinkedHashSet<>();
-                owner.graphApplyAliases = new LinkedHashSet<>();
-                owner.graphAliasHeads = new LinkedHashSet<>();
-                owner.graphApplyAliasHeads = new LinkedHashSet<>();
-            }
+            owner.startAliasReads();
             owner.graphAliases.add(alias);
             owner.graphAliasHeads.add(alias);
             owner.graphAliasHeads.add(resolvedId);
@@ -1115,6 +1124,38 @@ public final class CommitAttempt {
                 }
             }
         }
+    }
+
+    private void startAliasReads() {
+        if (graphAliases != null) { return; }
+        graphAliases = new LinkedHashSet<>();
+        graphApplyAliases = new LinkedHashSet<>();
+        graphAliasHeads = new LinkedHashSet<>();
+        graphApplyAliasHeads = new LinkedHashSet<>();
+    }
+
+    /** Notes that a Model was looked for and did not exist, so that creating it makes a difference. */
+    static void graphMissingRead(GraphView<?> graph, String modelId) {
+        CommitAttempt context = graphReadContext(graph);
+        if (context != null) { recordMissing(context, modelId); }
+    }
+
+    private static void recordMissing(CommitAttempt context, String modelId) {
+        CommitAttempt owner = context.graphReadOwner;
+        ApplyReads.noteOther(owner);
+        synchronized (owner) {
+            owner.startAliasReads();
+            owner.graphAliasHeads.add(modelId);
+            if (context.collectsApplyReads()) { owner.graphApplyAliasHeads.add(modelId); }
+            if (owner.graphCaptures != null) {
+                owner.graphCaptures.forEach(capture -> capture.missing.add(modelId));
+            }
+        }
+    }
+
+    private static void recordMissing(CommitAttempt context, ModelAncestorResolver.AncestorReads reads) {
+        reads.parentCollections().stream().filter(id -> !reads.modelTypes().containsKey(id))
+                .forEach(id -> recordMissing(context, id));
     }
 
     private static void recordGraphRelationship(CommitAttempt context, ModelRelationshipRead read) {
@@ -1148,6 +1189,7 @@ public final class CommitAttempt {
                 throw new IllegalStateException("Ancestor traversal changed the pinned Graph boundary");
             }
             reads.modelTypes().forEach((id, type) -> recordGraphValue(context, id, type));
+            recordMissing(context, reads);
             reads.parentCollections().forEach(id -> recordGraphRelationship(context,
                     new ModelRelationshipRead(id, ModelRelationshipRead.Direction.PARENTS, null)));
         }
@@ -1160,6 +1202,7 @@ public final class CommitAttempt {
         private final Map<String, Class<?>> values = new LinkedHashMap<>();
         private final Set<ModelRelationshipRead> relationships = new LinkedHashSet<>();
         private final Set<AliasRead> aliases = new LinkedHashSet<>();
+        private final Set<String> missing = new LinkedHashSet<>();
         private final Map<String, String> selections = new LinkedHashMap<>();
 
         private GraphReadProof(CommitAttempt owner) {
@@ -1203,6 +1246,7 @@ public final class CommitAttempt {
             synchronized (proof.owner) {
                 proof.values.forEach((id, type) -> recordGraphValue(context, id, type));
                 proof.relationships.forEach(read -> recordGraphRelationship(context, read));
+                proof.missing.forEach(id -> recordMissing(context, id));
                 proof.selections.forEach(context::recordAliasSelection);
                 proof.aliases.forEach(read -> recordGraphAlias(context, read.alias(), read.owner()));
             }
@@ -2078,6 +2122,7 @@ public final class CommitAttempt {
     }
 
     void bindCascadeReads(CommitAttempt loaded) {
+        loaded.targets().forEach(target -> ruleReads.add(target.modelId()));
         if (cascadeParent == null) { loaded.bindGraphReads(this); }
         else { loaded.joinReads(cascadeParent); }
     }

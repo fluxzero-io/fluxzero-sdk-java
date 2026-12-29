@@ -278,7 +278,7 @@ public @interface Apply {
     /**
      * Disables apply-compatibility checking for this method.
      * <p>
-     * Unless property {@code fluxzero.assert.legal.apply-compatibility} is explicitly set to {@code false}, Fluxzero
+     * Unless property {@code fluxzero.assert.apply-compatibility} is explicitly set to {@code false}, Fluxzero
      * verifies that at least one {@code @Apply} method is compatible with the current entity state.
      * <p>
      * Setting this flag to {@code true} exempts this method from that check.

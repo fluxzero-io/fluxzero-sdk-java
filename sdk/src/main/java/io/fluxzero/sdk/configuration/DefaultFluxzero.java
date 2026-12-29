@@ -1856,11 +1856,13 @@ public class DefaultFluxzero implements Fluxzero {
                 || configured.isBlank()) {
                 return ModelConflictPolicy.RETRY;
             }
-            return ModelConflictPolicy.resolve(
-                    ModelConflictPolicy.valueOf(
-                            configured.trim()
-                                    .toUpperCase(
-                                            java.util.Locale.ROOT)));
+            try {
+                return ModelConflictPolicy.resolve(ModelConflictPolicy.valueOf(
+                        configured.trim().toUpperCase(java.util.Locale.ROOT)));
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("Property `%s` must be one of %s, but found `%s`.".formatted(
+                        MODEL_CONFLICT_POLICY_PROPERTY, Arrays.toString(ModelConflictPolicy.values()), configured), e);
+            }
         }
 
         boolean configuredAutomaticModelRouting() {
@@ -1881,13 +1883,15 @@ public class DefaultFluxzero implements Fluxzero {
                 || configured.isBlank()) {
                 return DEFAULT_MODEL_CONFLICT_RETRIES;
             }
-            int result =
-                    Integer.parseInt(
-                            configured.trim());
+            int result;
+            try {
+                result = Integer.parseInt(configured.trim());
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("Property `%s` must be a number, but found `%s`.".formatted(
+                        MODEL_CONFLICT_MAX_RETRIES_PROPERTY, configured), e);
+            }
             if (result < 0) {
-                throw new IllegalArgumentException(
-                        MODEL_CONFLICT_MAX_RETRIES_PROPERTY
-                        + " must not be negative");
+                throw new IllegalArgumentException(MODEL_CONFLICT_MAX_RETRIES_PROPERTY + " must not be negative");
             }
             return result;
         }

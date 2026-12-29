@@ -14,6 +14,7 @@
 
 package io.fluxzero.sdk.modeling;
 
+import org.junit.jupiter.params.provider.CsvSource;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
@@ -108,5 +109,19 @@ class ModelAssertCurrentTest {
         @AssertLegal(afterHandler=true) void after(State state) {calls.add("retained-after:"+replace+":"+state.count());}
         @InterceptApply(assertCurrent=AssertCurrent.ENABLED) Object intercept(State state) {calls.add("retain");return replace?new Retained(stateId,false):this;}
         @Apply State apply(State state) {return new State(stateId,state.count()+1);}
+    }
+
+    @ParameterizedTest @CsvSource({
+            "fluxzero.interceptApply.assertCurrent, true, true", "fluxzero.interceptApply.assertCurrent, false, false",
+            "fluxzero.defaults.version, 2026.10.04, true", "fluxzero.defaults.version, 2026.10.03, false"})
+    void theApplicationDecidesWhetherInputIsCheckedBeforeItsInterceptor(String property, String value, boolean checked) {
+        fixture(false, Map.of(property, value)).whenExecuting(fc -> Fluxzero.assertAndApply(new ByDefault("state")))
+                .expectSuccessfulResult();
+        assertEquals(checked ? List.of("default", "intercept") : List.of("intercept"), calls);
+    }
+
+    record ByDefault(String stateId) {
+        @AssertLegal void check(State state) { calls.add("default"); }
+        @InterceptApply Object intercept() { calls.add("intercept"); return null; }
     }
 }

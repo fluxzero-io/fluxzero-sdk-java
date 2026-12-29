@@ -220,4 +220,33 @@ class AtomicGraphUpdateTest {
     record Set(String id, int value) {
         @Apply Counter apply(Counter before) { return new Counter(id, value); }
     }
+
+    @Test void replacementByNullDeletes() {
+        TestFixture.create().givenCommands(new Create("one", 1))
+                .whenApplying(fc -> Fluxzero.loadModel("one", Counter.class).compareAndSet(null))
+                .expectResult(true)
+                .expectThat(fc -> assertTrue(Fluxzero.loadModel("one", Counter.class).isEmpty()));
+    }
+
+    @Test void aModelIsEvaluatedFourTimesByDefault() {
+        GateClient client = new GateClient();
+        try (Fluxzero app = build(client)) {
+            write(app, new Create("one", 0));
+            Contested.attempts.set(0);
+            Contested.change.set(() -> client.beforeCommit.set(() -> write(app, new Set("one", Contested.attempts.get()))));
+            assertThrows(ModelCommitConflictException.class, () -> app.execute(fc -> Fluxzero.assertAndApply(new Contested("one"))));
+            assertEquals(4, Contested.attempts.get());
+        }
+    }
+
+    record Contested(String id) {
+        static final AtomicInteger attempts = new AtomicInteger();
+        static final AtomicReference<Runnable> change = new AtomicReference<>();
+
+        @Apply(conflictPolicy = ModelConflictPolicy.RETRY) Counter apply(Counter counter) {
+            attempts.incrementAndGet();
+            change.get().run();
+            return new Counter(id, counter.value() + 1);
+        }
+    }
 }

@@ -26,6 +26,7 @@ import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.Association;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
+import jakarta.annotation.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -98,6 +99,32 @@ class ModelRecursiveAssertionsTest {
         fixture.whenCommand(new Seed("unrelated", 1)).expectSuccessfulResult();
         assertEquals(1, fixture.getFluxzero().modelRepository().load("unrelated", State.class).get().count());
         fixture.whenExecuting(fc -> Fluxzero.assertLegal(new Object())).expectSuccessfulResult();
+    }
+
+    /** The rules of a Model, also those in its fields, are for its own updates. */
+    @Test
+    void aRegisteredModelDoesNotCheckCommandsThatOnlyReadIt() {
+        fixture = TestFixture.create(Depot.class, Box.class);
+        fixture.givenCommands(new AddDepot("depot"), new AddBox("one", "depot"))
+                .whenCommand(new CountDepots("count", List.of("depot"))).expectSuccessfulResult().andThen()
+                .whenCommand(new NoteDepotOf("count", "one")).expectSuccessfulResult().andThen()
+                .whenCommand(new EmptyDepot("depot")).expectExceptionalResult(IllegalCommandException.class).andThen()
+                .whenApplying(fc -> Fluxzero.loadModel("count", State.class).get().count()).expectResult(6);
+    }
+
+    @Model(searchable = false) record Depot(@EntityId String depotId, @AssertLegal Closed guard) {}
+    record Closed() {
+        @AssertLegal void check(EmptyDepot update, Depot depot) { throw new IllegalCommandException("closed " + depot.depotId()); }
+    }
+    @Model(searchable = false) record Box(@EntityId String boxId, @Parent(Depot.class) String depotId) {}
+    record AddDepot(String depotId) { @Apply Depot apply() { return new Depot(depotId, new Closed()); } }
+    record EmptyDepot(String depotId) { @Apply Depot apply(Depot depot) { return depot; } }
+    record AddBox(String boxId, String depotId) { @Apply Box apply() { return new Box(boxId, depotId); } }
+    record CountDepots(String id, List<String> depotIds) {
+        @Apply State apply(@Association("depotIds") List<Graph<Depot>> depots) { return new State(id, depots.size()); }
+    }
+    record NoteDepotOf(String id, String boxId) {
+        @Apply State apply(State state, Box box, Depot depot) { return new State(id, state.count() + depot.depotId().length()); }
     }
 
     @Test
@@ -359,5 +386,35 @@ class ModelRecursiveAssertionsTest {
     record SetChild(String childId, String inventoryId, int count) {
         @Apply
         Child apply(@jakarta.annotation.Nullable Child existing) { return new Child(childId, inventoryId, count); }
+    }
+
+    /** A validator uses its own reference, also if that is null, and otherwise the one of the update that contains it. */
+    @Test
+    void theNearestReferenceSelectsTheModel() {
+        calls.clear();
+        fixture(false).givenCommands(new SetInventory("outer", true), new SetInventory("inner", true))
+                .whenExecuting(fc -> {
+                    Fluxzero.assertLegal(new WithReferences("outer", new OwnReference("inner"), new NoReference()));
+                    Fluxzero.assertLegal(new WithReferences("outer", new OwnReference(null), new NoReference()));
+                })
+                .expectSuccessfulResult();
+        assertEquals(List.of("outer", "outer", "own inner", "own none"), calls.stream().sorted().toList());
+    }
+
+    record WithReferences(String inventoryId, @AssertLegal OwnReference first, @AssertLegal NoReference second) {
+    }
+
+    record OwnReference(String inventoryId) {
+        @AssertLegal
+        void check(@Nullable Inventory inventory) {
+            calls.add("own " + (inventory == null ? "none" : inventory.inventoryId()));
+        }
+    }
+
+    record NoReference() {
+        @AssertLegal
+        void check(@Nullable Inventory inventory) {
+            calls.add(inventory == null ? "none" : inventory.inventoryId());
+        }
     }
 }

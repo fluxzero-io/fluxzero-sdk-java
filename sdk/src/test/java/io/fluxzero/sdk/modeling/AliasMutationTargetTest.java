@@ -168,6 +168,16 @@ class AliasMutationTargetTest {
         }
     }
 
+    @Test void anUpdateIsNotAffectedByARefusedUpdateThatWantedTheSameAlias() {
+        try (var app = app()) {
+            commit(app, new Put("owner", "taken", "owner-user", 1));
+            assertThrows(Exception.class, () -> batch(app,
+                    new Put("other", "taken", "other-user", 1), new RenameByEmail("taken", 2)));
+            assertEquals(2, read(app, "owner").number());
+            assertNull(read(app, "other"));
+        }
+    }
+
     record Split(java.util.List<Object> commands) {
         @io.fluxzero.sdk.persisting.eventsourcing.InterceptApply java.util.List<Object> intercept() { return commands; }
     }
@@ -268,4 +278,5 @@ class AliasMutationTargetTest {
                             });
         }
     }
+
 }

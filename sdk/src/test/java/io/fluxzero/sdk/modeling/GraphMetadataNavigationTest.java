@@ -101,7 +101,7 @@ class GraphMetadataNavigationTest {
                             return new ModelGraphResolver.Relations(ModelReadBoundary.at(boundary),
                                     java.util.Map.of("root", new ModelGraphResolver.ModelNode("root", "root", Root.class,
                                                                                             () -> wrapped)),
-                                    List.of(), java.util.Set.of("root"), false, Set.of());
+                                    List.of(), java.util.Set.of("root"), false, Set.of(), List.of());
                         }
                         try {
                             return method.invoke(app.modelRepository(), args);
@@ -362,11 +362,11 @@ class GraphMetadataNavigationTest {
     }
 
     @Test
-    void pendingCompanionAliasCannotShadowAnUnrelatedPrimary() {
+    void aCompanionAliasCannotShadowAnUnrelatedPrimary() {
         var client = new ObservedClient();
         try (Fluxzero app = app(client, new JacksonSerializer())) {
             commit(app, new CreateRoot("root", 1));
-            inPendingBatch(app, client, new CreatePrefixedAlias("other", "root"), () -> {
+            afterCommit(app, new CreatePrefixedAlias("other", "root"), () -> {
                 assertNull(Fluxzero.loadModel((Object) "root", PrefixedAlias.class).get());
                 assertNull(Fluxzero.loadGraph("root", PrefixedAlias.class).get());
                 var identityFirst = Fluxzero.loadGraph("root", PrefixedAlias.class);
@@ -374,7 +374,7 @@ class GraphMetadataNavigationTest {
                 assertNull(identityFirst.get());
                 assertNull(Fluxzero.loadCurrentGraph("root", PrefixedAlias.class).get());
             });
-            inPendingBatch(app, client, new CreatePrefixedAlias("available", "free"), () -> {
+            afterCommit(app, new CreatePrefixedAlias("available", "free"), () -> {
                 var expected = new PrefixedAlias("available", "free");
                 assertEquals(expected, Fluxzero.loadModel((Object) "free", PrefixedAlias.class).get());
                 assertEquals(expected, Fluxzero.loadGraph("free", PrefixedAlias.class).get());
@@ -389,7 +389,7 @@ class GraphMetadataNavigationTest {
     }
 
     @Test
-    void currentKeepsMissingCanonicalIdentityDespiteNewDurableOrPendingAliases() {
+    void currentKeepsMissingCanonicalIdentityDespiteNewAliases() {
         var client = new ObservedClient();
         try (Fluxzero app = app(client, new JacksonSerializer())) {
             Graph<Aliased> missing = Graphs.lazyCurrent("missing", Aliased.class, app.modelRepository());
@@ -399,7 +399,7 @@ class GraphMetadataNavigationTest {
             assertEquals("other", Graphs.lazyCurrent("missing", Aliased.class, app.modelRepository()).id());
 
             Graph<Aliased> pendingAlias = Graphs.lazyCurrent("pending-alias", Aliased.class, app.modelRepository());
-            inPendingBatch(app, client, new CreateAliased("pending", "pending-alias", 2), () -> {
+            afterCommit(app, new CreateAliased("pending", "pending-alias", 2), () -> {
                 assertEquals("pending-alias", pendingAlias.current().id());
                 assertTrue(pendingAlias.current().isEmpty());
                 assertEquals("pending", Graphs.lazyCurrent("pending-alias", Aliased.class, app.modelRepository()).id());
@@ -407,7 +407,7 @@ class GraphMetadataNavigationTest {
             Graph<Aliased> canonical = Graphs.lazyCurrent("pending", Aliased.class, app.modelRepository());
             Graph<Aliased> sameNamespace = Graphs.lazyCurrent(
                     "pending", Aliased.class, app.modelRepository().forNamespace(null));
-            inPendingBatch(app, client, new CreateAliased("pending", "changed-alias", 3), () -> {
+            afterCommit(app, new CreateAliased("pending", "changed-alias", 3), () -> {
                 assertEquals(new Aliased("pending", "changed-alias", 3), canonical.current().get());
                 assertEquals(new Aliased("pending", "changed-alias", 3), sameNamespace.current().get());
                 assertEquals(new Aliased("pending", "pending-alias", 2), canonical.get());
@@ -440,12 +440,12 @@ class GraphMetadataNavigationTest {
     }
 
     @Test
-    void fullExpansionAfterPendingReparentKeepsExistingDescendantsAndSnapshot() {
+    void fullExpansionAfterReparentKeepsExistingDescendantsAndSnapshot() {
         var client = new ObservedClient();
         try (Fluxzero app = app(client, new JacksonSerializer())) {
             seed(app);
             commit(app, new CreateRoot("other", 1));
-            inPendingBatch(app, client, new CreateForeign("foreign", "other"), () -> {
+            afterCommit(app, new CreateForeign("foreign", "other"), () -> {
                 Graph<Root> graph = Graphs.lazy("other", Root.class, app.modelRepository());
                 assertEquals(new Root("other", 1), graph.get());
                 assertEquals(1, graph.namedChildren("foreign", false).size());
@@ -458,13 +458,13 @@ class GraphMetadataNavigationTest {
     }
 
     @Test
-    void pendingRootDeletionSuppressesRelationshipsRegardlessOfIdentityReadOrder() {
+    void rootDeletionSuppressesRelationshipsRegardlessOfIdentityReadOrder() {
         for (boolean idFirst : List.of(false, true)) {
             var client = new ObservedClient();
             try (Fluxzero app = app(client, new JacksonSerializer())) {
                 commit(app, new CreateAliased("root", "alias", 1));
                 commit(app, new CreateAliasChild("child", "root"));
-                inPendingBatch(app, client, new DeleteAliased("root"), () -> {
+                afterCommit(app, new DeleteAliased("root"), () -> {
                     Graph<Aliased> graph = Graphs.lazy("root", Aliased.class, app.modelRepository());
                     if (idFirst) {
                         assertEquals("root", graph.id());
@@ -543,6 +543,11 @@ class GraphMetadataNavigationTest {
             assertEquals(List.of("child"), children.get(5, TimeUnit.SECONDS));
             assertEquals(1, lookups.get());
         }
+    }
+
+    private static void afterCommit(Fluxzero app, Object command, Runnable read) {
+        commit(app, command);
+        app.execute(fc -> read.run());
     }
 
     private static void inPendingBatch(Fluxzero app, ObservedClient client, Object command, Runnable read) {

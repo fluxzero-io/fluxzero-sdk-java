@@ -55,6 +55,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
 
 import static java.util.stream.Collectors.counting;
 import static java.util.stream.Collectors.groupingBy;
@@ -228,6 +229,26 @@ class GraphPinnedReadCostTest {
                 .map(GetModelGraph::getModelIds).toList();
         assertEquals(List.of(1, 2), List.of(client.changeReads.size(), ancestryReads.size()), ancestryReads::toString);
         assertEquals(List.of(List.of("child"), List.of("child")), ancestryReads);
+    }
+
+    /** The parents of all Models in a Graph are not read one by one. */
+    @Test
+    void parentsOfAllModelsInAGraphAreKnownOrReadAtOnce() {
+        var client = new ObservedClient();
+        TestFixture.createAsync(DefaultFluxzero.builder(), client)
+                .givenCommands(new PutParentRoot("root"))
+                .givenCommands(IntStream.range(0, 20).mapToObj(i -> new PutChild("child" + i, "root")).toArray())
+                .whenExecuting(fc -> {
+                    var complete = fc.modelRepository().loadGraph("root", ParentRoot.class, Graph.Options.DEFAULT);
+                    var lazy = Fluxzero.loadGraph("root", ParentRoot.class);
+                    assertEquals(21, lazy.stream().count());
+                    client.graphReads.clear();
+                    assertEquals(20, complete.stream().mapToInt(node -> node.parents().size()).sum());
+                    assertEquals(0, client.graphReads.size());
+                    assertEquals(20, lazy.stream().mapToInt(node -> node.parents().size()).sum());
+                    assertTrue(client.graphReads.size() <= 1);
+                })
+                .expectNoErrors();
     }
 
     @ParameterizedTest

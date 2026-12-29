@@ -69,12 +69,14 @@ class ModelKotlinTest {
     fun aMemberUpdateKeepsTheRestOfADataClass() {
         val before = KotlinMemberNote(parts = listOf(KotlinMember("member", "before")), name = "kept")
         before.history.add("opened")
+        before.remarks.add("kept")
         TestFixture.create().given { _ -> Fluxzero.loadModel("note", KotlinMemberNote::class.java).update { before } }
             .whenExecuting { _ ->
                 Fluxzero.loadModel("note", KotlinMemberNote::class.java).assertAndApply(RenameMember("member", "after"))
             }.expectNoErrors().expectThat { _ ->
                 val after = Fluxzero.loadModel("note", KotlinMemberNote::class.java).get()
                 assertEquals(listOf("after", "kept", "opened"), listOf(after.parts.single().name, after.name, after.history.single()))
+                assertEquals(listOf("kept"), after.remarks)
             }
     }
 
@@ -163,6 +165,7 @@ data class KotlinMemberOwner(@EntityId val id: String, @Member var parts: List<K
 data class KotlinMemberNote(
     @EntityId val id: String = "note", @Member val parts: List<KotlinMember> = listOf(), val name: String = "") {
     val history = mutableListOf<String>()
+    val remarks by lazy { mutableListOf<String>() }
     fun copy(id: String, parts: List<KotlinMember>) = KotlinMemberNote(id, parts, "reset")
 }
 data class KotlinMember(@EntityId val memberId: String, val name: String) {

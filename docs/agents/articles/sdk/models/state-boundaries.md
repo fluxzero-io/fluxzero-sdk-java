@@ -44,7 +44,7 @@ eight times before user code runs. Once pinned, later Graph reads share the same
 document value fails explicitly rather than moving the snapshot. Keep EVENT_SOURCED for historical reconstruction.
 
 Deletion/cascade preparation that loses a pinned DOCUMENT version fails with `ModelCommitConflictException` before
-submission, without reevaluation even under RETRY or provisional batch dependencies. Its `readConflict` contains the
+submission, without reevaluation even under RETRY, unless an earlier command of the same batch made the change. Its `readConflict` contains the
 original commit ID, unavailable canonical Model ID and pinned read index; `result` is null because no storage response
 exists. Ordinary storage conflicts instead have `result` and no `readConflict`, retaining normal conflict handling.
 

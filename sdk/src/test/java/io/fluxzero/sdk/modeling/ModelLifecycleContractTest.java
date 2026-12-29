@@ -663,4 +663,25 @@ class ModelLifecycleContractTest {
     static class ChildId extends Id<Child> { ChildId(String id) { super(id); } }
     static class DocumentId extends Id<Document> { DocumentId(String id) { super(id); } }
     static class SharedId extends Id<Shared> { SharedId(String id) { super(id); } }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void compatibilityMessagesAreConfigurable(boolean async) {
+        fixture(async).withProperty("fluxzero.assert.apply-compatibility.exception.not-found", "Nothing here")
+                .withProperty("fluxzero.assert.apply-compatibility.exception.already-exists", "Already here")
+                .whenCommand(new UpdateChild(childId, 1))
+                .<Throwable>expectExceptionalResult(e -> e.getMessage().contains("Nothing here"))
+                .andThen().givenCommands(new CreateRoot(rootId)).whenCommand(new CreateRoot(rootId))
+                .<Throwable>expectExceptionalResult(e -> e.getMessage().contains("Already here"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void withoutCompatibilityChecksAnIncompatibleUpdateDoesNothing(boolean async) {
+        fixture(async).withProperty("fluxzero.assert.apply-compatibility", false)
+                .givenCommands(new CreateRoot(rootId), new CreateChild(childId, rootId), new UpdateChild(childId, 5))
+                .whenCommand(new CreateChild(childId, rootId)).expectSuccessfulResult().expectNoEvents()
+                .andThen().whenCommand(new UpdateChild(new ChildId("missing"), 1)).expectSuccessfulResult().expectNoEvents()
+                .expectThat(fc -> assertEquals(5, Fluxzero.loadModel(childId).get().value()));
+    }
 }

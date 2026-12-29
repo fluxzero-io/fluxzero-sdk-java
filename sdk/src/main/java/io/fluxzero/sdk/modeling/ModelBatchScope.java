@@ -20,7 +20,6 @@ import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.persisting.eventsourcing.client.ModelCommitBatchingClient;
 import io.fluxzero.sdk.tracking.BatchProcessingException;
-import io.fluxzero.sdk.tracking.handling.Invocation;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -54,6 +53,8 @@ public final class ModelBatchScope {
     private static final String APPLICATION_NAMESPACE = "\u0000";
     private static final ThreadLocal<CommitCoordination> currentDependency =
             ThreadLocalContext.create();
+    /** The commit that is being stored, also for local handlers of its events. It does not end before they do. */
+    private static final ThreadLocal<CommitCoordination> currentlyStored = ThreadLocalContext.create();
 
     private final ConcurrentHashMap<ModelKey, ConcurrentLinkedDeque<PendingValue>> values =
             new ConcurrentHashMap<>();
@@ -118,21 +119,46 @@ public final class ModelBatchScope {
     }
 
     static <T> T withDependency(CommitCoordination dependency, Supplier<T> action) {
-        CommitCoordination previous = currentDependency.get();
+        return with(currentDependency, dependency, action);
+    }
+
+    /**
+     * Stores this commit. What handles its events locally meanwhile only sees and follows the commits before it: the
+     * later ones can be waiting for this commit, and this commit waits for those handlers.
+     */
+    static <T> T store(CommitCoordination entry, Supplier<T> action) {
+        return currentlyStored.get() == null ? with(currentlyStored, entry, action) : action.get();
+    }
+
+    private static <T> T with(ThreadLocal<CommitCoordination> holder, CommitCoordination entry, Supplier<T> action) {
+        CommitCoordination previous = holder.get();
         try {
-            if (dependency == null) {
-                currentDependency.remove();
-            } else {
-                currentDependency.set(dependency);
-            }
+            if (entry == null) { holder.remove(); } else { holder.set(entry); }
             return action.get();
         } finally {
-            if (previous == null) {
-                currentDependency.remove();
-            } else {
-                currentDependency.set(previous);
-            }
+            if (previous == null) { holder.remove(); } else { holder.set(previous); }
         }
+    }
+
+    /** Evaluates this commit, of which all reads can miss what an earlier commit stores from now on. */
+    static <T> T evaluate(CommitCoordination entry, Supplier<T> evaluation) {
+        entry.started = moment();
+        return withDependency(entry, evaluation);
+    }
+
+    /**
+     * Tells which Models and aliases the current evaluation read when it could not find all the Models that it needs.
+     * Later commits of the batch that change one of them have to follow it.
+     */
+    public static void failedLookup(Collection<String> modelIds) {
+        CommitCoordination entry = currentDependency.get();
+        if (entry != null) { entry.attempt.failedLookup(modelIds); }
+    }
+
+    /** Tells that the current evaluation starts again, and reads everything as it is by now. */
+    static void restartEvaluation() {
+        CommitCoordination entry = currentDependency.get();
+        if (entry != null) { entry.started = moment(); }
     }
 
     static boolean canReevaluate(Throwable failure) {
@@ -150,8 +176,13 @@ public final class ModelBatchScope {
     static CommitCoordination register(
             Object key, DeserializingMessage message,
             ModelCommitPolicy policy, BatchLifecycle lifecycle) {
+        if (currentlyStored.get() != null) { return CommitCoordination.direct(); }
         if (policy == null || DeserializingMessage.getCurrent() == null || !coordinates(policy)) {
-            return CommitCoordination.direct();
+            // Finishes with its handler, but still follows the earlier commits of the batch. One that is made during
+            // the evaluation of another commit cannot wait, as that one may be waiting for the same commits.
+            ModelBatchScope scope = currentDependency.get() == null ? current() : null;
+            Batch batch = scope == null ? null : scope.batches.get(key);
+            return batch == null ? CommitCoordination.direct() : batch.direct(namespace(message));
         }
         ModelBatchScope scope = DeserializingMessage.computeForMessageBatchIfAbsent(
                 RESOURCE_KEY, ignored -> new ModelBatchScope());
@@ -382,11 +413,12 @@ public final class ModelBatchScope {
             return List.of();
         }
         String effectiveNamespace = normalize(namespace);
+        scope.awaitUndecided(effectiveNamespace, position);
         List<Map.Entry<ModelKey, PendingValue>> visible = new ArrayList<>();
         scope.values.forEach((key, candidates) -> {
             PendingValue candidate = key.repositoryOwner() == repositoryOwner && key.namespace().equals(effectiveNamespace)
                     ? visible(candidates, key.modelId(), position, true) : null;
-            if (candidate != null && status(candidate) == Status.PENDING) {
+            if (candidate != null && !isStoredFor(candidate, moment()) && !awaitStored(candidate)) {
                 visible.add(Map.entry(key, candidate));
             }
         });
@@ -485,17 +517,56 @@ public final class ModelBatchScope {
         if (position < 0) {
             return null;
         }
+        awaitUndecided(normalize(namespace), position);
         ConcurrentLinkedDeque<PendingValue> candidates = values.get(
                 new ModelKey(repositoryOwner, normalize(namespace), id));
         PendingValue candidate = visible(candidates, id, position, true);
         if (candidate == null && !exactOnly) {
             candidate = visible(candidates, id, position, false);
         }
-        if (candidate == null || status(candidate) == Status.SUCCESS && candidate.producer().ended < readStarted) {
+        if (candidate == null || isStoredFor(candidate, readStarted) || awaitStored(candidate)) {
             return null;
         }
         dependOn(candidate);
         return candidate;
+    }
+
+    /** Whether a stored value that is read from this moment on, or by the current evaluation, contains this change. */
+    private static boolean isStoredFor(PendingValue candidate, long readStarted) {
+        CommitCoordination consumer = currentDependency.get();
+        return status(candidate) == Status.SUCCESS && candidate.producer().ended
+                < (consumer == null ? readStarted : Math.min(readStarted, consumer.started));
+    }
+
+    /**
+     * Waits until this change is stored or refused, unless a commit is being evaluated. An evaluation continues with
+     * the change and is repeated if that turns out differently. An ordinary handler is not, so it only sees what is
+     * stored. Returns whether it waited.
+     */
+    private static boolean awaitStored(PendingValue candidate) {
+        if (currentDependency.get() != null || candidate.producer() == null) { return false; }
+        candidate.producer().awaitEnd();
+        return true;
+    }
+
+    /**
+     * Lets an ordinary handler wait for the earlier commits of which the outcome can still change. Such a commit can
+     * turn out to change what the handler reads, for example if it was refused because of a change that is not stored.
+     */
+    private void awaitUndecided(String namespace, int position) {
+        if (currentDependency.get() != null) { return; }
+        CommitCoordination stored = currentlyStored.get();
+        int segment = currentSegment();
+        batches.values().forEach(batch -> batch.undecided(segment).stream()
+                .filter(commit -> commit.position <= position && commit.namespace.equals(namespace)
+                                  && (stored == null || commit.precedes(stored)))
+                .forEach(CommitCoordination::awaitEnd));
+    }
+
+    /** Lets an ordinary handler wait for an earlier change of this Model or alias, before it reads what is stored. */
+    public static void awaitStored(String namespace, String requestedId, Object repositoryOwner) {
+        ModelBatchScope scope = currentDependency.get() == null ? current() : null;
+        if (scope != null) { scope.lookup(namespace, requestedId, false, repositoryOwner, moment()); }
     }
 
     private static PendingValue visible(
@@ -507,6 +578,7 @@ public final class ModelBatchScope {
             return null;
         }
         CommitCoordination consumer = currentDependency.get();
+        CommitCoordination stored = currentlyStored.get();
         int segment = currentSegment();
         PendingValue result = null;
         for (PendingValue candidate : candidates) {
@@ -514,6 +586,7 @@ public final class ModelBatchScope {
                 || exactOnly && !candidate.modelId().equals(requestedId)
                 || candidate.segment() != segment
                 || status(candidate) == Status.FAILURE
+                || stored != null && candidate.producer() != null && !candidate.producer().precedes(stored)
                 || consumer != null && (consumer == candidate.producer() || consumer.precedes(candidate.producer()))) {
                 continue;
             }
@@ -528,17 +601,11 @@ public final class ModelBatchScope {
         if (producer == null || producer.producer() == null) {
             return;
         }
-        CommitCoordination owner = producer.producer();
         CommitCoordination consumer = currentDependency.get();
-        if (consumer != null) {
-            if (consumer != owner) {
-                // A model mutation is reevaluated after its predecessors settle. Its tentative
-                // read orders that reevaluation; it must not inherit another command's rejection.
-                consumer.ordersAfter(owner);
-            }
-        } else if (DeserializingMessage.getCurrent() != null) {
-            Invocation.awaitBeforeResultPublication(
-                    DeserializingMessage.getCurrent(), owner.attempt().completion());
+        if (consumer != null && consumer != producer.producer()) {
+            // A model mutation is reevaluated after its predecessors settle. Its tentative
+            // read orders that reevaluation; it must not inherit another command's rejection.
+            consumer.ordersAfter(producer.producer());
         }
     }
 
@@ -620,7 +687,7 @@ public final class ModelBatchScope {
         private static final AtomicLong sequence = new AtomicLong();
         // The place in the order of evaluated commits. A commit only ever waits for those before it.
         private volatile long number = Long.MAX_VALUE;
-        // When the first evaluation started and the commit ended, on the same scale.
+        // When the last evaluation started and the commit ended, on the same scale.
         private volatile long started;
         private volatile long ended = Long.MAX_VALUE;
         private final CommitAttempt attempt;
@@ -638,6 +705,17 @@ public final class ModelBatchScope {
         volatile CompletableFuture<Void> handledCompletion;
         // Of the tracked message, also if an interceptor passed on a changed copy or if it sent the message handled here.
         private final Long messageIndex;
+        private final int segment;
+        private final int position;
+        private Map<Resource, Access> accesses = Map.of();
+        // Completes once it is certain what this commit reads and changes.
+        private final CompletableFuture<Void> decided = new CompletableFuture<>();
+        // The last earlier commit of the segment for which that was not certain yet.
+        private volatile CommitCoordination undecided;
+        // Commits that have to end before this one starts, although it does not use what they change.
+        private volatile List<CommitCoordination> storedFirst = List.of();
+        // Whether the outcome can differ from that of the first evaluation, on which later ones are based.
+        private volatile boolean revised;
         private volatile ConcurrentHashMap<CommitCoordination, Dependency> dependencies;
         private volatile AtomicInteger dependencyVersion;
         volatile ModelCommitBatchingClient.ModelCommitBatch transport;
@@ -654,6 +732,8 @@ public final class ModelBatchScope {
             this.flushBatch = flushBatch;
             this.batch = batch;
             messageIndex = batch == null ? null : DeserializingMessage.getMessageBatchMessage().getIndex();
+            segment = batch == null ? -1 : currentSegment();
+            position = batch == null ? -1 : DeserializingMessage.getMessageBatchIndex();
         }
 
         static CommitCoordination direct() {
@@ -697,6 +777,12 @@ public final class ModelBatchScope {
             return attempt.completionResult();
         }
 
+        /** Waits until the changes are stored or refused. */
+        private void awaitEnd() {
+            commitCurrent();
+            attempt.completion().handle((value, failure) -> null).join();
+        }
+
         private CompletableFuture<?> batchCompletion() {
             // Async invocation can start after batch close. Ownership is installed before execution, so inspect it
             // only after the raw attempt settles. Always await durability, even if handling failed independently.
@@ -716,8 +802,6 @@ public final class ModelBatchScope {
                     : new BatchProcessingException(message, unwrapException(abortFailure), messageIndex);
         }
 
-        void start() { started = sequence.getAndIncrement(); }
-
         /** Gives this commit its place after those that were evaluated before, before others can see its values. */
         void order(Map<Resource, Access> accesses) {
             claimed = true;
@@ -734,7 +818,62 @@ public final class ModelBatchScope {
 
         /** Waits for an earlier commit, unless it had already ended when the evaluation of this one started. */
         private void follow(CommitCoordination predecessor) {
-            if (predecessor.ended > started) { ordersAfter(predecessor); }
+            if (predecessor.ended >= started) { ordersAfter(predecessor); }
+        }
+
+        /**
+         * Follows the earlier commits that replaced a document while this evaluation read it. The evaluation can fail on
+         * that before it notices what it depends on.
+         */
+        void followReplacementOf(String modelId) {
+            // Without the document, it is not known what this commit changes.
+            if (batch != null && batch.followChanges(this, new Resource(modelId, false))) { revised = true; }
+        }
+
+        /** Whether to evaluate again after this failure. A document that a predecessor replaced is not lost for good. */
+        boolean canReevaluate(Throwable failure) {
+            return ModelBatchScope.canReevaluate(failure)
+                   || hasDependencies() && unwrapException(failure) instanceof ModelCommitConflictException conflict
+                      && conflict.getReadConflict() != null
+                      && dependencies.keySet().stream().anyMatch(producer -> producer.accesses.get(
+                              new Resource(conflict.getReadConflict().modelId(), false)) == Access.CHANGE);
+        }
+
+        /** Whether the outcome of this evaluation can still change, because an earlier one of the segment can or did. */
+        boolean provisional() { return hasDependencies() || batch != null && batch.missesChanges(this); }
+
+        /**
+         * Completes when it is certain what the earlier commits of this segment change, and those that this one has to
+         * follow have ended.
+         */
+        private CompletableFuture<Void> predecessorsComplete() {
+            CommitCoordination previous = undecided;
+            CompletableFuture<Void> earlier = previous == null ? COMPLETED : previous.decided.thenRun(() -> {
+                undecided = null;
+                batch.followRevised(this);
+            });
+            return earlier.thenCompose(ignored -> {
+                if (hasDependencies()) { detachTransport(); }
+                return CompletableFuture.allOf(dependenciesComplete(), completionOf(storedFirst));
+            }).thenRun(() -> {
+                revised |= hasDependencies() && dependencies.keySet().stream().anyMatch(
+                        producer -> producer.revised || producer.attempt.completion().isCompletedExceptionally());
+                if (!revised) { decided.complete(null); }
+            });
+        }
+
+        private static CompletableFuture<Void> completionOf(Collection<CommitCoordination> commits) {
+            return CompletableFuture.allOf(commits.stream()
+                    .map(commit -> commit.attempt.completion().handle((value, failure) -> null))
+                    .toArray(CompletableFuture[]::new));
+        }
+
+        private boolean waits() { return hasDependencies() || undecided != null || !storedFirst.isEmpty(); }
+
+        /** Tells what this commit used when it was evaluated again after its predecessors. */
+        void reevaluated(Map<Resource, Access> accesses) {
+            if (revised && batch != null) { batch.revise(this, accesses); }
+            decided.complete(null);
         }
 
         void ordersAfter(CommitCoordination producer) {
@@ -785,9 +924,7 @@ public final class ModelBatchScope {
                     }
                 }
             }
-            return CompletableFuture.allOf(awaited.stream()
-                    .map(producer -> producer.attempt.completion().handle((value, failure) -> null))
-                    .toArray(CompletableFuture[]::new));
+            return completionOf(awaited);
         }
 
         private List<CommitCoordination> newDependenciesForProgress() {
@@ -835,6 +972,9 @@ public final class ModelBatchScope {
                 if (dependencies != null) {
                     pending.addAll(dependencies);
                 }
+                CommitCoordination undecided = entry.undecided;
+                if (undecided != null) { pending.add(undecided); }
+                pending.addAll(entry.storedFirst);
             }
             // Prepare the entire closure before completing futures: callbacks may immediately ask
             // for the same dependencies again. Actual durability, including failure, still orders actions.
@@ -861,7 +1001,7 @@ public final class ModelBatchScope {
         }
 
         CompletableFuture<Object> submit(Function<Boolean, CompletableFuture<Object>> action) {
-            if (progressRequested) {
+            if (progressRequested || !batched() && waits()) {
                 requestProgress(List.of(this));
             }
             return attempt.submit(() -> execute(action));
@@ -880,26 +1020,25 @@ public final class ModelBatchScope {
             release.complete(null);
             settleTransport();
             ended = sequence.getAndIncrement();
+            decided.complete(null);
             attempt.completion().complete(null);
         }
 
         private CompletableFuture<Object> execute(Function<Boolean, CompletableFuture<Object>> action) {
-            if (hasDependencies()) {
+            if (waits()) {
                 if (batched() && !policy.commitAfterBatch() && transport != null) {
                     flushTransport();
                 }
                 detachTransport();
             }
             return release.thenCompose(ignored -> {
-                boolean dependent = hasDependencies();
-                if (dependent) {
-                    detachTransport();
-                }
-                return dependenciesComplete().thenCompose(unused ->
+                if (waits()) { detachTransport(); }
+                return predecessorsComplete().thenCompose(unused ->
                         unlessAborted(() -> Objects.requireNonNull(
-                                action.apply(dependent), "Model commit attempt returned null")));
+                                action.apply(hasDependencies()), "Model commit attempt returned null")));
             }).whenComplete((value, failure) -> {
                 ended = sequence.getAndIncrement();
+                decided.complete(null);
                 settleTransport();
             });
         }
@@ -925,7 +1064,7 @@ public final class ModelBatchScope {
         }
 
         private <T> T unlessAborted(Supplier<T> action) {
-            Throwable failure = batch == null ? null : batch.abortFailure;
+            Throwable failure = batched() ? batch.abortFailure : null;
             if (failure != null) {
                 // A retry by the error handler can no longer succeed, so do not wait for it.
                 if (handledCompletion != null) { handledCompletion.completeExceptionally(stopAtMessage(failure)); }
@@ -937,6 +1076,7 @@ public final class ModelBatchScope {
         void fail(Throwable failure) {
             try {
                 ended = sequence.getAndIncrement();
+                decided.complete(null);
                 initialized.completeExceptionally(failure);
                 release.completeExceptionally(failure);
                 settleTransport();
@@ -988,6 +1128,10 @@ public final class ModelBatchScope {
         private final List<CommitCoordination> entries = new ArrayList<>();
         private final Map<ResourceKey, Accesses> lastAccesses = new HashMap<>();
         private final List<CommitCoordination> unordered = new ArrayList<>();
+        /** The last commit of each segment of which the outcome is not certain, as it is based on pending changes. */
+        private final Map<Integer, CommitCoordination> lastUndecided = new HashMap<>();
+        /** Commits that turned out to use something else than later ones of their segment could know. */
+        private final Map<Integer, List<CommitCoordination>> revised = new HashMap<>();
         private boolean sequential;
         private ModelCommitBatchingClient.ModelCommitBatch readyTransport;
         private boolean transportSettled;
@@ -1014,6 +1158,13 @@ public final class ModelBatchScope {
             return entry;
         }
 
+        private CommitCoordination direct(String namespace) {
+            CommitCoordination entry = new CommitCoordination(
+                    new CommitAttempt(), null, CommitCoordination.COMPLETED, CommitCoordination.COMPLETED, null, this);
+            entry.namespace = normalize(namespace);
+            return entry;
+        }
+
         /**
          * Lets a commit follow the earlier ones that changed what it read or changed, or that read what it changes.
          * Its result is then the same as if every message was stored before the next one was handled.
@@ -1030,14 +1181,66 @@ public final class ModelBatchScope {
                 last.previous().forEach(entry::follow);
                 last.commits().add(entry);
             });
-            if (entry.policy.commitAfterBatch()) {
+            if (entry.batched() && entry.policy.commitAfterBatch()) {
                 sequential |= !entry.policy.async();
                 if (sequential) {
-                    unordered.forEach(entry::follow);
+                    entry.storedFirst = List.copyOf(unordered);
                     unordered.clear();
                 }
             }
             unordered.add(entry);
+            entry.accesses = accesses;
+            entry.undecided = lastUndecided(entry);
+            if (entry.undecided == null) { followRevised(entry); }
+            if (entry.undecided != null || entry.hasDependencies()) {
+                lastUndecided.put(entry.segment, entry);
+            } else {
+                entry.decided.complete(null);
+            }
+        }
+
+        private synchronized boolean followChanges(CommitCoordination entry, Resource resource) {
+            List<CommitCoordination> changes = java.util.stream.Stream.concat(entries.stream(), unordered.stream())
+                    .distinct().filter(earlier -> earlier.precedes(entry) && earlier.namespace.equals(entry.namespace)
+                                                  && earlier.accesses.get(resource) == Access.CHANGE).toList();
+            changes.forEach(entry::follow);
+            return !changes.isEmpty();
+        }
+
+        /** The commits of this segment that have not ended, and of which later ones may not know what they change. */
+        private synchronized List<CommitCoordination> undecided(int segment) {
+            List<CommitCoordination> result = new ArrayList<>(revised.getOrDefault(segment, List.of()));
+            CommitCoordination last = lastUndecided.get(segment);
+            while (last != null && !last.decided.isDone()) {
+                result.add(last);
+                last = last.undecided;
+            }
+            result.removeIf(commit -> commit.attempt.completion().isDone());
+            return result;
+        }
+
+        private synchronized CommitCoordination lastUndecided(CommitCoordination entry) {
+            CommitCoordination last = lastUndecided.get(entry.segment);
+            return last == null || last.decided.isDone() ? null : last;
+        }
+
+        private synchronized boolean missesChanges(CommitCoordination entry) {
+            return lastUndecided(entry) != null || revised.getOrDefault(entry.segment, List.of()).stream()
+                    .anyMatch(earlier -> earlier.precedes(entry) && earlier.ended >= entry.started);
+        }
+
+        private synchronized void revise(CommitCoordination entry, Map<Resource, Access> accesses) {
+            entry.accesses = accesses;
+            revised.computeIfAbsent(entry.segment, ignored -> new ArrayList<>()).add(entry);
+        }
+
+        private synchronized void followRevised(CommitCoordination entry) {
+            for (CommitCoordination earlier : revised.getOrDefault(entry.segment, List.of())) {
+                if (earlier.precedes(entry) && earlier.accesses.entrySet().stream().anyMatch(access -> {
+                    Access own = entry.accesses.get(access.getKey());
+                    return own != null && (own == Access.CHANGE || own != access.getValue());
+                })) { entry.follow(earlier); }
+            }
         }
 
         private record ResourceKey(String namespace, Resource resource) {}

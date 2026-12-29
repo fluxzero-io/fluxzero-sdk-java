@@ -38,6 +38,8 @@ import org.junit.jupiter.params.provider.MethodSource;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 import static java.util.stream.Collectors.joining;
@@ -163,6 +165,19 @@ class AliasSelectionReplayTest {
             tearDown();
             app = app(false);
         }
+    }
+
+    /** The first evaluation reads the state in which the Model was deleted, while the alias leads to it again by then. */
+    @Test
+    void aDeletedModelThatGetsItsAliasBackDuringTheUpdateIsInjected() {
+        run(new PutMember("member", EMAIL, 1));
+        run(new RemoveMember("member"));
+        AtomicReference<Object> meanwhile = new AtomicReference<>(new PutMember("member", EMAIL, 2));
+        run(new InterruptedUpdates(List.of(new InjectMember("receipt", EMAIL)), () -> {
+            Object update = meanwhile.getAndSet(null);
+            if (update != null) { CompletableFuture.runAsync(() -> run(update)).join(); }
+        }));
+        assertEquals("member2", rebuilt("receipt", Seen.class).value());
     }
 
     private void forgetSelections(String id) {
@@ -332,5 +347,12 @@ class AliasSelectionReplayTest {
 
     record PutMember(String memberId, String email, int value) {
         @Apply Member apply(@Nullable Member before) { return new Member(memberId, email, value); }
+    }
+
+    record InterruptedUpdates(List<Object> updates, Runnable interruption) {
+        @InterceptApply List<Object> split() {
+            interruption.run();
+            return updates;
+        }
     }
 }

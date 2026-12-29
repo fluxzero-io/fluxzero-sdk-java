@@ -16,6 +16,10 @@
 
 package io.fluxzero.sdk.modeling;
 
+import org.slf4j.LoggerFactory;
+import ch.qos.logback.core.read.ListAppender;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.Logger;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import io.fluxzero.common.api.Metadata;
@@ -34,8 +38,12 @@ import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
+import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.ConsumerConfiguration;
+import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
+import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import jakarta.annotation.Nullable;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -45,6 +53,7 @@ import lombok.ToString;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
@@ -52,6 +61,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -71,6 +81,7 @@ import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static io.fluxzero.common.MessageType.COMMAND;
 
 /**
  * An event keeps the value that it gave a Model if rebuilding that Model from the event alone might give another value.
@@ -95,7 +106,7 @@ class ModelOutcomeTest {
     }
 
     static Stream<Object> updatesThatUseMore() {
-        return Stream.of(new AddRate("a", "eur"), new LoadRate("a"), new LoadRateGraph("a"), new TryMissing("a"), new TryUpdate("a"), new TryApply("a"),
+        return Stream.of(new AddRate("a", "eur"), new LoadRate("a"), new LoadRateGraph("a"), new TryMissing("a"), new TryOtherType("a"), new TryUpdate("a"), new TryApply("a"),
                          new SearchRates("a"), new CompareWithPrevious("a"),
                          new DescribeMessage("a"), new ReadMetadata("a"), new UseResolver("a"), new AddParent("a"), new CountSiblings("a"),
                          new RenameTwice("a"), new RenameLineByRate("a", "l1"), new TimeLine("a", "l1"), new UseOwnInstant("a"),
@@ -247,6 +258,61 @@ class ModelOutcomeTest {
         assertEquals(live, load(fixture, "bean", Bean.class).toString());
     }
 
+    /** The Runtime only looks for the first commit if the SDK says that there can be one. */
+    @Test
+    void aRedeliveredCommandIsRecognized() {
+        RecordingClient client = new RecordingClient();
+        Object[] commands = {new AddToSnapshot("s"), new AddToDocument("d"), new TakeSeat()};
+        TestFixture.createAsync(DefaultFluxzero.builder(), client, AddToSnapshot.class, AddToDocument.class, TakeSeat.class)
+                .givenCommands(commands).givenElapsedTime(Duration.ofSeconds(1))
+                .given(fc -> {
+                    fc.cache().clear();
+                    ((DefaultModelRepository) fc.modelRepository()).invalidateModels(List.of("s", "d", "seat0"));
+                }).givenCommands(commands).whenExecuting(fc -> {
+                    assertEquals(Collections.nCopies(6, false), client.possibleDuplicates(6));
+                    try (Fluxzero restarted = DefaultFluxzero.builder().makeApplicationInstance(false).disableShutdownHook()
+                            .addConsumerConfiguration(ConsumerConfiguration.builder().name("restarted").minIndex(0L).build(), COMMAND)
+                            .build(client)) {
+                        restarted.registerHandlers(AddToSnapshot.class, AddToDocument.class, TakeSeat.class);
+                        assertEquals(Collections.nCopies(6, true), client.possibleDuplicates(6));
+                    }
+                }).expectNoErrors();
+    }
+
+    /** The first delivery created the price, so that the second one makes one change instead of two. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aRedeliveredCommandThatWouldNowMakeOtherChangesSucceedsWithoutThem(boolean async) {
+        TestFixture fixture = fixture(async);
+        Message command = new Message(new RaiseRateForNewPrice("eur", "new"));
+        List<Object> handled = new ArrayList<>();
+        fixture.registerHandlers(new Object() {
+            @LocalHandler @HandleEvent void handle(SetRate event) { handled.add(event); }
+        });
+        ListAppender<ILoggingEvent> warnings = new ListAppender<>();
+        Logger logger = (Logger) LoggerFactory.getLogger(DefaultModelRepository.class);
+        warnings.start();
+        logger.addAppender(warnings);
+        try {
+            fixture.givenCommands(command).whenCommand(command).expectSuccessfulResult().expectNoEvents();
+        } finally { logger.detachAppender(warnings); }
+        assertEquals(1, warnings.list.stream().map(ILoggingEvent::getFormattedMessage)
+                .filter(message -> message.contains("was committed before with other changes")).count());
+        assertEquals(List.of(new SetRate("eur", 4)), handled);
+        assertEquals(4, load(fixture, "eur", Rate.class).value());
+        assertRebuilt(fixture, "new");
+    }
+
+    @Test
+    void aModelThatCannotBeSerializedIsStillStored() {
+        TestFixture fixture = fixture(false);
+        fixture.givenCommands(new CreateOpaque("o", "eur"));
+        assertNull(last(fixture, "o").getOutcome());
+        assertEquals(3, load(fixture, "o", Opaque.class).rate().get());
+        fixture.getFluxzero().cache().clear();
+        assertEquals(3, load(fixture, "o", Opaque.class).rate().get());
+    }
+
     private static TestFixture fixture(boolean async) {
         var builder = DefaultFluxzero.builder().addParameterResolver((parameter, annotation) ->
                 parameter.getType() == Resolved.class ? message -> new Resolved("resolved")
@@ -349,6 +415,17 @@ class ModelOutcomeTest {
     record TryMissing(String priceId) {
         @Apply Price apply(Price price) {
             return price.with(1, "" + (Fluxzero.loadModel("missing", Rate.class).get() == null));
+        }
+    }
+
+    /** The group has the ID of a rate that does not exist, so reading it fails. */
+    record TryOtherType(String priceId) {
+        @Apply Price apply(Price price) {
+            try {
+                return price.with(Fluxzero.loadModel("g", Rate.class).get().value(), "found");
+            } catch (RuntimeException e) {
+                return price.with(price.amount(), "failed");
+            }
         }
     }
 
@@ -633,6 +710,39 @@ class ModelOutcomeTest {
                                    new LinkedHashSet<>(List.of("zeta", "beta", "alpha", "q", "w")), hidden, new AtomicInteger(1));
             assertEquals(1, result.getCount());
             return result;
+        }
+    }
+
+    @Model(searchable = false, snapshotPeriod = 1) record Snapshotted(@EntityId String id, int count) {}
+    @Model(persistence = ModelPersistence.DOCUMENT) record Documented(@EntityId String id, int count) {}
+    @Model(searchable = false) record Seat(@EntityId String seatId) {}
+    /** Takes the first free seat, so the next one when it is handled again. */
+    record TakeSeat() {
+        @InterceptApply Object first() {
+            return IntStream.range(0, 9).mapToObj(i -> "seat" + i).filter(id -> Fluxzero.loadModel(id, Seat.class).isEmpty())
+                    .findFirst().map(TakeThisSeat::new).orElseThrow();
+        }
+    }
+    record TakeThisSeat(String seatId) { @Apply Seat apply() { return new Seat(seatId); } }
+    record AddToSnapshot(String id) {
+        @Apply Snapshotted apply(@Nullable Snapshotted model) { return new Snapshotted(id, model == null ? 1 : model.count() + 1); }
+    }
+    record AddToDocument(String id) {
+        @Apply Documented apply(@Nullable Documented model) { return new Documented(id, model == null ? 1 : model.count() + 1); }
+    }
+    record RaiseRateForNewPrice(String rateId, String priceId) {
+        @InterceptApply List<?> split(Rate rate, @Nullable Price price) {
+            SetRate raise = new SetRate(rateId, rate.value() + 1);
+            return price == null ? List.of(raise, new CreatePrice(priceId, "g")) : List.of(raise);
+        }
+    }
+    interface Supplier { int get(); }
+    @Model(searchable = false)
+    record Opaque(@EntityId String opaqueId, Supplier rate) {}
+    record CreateOpaque(String opaqueId, String rateId) {
+        @Apply Opaque apply(Rate rate) {
+            int value = rate.value();
+            return new Opaque(opaqueId, () -> value);
         }
     }
 }

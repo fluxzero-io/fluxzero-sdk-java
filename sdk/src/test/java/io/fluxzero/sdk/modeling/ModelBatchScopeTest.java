@@ -785,9 +785,9 @@ class ModelBatchScopeTest {
                 List.of(message("success")), current -> {
                     var producer = ModelBatchScope.CommitCoordination.direct(evaluation(current, before, after));
                     ModelBatchScope.stage(null, producer);
-                    assertEquals(after,
-                                 ModelBatchScope.overlayCurrent(
-                                         null, "model-1", AliasModel.class, durable).get());
+                    assertEquals(after, ModelBatchScope.withDependency(
+                            ModelBatchScope.CommitCoordination.direct(), () -> ModelBatchScope.overlayCurrent(
+                                    null, "model-1", AliasModel.class, durable)).get());
                     producer.submit(dependent -> CompletableFuture.completedFuture(null));
                     assertSame(durable, ModelBatchScope.overlayCurrent(
                             null, "model-1", AliasModel.class, durable));
@@ -840,17 +840,9 @@ class ModelBatchScopeTest {
                     void handle(AddTwice command) {
                         concurrentWriter.set(Fluxzero.get());
                         var first = Fluxzero.assertAndApplyAsync(new Add("total", 1));
-                        awaitPending(1);
                         var second = Fluxzero.assertAndApplyAsync(new Add("total", 10));
-                        awaitPending(11);
                         bothPending.complete(null);
                         CompletableFuture.allOf(first, second).join();
-                    }
-
-                    private void awaitPending(int number) {
-                        while (Fluxzero.loadModel("total", Total.class).get().number() != number) {
-                            Thread.onSpinWait();
-                        }
                     }
                 }, Total.class)
                 .givenCommands(new Add("total", 0))
@@ -860,54 +852,6 @@ class ModelBatchScopeTest {
                     fc.cache().clear();
                     assertEquals(111, Fluxzero.loadModel("total", Total.class).get().number());
                 });
-    }
-
-    /** The storage answers just before it stores the update, so the value that it returns lacks this update. */
-    @Test
-    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    void anUpdateThatIsStoredWhileItsModelIsReadIsVisible() {
-        CompletableFuture<Void> valueRead = new CompletableFuture<>();
-        AtomicReference<CompletableFuture<?>> pending = new AtomicReference<>();
-        AtomicBoolean stored = new AtomicBoolean();
-        LocalClient client = new LocalClient(null) {
-            @Override
-            protected EventStoreClient createEventStoreClient() {
-                EventStoreClient delegate = super.createEventStoreClient();
-                return (EventStoreClient) Proxy.newProxyInstance(
-                        EventStoreClient.class.getClassLoader(), new Class<?>[]{EventStoreClient.class},
-                        (proxy, method, arguments) -> {
-                            if (arguments != null && arguments[0] instanceof CommitModels commit && stored.getAndSet(true)) {
-                                return valueRead.thenCompose(ignored -> delegate.commitModels(commit));
-                            }
-                            try {
-                                Object result = method.invoke(delegate, arguments);
-                                CompletableFuture<?> update = method.getName().equals("getModelEvents")
-                                        ? pending.getAndSet(null) : null;
-                                if (update != null) {
-                                    valueRead.complete(null);
-                                    update.join();
-                                }
-                                return result;
-                            } catch (InvocationTargetException e) {
-                                throw e.getCause();
-                            }
-                        });
-            }
-        };
-        TestFixture.createAsync(DefaultFluxzero.builder(), client, new Object() {
-                    @HandleCommand
-                    int handle(AddTwice command) {
-                        CompletableFuture<?> update = Fluxzero.assertAndApplyAsync(new Add("total", 1));
-                        while (Fluxzero.loadModel("total", Total.class).get().number() != 1) { Thread.onSpinWait(); }
-                        Fluxzero.get().cache().clear();
-                        pending.set(update);
-                        return Fluxzero.loadModel("total", Total.class).get().number();
-                    }
-                }, Total.class)
-                .givenCommands(new Add("total", 0))
-                .whenCommand(new AddTwice())
-                .expectResult(1)
-                .expectThat(fc -> assertNull(pending.get()));
     }
 
     @Model
@@ -921,41 +865,6 @@ class ModelBatchScopeTest {
 
     record AddTwice() {}
 
-    @ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
-    void ordinaryPendingReadDelaysResultPublicationUntilItsProducerCompletes(boolean producerFails) {
-        AliasModel before = new AliasModel("model-1", "old", 1);
-        AliasModel after = new AliasModel("model-1", "new", 2);
-        Entity<AliasModel> durable = entity(before);
-        AtomicReference<CompletableFuture<Object>> producer = new AtomicReference<>();
-        AtomicReference<CompletableFuture<Void>> barrier =
-                new AtomicReference<>();
-
-        DeserializingMessage.forEachInBatch(
-                List.of(message("producer"), message("consumer")), current -> {
-                    if (DeserializingMessage.getMessageBatchIndex() == 0) {
-                        producer.set(stagePending(
-                                null, evaluation(current, before, after)));
-                    } else {
-                        assertEquals(after, ModelBatchScope.overlayCurrent(
-                                null, "model-1", AliasModel.class, durable).get());
-                        barrier.set(Invocation.resultPublicationBarrier(current));
-                        assertFalse(barrier.get().isDone());
-                    }
-                });
-
-        if (producerFails) {
-            var rejected = new IllegalStateException("Producer rejected");
-            producer.get().completeExceptionally(rejected);
-            assertSame(rejected, assertThrows(java.util.concurrent.CompletionException.class,
-                    () -> barrier.get().join()).getCause());
-        } else {
-            producer.get().complete(null);
-            barrier.get().join();
-        }
-        assertTrue(barrier.get().isDone());
-    }
-
     @Test
     void capturedSnapshotPreservesAliasChangesWithoutDependingOnUninspectedValues() {
         AliasModel before = new AliasModel("model-1", "old", 1);
@@ -963,17 +872,18 @@ class ModelBatchScopeTest {
         Entity<AliasModel> durable = entity(before);
         Entity<AliasModel> primary = entity(new AliasModel("new", "primary", 7));
         AtomicReference<CompletableFuture<Object>> producer = new AtomicReference<>();
-        AtomicReference<CompletableFuture<Void>> barrier = new AtomicReference<>();
+        var consumer = ModelBatchScope.CommitCoordination.direct();
         DeserializingMessage.forEachInBatch(List.of(message("producer"), message("consumer")), current -> {
             if (DeserializingMessage.getMessageBatchIndex() == 0) {
                 producer.set(stagePending(null, evaluation(current, before, after)));
             } else {
+                ModelBatchScope.withDependency(consumer, () -> {
                 ModelBatchScope.Snapshot snapshot = ModelBatchScope.snapshot(null);
                 assertEquals(after, snapshot.values().get("model-1").get());
-                assertTrue(Invocation.resultPublicationBarrier(current).isDone(), "Capturing is not reading");
+                assertFalse(consumer.hasDependencies(), "Capturing is not reading");
                 assertSame(primary, snapshot.overlay("new", AliasModel.class, primary));
                 assertNull(snapshot.overlayIdentity("new", AliasModel.class, "new", true));
-                assertTrue(Invocation.resultPublicationBarrier(current).isDone(), "Unrelated primary wins without dependency");
+                assertFalse(consumer.hasDependencies(), "Unrelated primary wins without dependency");
                 assertEquals(after, snapshot.overlayIdentity("new", AliasModel.class, "model-1", true).get());
                 assertTrue(snapshot.overlayIdentity("old", AliasModel.class, "model-1", true).isEmpty());
                 assertEquals(after, snapshot.overlay("model-1", AliasModel.class, durable).get());
@@ -983,14 +893,14 @@ class ModelBatchScopeTest {
                 assertEquals(after, snapshot.overlay("model-1", AliasModel.class, opaque).get());
                 assertEquals(after, snapshot.overlay("new", AliasModel.class, durable).get());
                 assertTrue(snapshot.overlay("old", AliasModel.class, durable).isEmpty());
-                barrier.set(Invocation.resultPublicationBarrier(current));
-                assertFalse(barrier.get().isDone());
+                assertTrue(consumer.hasDependencies());
                 producer.get().complete(null);
                 assertEquals(after, snapshot.overlay("model-1", AliasModel.class, durable).get(),
                              "A captured view does not change when its pending producer becomes durable");
+                return null;
+                });
             }
         });
-        assertTrue(barrier.get().isDone());
     }
 
     @Test

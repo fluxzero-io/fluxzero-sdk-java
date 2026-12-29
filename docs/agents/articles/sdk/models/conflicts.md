@@ -46,12 +46,14 @@ producer to finish, then reevaluates even if that producer failed. Its own asser
 inherit another command's rejection. A validation failure against pending state is provisional too: partial changes are
 never staged, and evaluation resumes after the predecessors settle. This coordination does not consume or increase the
 configured conflict retry budget. Commits by other consumers and applications still require atomic conflict validation.
-An ordinary handler waits for the commits whose pending changes it read, and fails with them, so that it cannot publish
-a result from state that was rejected.
+An ordinary handler only sees stored state: when it loads a Model or Graph that an earlier message of the batch
+changes, it waits until that change is stored or refused. It does not fail with a refused command. A local handler of
+an event sees the change that the event describes, and never waits for later messages of the batch.
 
 One terminal preparation failure is not a retryable storage rejection: deletion/cascade planning may lose a pinned
 DOCUMENT version to a concurrent replacement or deletion. It raises `ModelCommitConflictException` without submitting
-or reevaluating the mutation, even with RETRY or provisional predecessors. Inspect `getReadConflict()` for the commit
+or reevaluating the mutation, even with RETRY. Only if an earlier command of the same batch changed that document is
+the mutation evaluated again, after that command. Inspect `getReadConflict()` for the commit
 ID, unavailable canonical Model ID and pinned read index. `getResult()` is null for this local failure; for ordinary
 storage conflicts it remains populated and `getReadConflict()` is null. Do not automatically resubmit a stale deletion.
 JDBC needs an updated Runtime returning typed historical-read evidence. With an older Runtime, this early rejection

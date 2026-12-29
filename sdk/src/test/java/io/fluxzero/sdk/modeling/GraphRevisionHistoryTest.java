@@ -21,10 +21,13 @@ import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.scheduling.Deadline;
 import io.fluxzero.sdk.scheduling.Schedule;
 import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.IndexUtils;
 import jakarta.annotation.Nullable;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 
@@ -57,6 +60,39 @@ class GraphRevisionHistoryTest {
                     fc.cache().clear();
                     inspectDeadlineHistory(true, due);
                 });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anEarlierRevisionCanBeFoundByItsValueAndByItsTime(boolean async) {
+        Instant start = Instant.parse("2026-01-01T00:00:00Z");
+        (async ? TestFixture.createAsync() : TestFixture.create()).atFixedTime(start)
+                .given(fc -> Fluxzero.assertAndApply(new SetDeadlinePolicy("policy", null)))
+                .given(fc -> Fluxzero.assertAndApply(new SetDeadlineOwner("owner", "policy", 1)))
+                .givenElapsedTime(Duration.ofHours(2))
+                .given(fc -> Fluxzero.assertAndApply(new SetDeadlineOwner("owner", "policy", 2)))
+                .whenApplying(fc -> {
+                    Graph<DeadlineOwner> owner = Fluxzero.loadModel("owner", DeadlineOwner.class);
+                    assertTrue(owner.playBackToCondition(g -> g.isPresent() && g.get().version() == 9).isEmpty());
+                    return List.of(
+                            owner.playBackToCondition(g -> g.isPresent() && g.get().version() == 1).orElseThrow().get().version(),
+                            owner.atStateIndex(IndexUtils.maxIndexFromMillis(start.plusSeconds(3600).toEpochMilli())).get().version(),
+                            owner.get().version());
+                })
+                .expectResult(List.of(1, 1, 2));
+    }
+
+    @Test
+    void aLazyGraphHasNoStateIndexBeforeItsFirstRead() {
+        TestFixture.create().givenCommands(new SetDeadlinePolicy("policy", null))
+                .given(fc -> Fluxzero.assertAndApply(new SetDeadlineOwner("owner", "policy", 1)))
+                .whenExecuting(fc -> {
+                    Graph<DeadlineOwner> owner = Fluxzero.loadGraph("owner", DeadlineOwner.class);
+                    assertEquals(-1, owner.stateIndex());
+                    assertEquals(1, owner.get().version());
+                    assertTrue(owner.stateIndex() > 0);
+                })
+                .expectSuccessfulResult();
     }
 
     private void inspectDeadlineHistory(boolean restored, Instant due) {

@@ -17,6 +17,8 @@
 package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.ObjectUtils;
+import io.fluxzero.common.api.modeling.CommitModelsResult;
+import io.fluxzero.common.api.modeling.ModelCommitConflict;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
@@ -31,7 +33,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 /**
  * The changes that are collected through the views of one {@link Graph#stageChanges()} call, until one of these views
@@ -107,8 +111,12 @@ final class ChangeSet {
         }
     }
 
-    /** The payload of the message that lets the Model pipeline check or commit actions. It is never stored. */
-    record Evaluation(List<Action> actions, Long boundary, Map<String, Entity<?>> values, Preview preview) {
+    /**
+     * The payload of the message that lets the Model pipeline check or commit actions. It is never stored.
+     *
+     * @param revision the revision of the Model that the caller saw of an action that did not run yet, or null
+     */
+    record Evaluation(List<Action> actions, Long boundary, Map<String, Entity<?>> values, Preview preview, Long revision) {
     }
 
     /** The payload of the message that lets the Model pipeline {@link #compute} an update. It is never stored. */
@@ -190,13 +198,38 @@ final class ChangeSet {
             Preview preview = new Preview();
             // No lock is held here: a function of the application may read these views on another thread.
             await(Fluxzero.get().executeModelAssertions(addition.message().withPayload(new Evaluation(
-                    List.of(addition), after.boundary, after.values, preview))));
+                    List.of(addition), after.boundary, after.values, preview, null))));
             after = after.with(addition, preview);
         }
         synchronized (this) {
             requireOpen(before);
             state = after;
         }
+    }
+
+    /**
+     * Commits a change of the Model of a Graph. The function first runs in that commit, on the current value. If there
+     * was no such Model when the Graph was loaded, it only creates the Model.
+     */
+    static void commitDirectly(Graph<?> graph, UnaryOperator<Entity<?>> function) {
+        requireOutsideEvaluation();
+        boolean absent = graph.get() == null;
+        Message message = ModelCommitHandlerRegistry.modelMessage(graph);
+        AtomicBoolean ran = new AtomicBoolean();
+        GraphMutation change = new GraphMutation(graph.id().toString(), graph.type(), null, null, absent, null, current -> {
+            if (absent && current.isPresent()) { throw conflict(message.getMessageId(), current); }
+            return ran.getAndSet(true) ? function.apply(current)
+                    : CommitAttempt.firstRun(() -> function.apply(current));
+        });
+        await(Fluxzero.get().executeModelCommit(message.withPayload(new Evaluation(
+                List.of(Action.change(message, change)), null, Map.of(), null, graph.revisionStateIndex()))));
+    }
+
+    /** The refusal of a change because its Model was changed since the caller loaded it. */
+    static ModelCommitConflictException conflict(String commitId, Entity<?> current) {
+        return new ModelCommitConflictException(CommitModelsResult.conflict(
+                -1L, commitId, List.of(new ModelCommitConflict(
+                        current.id().toString(), ((ModelRoot<?>) current.root()).stateIndex(), -1L)), false));
     }
 
     /** The stored revision to which changes in memory led. */
@@ -232,7 +265,7 @@ final class ChangeSet {
         if (submitted != null) {
             try {
                 Fluxzero.get().executeModelCommit(ModelCommitHandlerRegistry.modelMessage(
-                        new Evaluation(submitted.actions, submitted.boundary, Map.of(), null))).whenComplete((ignored, failure) -> {
+                        new Evaluation(submitted.actions, submitted.boundary, Map.of(), null, null))).whenComplete((ignored, failure) -> {
                             if (failure == null) { result.complete(null); }
                             else { result.completeExceptionally(ObjectUtils.unwrapException(failure)); }
                         });

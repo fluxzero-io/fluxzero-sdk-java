@@ -115,8 +115,9 @@ The same rule can inject `Graph<Product>` and check `get()`. A returned validati
 reads too. Independent calls made outside a mutation remain read-only checks, not reservations of future writes.
 
 If Product changes after a successful read but before commit, RETRY reevaluates and rejects an inactive Product;
-FAIL reports the conflict. A cached starting state is allowed. An assertion that already rejects is final: no
-freshness request or retry is made merely to see whether newer state might permit it.
+FAIL reports the conflict. A cached starting state is allowed. A rejection on the injected starting state
+alone is final. A rejection after reading other Models is evaluated once more if a commit that the cache had not seen
+can have changed them.
 
 ## Read boundaries are not interchangeable
 
@@ -151,9 +152,9 @@ rather than moving the snapshot; use EVENT_SOURCED for historical reconstruction
 
 If deletion/cascade preparation loses a required pinned DOCUMENT version after concurrent replacement or deletion,
 it raises `ModelCommitConflictException` before submitting the mutation. This preparation conflict is terminal under
-all conflict policies, including RETRY: neither conflict handling nor provisional batch dependencies rerun it against
-newer state. `getReadConflict()` supplies the original commit ID, unavailable canonical Model ID and pinned read index.
-`getResult()` is null in this case, because there was no storage rejection or observed current relationship position.
+all conflict policies, including RETRY: conflict handling does not rerun it against newer state. Only if an earlier
+command of the same batch made the change is the mutation evaluated again, after that command. `getReadConflict()` supplies the
+original commit ID, unavailable canonical Model ID and pinned read index. `getResult()` is null in this case, because there was no storage rejection or observed current relationship position.
 For ordinary storage conflicts the opposite holds: `getResult()` is present and `getReadConflict()` is null; existing
 RETRY/FAIL/ACCEPT handling is unchanged. This does not change bounded retries for fresh, not-yet-pinned current reads.
 For JDBC, this classification requires a Runtime that returns typed historical-read evidence. An older Runtime

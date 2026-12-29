@@ -994,6 +994,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         String primary = metadata.repositoryId(modelId);
         ModelReadBoundary boundary = boundary(handler);
         var probe = new ModelReplayCursor.HeadProbe(requested);
+        ModelBatchScope.awaitStored(messageBatchNamespace(), primary, modelDefinitionCompiler);
+        ModelBatchScope.awaitStored(messageBatchNamespace(), requested, modelDefinitionCompiler);
         long started = ModelBatchScope.moment();
         CommitAttempt context = loadDurableContext(primary, modelType, boundary, handler, probe);
         LoadedModel<T> result = overlayPending(primary, modelType, loadedModel(context), started);
@@ -1029,6 +1031,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     }
 
     private <T> LoadedModel<T> loadVisible(String modelId, Class<T> modelType, PinnedBoundary handler) {
+        ModelBatchScope.awaitStored(messageBatchNamespace(), modelId, modelDefinitionCompiler);
         long started = ModelBatchScope.moment();
         return overlayPending(modelId, modelType, loadDurable(modelId, modelType, boundary(handler), handler), started);
     }
@@ -1801,6 +1804,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         PinnedBoundary handlerBoundary =
                 handlerBoundary();
         ModelReadBoundary boundary = boundary(handlerBoundary);
+        resolution.models().forEach(target -> ModelBatchScope.awaitStored(
+                messageBatchNamespace(), target.modelId(), modelDefinitionCompiler));
         long started = ModelBatchScope.moment();
         CommitAttempt context = coveredReplayContext(resolution, boundary, handlerBoundary);
         if (context != null) {
@@ -1959,6 +1964,9 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                && modelCacheTracker.supplyCurrentVersion(
                        modelId, modelType, sink);
     }
+
+    /** The state index of the last commit by this application, or a negative value if there was none. */
+    public long latestLocalCommit() { return latestLocalCommit.get(); }
 
     /** Internal single-Model snapshot promotion before reading additional transactional dependencies. */
     public long verifyCurrentModelBoundary(String modelId, long expectedStateIndex) {

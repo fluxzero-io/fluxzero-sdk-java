@@ -21,15 +21,18 @@ import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import jakarta.annotation.Nullable;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -48,12 +51,14 @@ class ModelConflictMatrixTest {
 
     /** What the update reads: 1 at first, also if there is no such Model, and 5 after the change of the other application. */
     enum Read {
-        VALUE, PARENT, CHILDREN, ALIAS, MISSING;
+        VALUE, PARENT, CHILDREN, ALIAS, MISSING, MISSING_PARENT, MISSING_ANCESTOR;
 
         int read(String id) {
             return switch (this) {
                 case VALUE, MISSING -> value(Fluxzero.loadModel(id + "-source", Source.class));
                 case PARENT -> value(Fluxzero.loadModel(id + "-child", Child.class).ancestor(Source.class).orElseThrow());
+                case MISSING_PARENT -> Fluxzero.loadModel(id + "-child", Child.class).parent(Source.class).map(Read::value).orElse(1);
+                case MISSING_ANCESTOR -> Fluxzero.loadModel(id + "-child", Child.class).ancestor(Source.class).map(Read::value).orElse(1);
                 case CHILDREN -> Fluxzero.loadModel(id + "-source", Source.class).children(Child.class).size();
                 case ALIAS -> value(Fluxzero.loadModel(id + "-alias", Source.class));
             };
@@ -67,20 +72,24 @@ class ModelConflictMatrixTest {
                 case PARENT, CHILDREN -> List.of(new PutSource(id + "-source", null, 1), new PutChild(id + "-child", id + "-source"));
                 case ALIAS -> List.of(new PutSource(id + "-source", id + "-alias", 1), new PutSource(id + "-next", null, 5));
                 case MISSING -> List.of();
+                case MISSING_PARENT, MISSING_ANCESTOR -> List.of(new PutChild(id + "-child", id + "-source"));
             };
         }
 
         List<Object> change(String id) {
             return switch (this) {
-                case VALUE, PARENT, MISSING -> List.of(new PutSource(id + "-source", null, 5));
+                case VALUE, PARENT, MISSING, MISSING_PARENT, MISSING_ANCESTOR -> List.of(new PutSource(id + "-source", null, 5));
                 case CHILDREN -> Stream.of(1, 2, 3, 4).<Object>map(i -> new PutChild(id + "-child" + i, id + "-source")).toList();
                 case ALIAS -> List.of(new PutSource(id + "-source", null, 1), new PutSource(id + "-next", id + "-alias", 5));
             };
         }
     }
 
-    /** Where the update reads that. A rule refuses 5, an interceptor and an {@code @Apply} add what they read. */
-    enum Place { RULE, INTERCEPTOR, APPLY }
+    /**
+     * Where the update reads that. A rule refuses 5, or refuses whatever it reads. An interceptor, an {@code @Apply} and
+     * a function that is given to {@link Graph#update} add what they read.
+     */
+    enum Place { RULE, REFUSING_RULE, INTERCEPTOR, APPLY, FUNCTION }
 
     /** What the other application changes meanwhile. */
     enum Meanwhile {
@@ -124,8 +133,9 @@ class ModelConflictMatrixTest {
                             });
                             meanwhile.set(() -> other.execute(
                                     fc -> change.updates(kind, read, id).forEach(Fluxzero::assertAndApply)));
-                            String outcome = attempt(app, kind == Kind.EVENTS
-                                    ? new AddWhatIsRead(id, place, read) : new AddWhatIsReadToDocument(id, place, read));
+                            Reading update = kind == Kind.EVENTS
+                                    ? new AddWhatIsRead(id, place, read) : new AddWhatIsReadToDocument(id, place, read);
+                            String outcome = attempt(app, place == Place.FUNCTION ? update::addByFunction : () -> Fluxzero.assertAndApply(update));
                             meanwhile.remove();
                             String wanted = outcome(policy, exists, place, change);
                             if (!wanted.equals(outcome)) { differences.add(id + ": expected " + wanted + " but was " + outcome); }
@@ -146,8 +156,40 @@ class ModelConflictMatrixTest {
         assertEquals("", String.join("\n", differences));
     }
 
+    /** The cache only follows the storage, so it can still give the state from before the last commit. */
+    @Test
+    void whatTheSameApplicationChangedJustBeforeIsNoConflict() {
+        List<String> outcomes = new ArrayList<>();
+        try (Fluxzero app = app(LocalClient.newInstance(null), ModelConflictPolicy.FAIL)) {
+            for (Place place : List.of(Place.RULE, Place.INTERCEPTOR, Place.APPLY, Place.FUNCTION)) {
+                for (int i = 0; i < 20; i++) {
+                    String id = place + "-" + i;
+                    AddWhatIsRead update = new AddWhatIsRead(id, place, Read.VALUE);
+                    app.execute(fc -> Fluxzero.assertAndApply(new Add(id, 10)));
+                    outcomes.add(attempt(app, () -> {
+                        Fluxzero.assertAndApply(new PutSource(id + "-source", null, 1));
+                        if (place == Place.FUNCTION) { update.addByFunction(); } else { Fluxzero.assertAndApply(update); }
+                    }));
+                }
+            }
+            for (int i = 0; i < 40; i++) {
+                String id = "parent-" + i;
+                Object update = i % 2 == 0 ? new CountParts(id) : new DeleteAccount(id);
+                app.execute(fc -> Fluxzero.assertAndApply(new Add(id, 10)));
+                outcomes.add(attempt(app, () -> {
+                    Fluxzero.assertAndApply(new PutPart(id + "-part", id));
+                    Fluxzero.assertAndApply(update);
+                }));
+            }
+        }
+        assertEquals(Collections.nCopies(120, "accepted"), outcomes);
+    }
+
     private static String outcome(ModelConflictPolicy policy, boolean exists, Place place, Meanwhile change) {
+        if (place == Place.REFUSING_RULE) { return "refused"; }
         boolean conflict = change != Meanwhile.NOTHING && change != Meanwhile.UNRELATED;
+        // A function that creates a Model never replaces the one of another application.
+        if (place == Place.FUNCTION && !exists && change == Meanwhile.THE_MODEL_ITSELF) { return "conflict"; }
         return switch (policy) {
             case FAIL -> conflict ? "conflict" : "accepted";
             // The decision remains as it was. A Model that both applications create is not merged.
@@ -160,13 +202,13 @@ class ModelConflictMatrixTest {
         Integer current = change == Meanwhile.DELETES_THE_MODEL ? null : exists ? (Integer) 10 : null;
         if (change == Meanwhile.THE_MODEL_ITSELF) { current = (current == null ? 0 : current) + 100; }
         if (!outcome.equals("accepted")) { return current; }
-        boolean seesChange = change == Meanwhile.WHAT_IS_READ && (policy == ModelConflictPolicy.RETRY || place == Place.APPLY);
+        boolean seesChange = change == Meanwhile.WHAT_IS_READ && (policy == ModelConflictPolicy.RETRY || place == Place.APPLY || place == Place.FUNCTION);
         return (current == null ? 0 : current) + (place == Place.RULE ? 1 : seesChange ? 5 : 1);
     }
 
-    private static String attempt(Fluxzero app, Object update) {
+    private static String attempt(Fluxzero app, Runnable update) {
         try {
-            app.execute(fc -> Fluxzero.assertAndApply(update));
+            app.execute(fc -> update.run());
             return "accepted";
         } catch (IllegalCommandException e) {
             return e.getMessage();
@@ -197,7 +239,7 @@ class ModelConflictMatrixTest {
     private static Fluxzero app(LocalClient client, ModelConflictPolicy policy) {
         Fluxzero result = DefaultFluxzero.builder().makeApplicationInstance(false).disableKeepalive().disableShutdownHook()
                 .configureModelConflictHandling(policy, DefaultModelConflictResolver.INSTANCE, 5).build(client);
-        result.registerHandlers(Account.class, AccountDocument.class, Source.class, Child.class);
+        result.registerHandlers(Account.class, AccountDocument.class, Source.class, Child.class, Part.class);
         return result;
     }
 
@@ -210,6 +252,8 @@ class ModelConflictMatrixTest {
     @Model record Source(@EntityId String sourceId, @Alias String alias, int value) {}
     @Model record Child(@EntityId String childId, @Parent(Source.class) String sourceId) {}
 
+    @Model record Part(@EntityId String partId, @Parent(value = Account.class, deleteOnParentDeletion = true) String accountId) {}
+
     record PutSource(String sourceId, String alias, int value) {
         @Apply Source apply(@Nullable Source source) { return new Source(sourceId, alias, value); }
     }
@@ -218,6 +262,10 @@ class ModelConflictMatrixTest {
     }
     record Add(String accountId, int amount) {
         @Apply Account apply(@Nullable Account account) { return new Account(accountId, amount + (account == null ? 0 : account.amount())); }
+    }
+    record PutPart(String partId, String accountId) { @Apply Part apply() { return new Part(partId, accountId); } }
+    record CountParts(String accountId) {
+        @Apply Account apply(Graph<Account> account) { return new Account(accountId, account.children(Part.class).size()); }
     }
     record AddToDocument(String documentId, int amount) {
         @Apply AccountDocument apply(@Nullable AccountDocument account) {
@@ -238,18 +286,26 @@ class ModelConflictMatrixTest {
             Runnable action = meanwhile.get();
             if (action != null) {
                 meanwhile.remove();
-                action.run();
+                // Another application does not share the thread of this one, on which its commits would belong to this update.
+                CompletableFuture.runAsync(action).join();
             }
             return result;
         }
 
         @AssertLegal default void check() {
             if (place() == Place.RULE && readHere() == 5) { throw new IllegalCommandException("too much"); }
+            if (place() == Place.REFUSING_RULE && readHere() > 0) { throw new IllegalCommandException("refused"); }
         }
+
+        void addByFunction();
     }
 
     record AddWhatIsRead(String accountId, Place place, Read read) implements Reading {
         public String id() { return accountId; }
+        public void addByFunction() {
+            Fluxzero.loadModel(accountId, Account.class).update(
+                    account -> new Account(accountId, (account == null ? 0 : account.amount()) + readHere()));
+        }
         @InterceptApply Object intercept() { return place == Place.INTERCEPTOR ? new Add(accountId, readHere()) : this; }
         @Apply Account apply(@Nullable Account account) {
             return new Account(accountId, (account == null ? 0 : account.amount()) + (place == Place.APPLY ? readHere() : 1));
@@ -258,6 +314,10 @@ class ModelConflictMatrixTest {
 
     record AddWhatIsReadToDocument(String documentId, Place place, Read read) implements Reading {
         public String id() { return documentId; }
+        public void addByFunction() {
+            Fluxzero.loadModel(documentId, AccountDocument.class).update(
+                    account -> new AccountDocument(documentId, (account == null ? 0 : account.amount()) + readHere()));
+        }
         @InterceptApply Object intercept() { return place == Place.INTERCEPTOR ? new AddToDocument(documentId, readHere()) : this; }
         @Apply AccountDocument apply(@Nullable AccountDocument account) {
             return new AccountDocument(documentId, (account == null ? 0 : account.amount()) + (place == Place.APPLY ? readHere() : 1));

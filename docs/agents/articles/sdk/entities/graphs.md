@@ -40,7 +40,8 @@ for binding, conflict policy and the limits of separate search/state reads.
 
 Writes on a loaded Graph are stored when the call returns: `graph.assertAndApply(update)`, `graph.apply(update)` (skips
 constraints and rules), `graph.update(...)` and `graph.delete()` are each a Model commit of their own and need no
-`commit()`. They return the Graph as stored; the original Graph keeps showing its own state. Use
+`commit()`. They return the Graph as stored; the original Graph keeps showing its own state. The function
+of `graph.update(...)` gets the current value, which can be newer than the Graph shows, and can run more than once. Use
 `graph.stageChanges()` to collect several changes, also in other Models of the Graph, look at the result and store them
 with one atomic `commit()`. If a Model changed in the meantime, the commit repeats all staged changes in order on the
 current state. A staged creation of a Model that exists by then is refused. A staged Graph that is not committed stores

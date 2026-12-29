@@ -18,6 +18,7 @@ import io.fluxzero.common.api.Metadata;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
@@ -32,6 +33,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -237,6 +239,31 @@ class StageChangesTest {
                 });
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aSeparatelyLoadedGraphAndAnotherWayToStoreAreNotPartOfIt(boolean async) {
+        fixture(async).givenCommands(new CreateEs("order"), new RenameTwice("order"))
+                .whenExecuting(fc -> {
+                    Graph<EsOrder> order = stagedChanges(EsOrder.class).apply(new AppendEs("order", "a"));
+                    assertEquals("new12", load(EsOrder.class).name());
+                    assertEquals("new12", order.current().get().name());
+                    assertFalse(order.current().apply(new AppendEs("order", "b")).get().name().contains("a"));
+                    assertThrows(IllegalStateException.class, () -> Fluxzero.assertAndApply(order));
+                    assertThrows(IllegalStateException.class,
+                                 () -> Fluxzero.assertAndApply(order, new AppendEs("order", "b")));
+                    assertThrows(UnsupportedOperationException.class, () -> order.compareAndSet(order.get()));
+                    assertThrows(UnsupportedOperationException.class, () -> order.updateAndGet(Graph::delete));
+                    assertThrows(UnsupportedOperationException.class, () -> order.getAndUpdate(Graph::delete));
+                    assertThrows(IllegalStateException.class,
+                                 () -> Fluxzero.loadModel("order", EsOrder.class).previous().stageChanges());
+                    assertThrows(IllegalStateException.class,
+                                 () -> Fluxzero.assertAndApply(new StageInInterceptor("order")));
+                    assertEquals("new12", order.previous().get().name());
+                    assertEquals("new12a", order.get().name());
+                })
+                .expectSuccessfulResult().expectNoEvents();
+    }
+
     @SuppressWarnings("unchecked")
     private static void raise(Graph<?> graph) {
         ((Graph<Line>) graph).update(line -> line.withQuantity(line.quantity() + 1));
@@ -336,5 +363,12 @@ class StageChangesTest {
 
     record ChangeQuantity(String lineId, int quantity) {
         @Apply Line apply(Line line) { return line.withQuantity(quantity); }
+    }
+
+    record RenameTwice(String orderId) {
+        @InterceptApply List<AppendEs> split() { return List.of(new AppendEs(orderId, "1"), new AppendEs(orderId, "2")); }
+    }
+    record StageInInterceptor(String orderId) {
+        @InterceptApply Object intercept(Graph<EsOrder> order) { return order.stageChanges(); }
     }
 }

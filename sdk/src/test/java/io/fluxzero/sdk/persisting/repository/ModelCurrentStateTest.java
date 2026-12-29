@@ -15,6 +15,9 @@
  */
 package io.fluxzero.sdk.persisting.repository;
 
+import java.util.List;
+import io.fluxzero.sdk.modeling.Graph;
+import io.fluxzero.sdk.modeling.WithoutOutcomesClient;
 import io.fluxzero.common.api.search.GetDocument;
 import io.fluxzero.common.api.search.GetDocumentResult;
 import io.fluxzero.sdk.Fluxzero;
@@ -62,6 +65,21 @@ class ModelCurrentStateTest {
             var deleted = app.modelRepository().loadCurrentState("account", Account.class);
             assertFalse(deleted.isPresent());
             assertTrue(deleted.head().isDeleted());
+        }
+    }
+
+    @Test
+    void anOlderRuntimeAlsoTellsThatAModelIsMissingOrDeleted() {
+        try (Fluxzero app = app(new WithoutOutcomesClient(), new JacksonSerializer())) {
+            commit(app, new Create("account", "first"));
+            commit(app, new Delete("account"));
+            assertNull(app.modelRepository().loadCurrentState("missing", Account.class).head());
+            assertTrue(app.modelRepository().loadCurrentState("account", Account.class).head().isDeleted());
+            app.execute(fc -> List.of("missing", "account").forEach(id -> {
+                Graph<Account> account = Fluxzero.loadGraph(id, Account.class);
+                account.reindex();
+                assertTrue(account.isEmpty());
+            }));
         }
     }
 

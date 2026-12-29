@@ -121,6 +121,17 @@ class ModelNestedUpdateTest {
         }
     }
 
+    /** A rebuild must not read the Model that it is rebuilding. */
+    @Test
+    void aModelCanBeRebuiltAfterItsApplyUsedTheResultOfANestedUpdate() {
+        fixture(false).givenCommands(new DepositAndRead("a"))
+                .whenExecuting(fc -> {
+                    Account live = Fluxzero.loadModel("a", Account.class).get();
+                    fc.cache().clear();
+                    assertEquals(live, Fluxzero.loadModel("a", Account.class).get());
+                }).expectSuccessfulResult().expectNoErrors();
+    }
+
     private TestFixture fixture(boolean async) {
         TestFixture result = async ? TestFixture.createAsync() : TestFixture.create();
         fixtures.add(result);
@@ -275,6 +286,14 @@ class ModelNestedUpdateTest {
         Account apply(Account account) {
             Fluxzero.assertAndApply(new Deposit(toId, 10));
             return account;
+        }
+    }
+
+    record DepositAndRead(String accountId) {
+        @Apply
+        Account apply(Account account) {
+            return account.add(Fluxzero.loadGraph(accountId, Account.class)
+                                       .assertAndApply(new Deposit(accountId, 5)).get().balance());
         }
     }
 }

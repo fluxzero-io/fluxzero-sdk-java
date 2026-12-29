@@ -29,8 +29,9 @@ import java.util.stream.Collectors;
  * exposes {@code getReadConflict()}. The latter is terminal: preparation cannot replay missing document history
  * and must not silently rerun the mutation against a newer state. Only when the pinned state may have been outdated
  * before the mutation started, because it came from the cache, a loaded Graph or an earlier conflict, is the mutation
- * evaluated once more at the current state before this exception is thrown. A change of a Graph of which the Model
- * itself changed since it was loaded is not evaluated again.
+ * evaluated once more at the current state before this exception is thrown. It is also evaluated again if an earlier
+ * command of the same batch changed that document. A changed Graph that an interceptor returns is not evaluated again if
+ * its Model changed since it was loaded. That also holds for a creation through a Graph of a Model that exists by now.
  */
 @Getter
 public class ModelCommitConflictException extends RuntimeException {

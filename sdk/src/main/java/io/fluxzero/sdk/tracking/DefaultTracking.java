@@ -1561,7 +1561,7 @@ public class DefaultTracking implements Tracking {
         SegmentedBatchHandlerQueue queue = batchHandlerQueue.get();
         CompletableFuture<T> invocation = queue == null || !retainSegmentOrder
                 ? supplyAsync(contextAwareTask, messageHandlerExecutor)
-                : queue.submit(contextAwareTask, messageHandlerExecutor, prepared,
+                : queue.submit(contextAwareTask, messageHandlerExecutor, config.awaitOutgoingWrites(), prepared,
                                prepared == null ? null : message.captureContext().wrap(prepared::loadAhead));
         // Reserve the invocation before the batch scope drains: the worker can register publications after dispatch.
         // Do not flatten a returned CompletionStage; awaiting application results remains a separate consumer option.
@@ -1584,7 +1584,8 @@ public class DefaultTracking implements Tracking {
     /** Orders the asynchronous handlers of a batch by the segment of their message. */
     private static class SegmentedBatchHandlerQueue {
         private static final CompletableFuture<Void> completedHandling = CompletableFuture.completedFuture(null);
-        private static final Tail emptyTail = new Tail(completedHandling, completedHandling);
+        private static final CompletableFuture<Boolean> noOpenResult = CompletableFuture.completedFuture(false);
+        private static final Tail emptyTail = new Tail(completedHandling, noOpenResult);
 
         private final Map<Integer, Tail> segmentTails = new HashMap<>();
         private Integer currentSegment;
@@ -1597,15 +1598,14 @@ public class DefaultTracking implements Tracking {
          * What the next message of a segment waits for.
          *
          * @param completed completes with the results of earlier handlers
-         * @param returned  completes when earlier handlers have returned, without those that need a later batch
+         * @param returned  completes when earlier handlers have returned, without those that need a later batch, and
+         *                  tells whether the result of one of them was not complete by then
          */
-        private record Tail(CompletableFuture<?> completed, CompletableFuture<?> returned) {
-            Tail with(CompletableFuture<?> completion, CompletableFuture<?> invocation) {
-                return new Tail(both(completed, completion), both(returned, invocation));
-            }
-
-            private static CompletableFuture<?> both(CompletableFuture<?> first, CompletableFuture<?> second) {
-                return first.isDone() ? second : CompletableFuture.allOf(first, second);
+        private record Tail(CompletableFuture<?> completed, CompletableFuture<Boolean> returned) {
+            Tail with(CompletableFuture<?> completion, CompletableFuture<Boolean> invocation) {
+                return new Tail(completed.isDone() ? completion : CompletableFuture.allOf(completed, completion),
+                                returned == noOpenResult ? invocation
+                                        : returned.thenCombine(invocation, (first, second) -> first || second));
             }
         }
 
@@ -1623,24 +1623,29 @@ public class DefaultTracking implements Tracking {
         /**
          * Submits a handler of the current message.
          *
+         * @param awaitsWrites whether the batch waits for the results of its handlers. If not, a result can depend on a
+         *                     later batch, so that a prepared handler does not wait for a handler that waits for it.
          * @param prepared  tells when later messages can be handled. If given, this handler does not wait for the
          *                  results of earlier handlers either. Otherwise both wait for the result of the handler.
          * @param loadAhead what to do while a prepared handler has to wait
          */
-        <T> CompletableFuture<T> submit(Supplier<T> task, ExecutorService executor,
+        <T> CompletableFuture<T> submit(Supplier<T> task, ExecutorService executor, boolean awaitsWrites,
                                         HandlerInvoker.PreparedInvocation prepared, Runnable loadAhead) {
             if (currentSegment == null) {
                 return supplyAsync(task, executor);
             }
             if (prepared == null) {
                 CompletableFuture<T> result = currentStart.completed().handleAsync((ignored, error) -> task.get(), executor);
-                currentTail = currentTail.with(handlingCompletion(result), needsLaterBatch ? completedHandling : result);
+                CompletableFuture<Boolean> returned = needsLaterBatch ? noOpenResult
+                        : awaitsWrites || currentStart.returned() == noOpenResult ? openResult(result)
+                        : currentStart.returned().thenCompose(open -> open ? CompletableFuture.completedFuture(true) : openResult(result));
+                currentTail = currentTail.with(handlingCompletion(result), returned);
                 return result;
             }
             CompletableFuture<?> turn = currentStart.returned();
             if (!turn.isDone()) { turn = CompletableFuture.allOf(turn, CompletableFuture.runAsync(loadAhead, executor)); }
             CompletableFuture<?> visible = prepared.visible().toCompletableFuture();
-            currentTail = currentTail.with(visible, visible);
+            currentTail = currentTail.with(visible, visible.handle((ignored, error) -> false));
             return turn.handleAsync((ignored, error) -> task.get(), executor);
         }
 
@@ -1659,6 +1664,11 @@ public class DefaultTracking implements Tracking {
             currentSegment = null;
             currentStart = null;
             currentTail = null;
+        }
+
+        private static CompletableFuture<Boolean> openResult(CompletableFuture<?> invocation) {
+            return invocation.handle((result, error) -> result instanceof CompletionStage<?>
+                                                        && !(result instanceof CompletableFuture<?> f && f.isDone()));
         }
 
         private static CompletableFuture<Void> handlingCompletion(CompletionStage<?> invocation) {

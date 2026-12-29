@@ -313,8 +313,8 @@ public interface Graph<T> {
      * <p>
      * A Graph that an event or notification handler receives or loads is bound to the state its message produced
      * and returns that index from the start; asking for it resolves that boundary when no read has done so yet.
-     * Outside such a handler, a Graph that was loaded lazily by ID and type pins its boundary on its first read
-     * and returns {@code -1} until then.
+     * Outside such a handler, a Graph that was loaded with {@code Fluxzero.loadGraph(...)} by ID and type pins its
+     * boundary on its first read and returns {@code -1} until then.
      */
     long stateIndex();
 
@@ -830,7 +830,10 @@ public interface Graph<T> {
      * interceptor's atomic model commit and is replayed against fresh state after an accepted conflict. The operator
      * must therefore be deterministic and free of external side effects. If the operator starts updates with
      * {@link Fluxzero#assertAndApply(Object)}, only its first run does so; a replay does not start them again.
-     * The operator receives the current value. Load any other Model that it needs inside the operator: a value that was
+     * The operator receives the current value, which can be newer than the one that this graph shows, and can run more
+     * than once. With {@link io.fluxzero.common.api.modeling.ModelConflictPolicy#FAIL}, and if this graph shows no value
+     * while the model exists by now, the update is refused with a {@link ModelCommitConflictException} instead.
+     * Load any other Model that it needs inside the operator: a value that was
      * loaded before can be outdated, and a concurrent change of that Model is then not noticed.
      * Return a domain update payload from the interceptor when its apply handler should govern event publication.
      */

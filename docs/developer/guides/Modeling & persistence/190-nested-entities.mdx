@@ -501,8 +501,8 @@ data class Order(@EntityId val orderId: OrderId, val customerName: String)
 
 The runtime consumes durable projection signals, coalesces affected roots, composes each complete graph and writes it
 with a `(configurationVersion, stateIndex)` fence. A move updates both the old and new root. Adding `DOCUMENT` to the
-persistence set is a separate choice that enables direct `Order` search by default; it is not
-required for this whole-Graph projection.
+persistence set is a separate choice about how `Order` itself is stored; it is not required for this whole-Graph
+projection and does not make `Order` searchable.
 
 Projection completion is configurable:
 

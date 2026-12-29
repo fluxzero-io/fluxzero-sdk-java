@@ -275,47 +275,6 @@ public abstract class DocumentGraphContract {
     }
 
     @Test
-    void atomicCallbackIgnoresUncommittedBatchChildrenAndDoesNotReevaluate() {
-        try (var h = new Harness()) {
-            write(h.writer, new SetRoot("parent", 1));
-            h.reader.apply(fc -> graph(true, "one").get());
-            var gate = new CompletableFuture<Void>();
-            var producer = new AtomicReference<CompletableFuture<Void>>();
-            AtomicInteger calls = new AtomicInteger();
-            h.commitGate = gate;
-            try {
-                h.reader.apply(fc -> {
-                    var messages = List.of("producer", "atomic").stream().map(payload ->
-                            new DeserializingMessage(new Message(payload), MessageType.COMMAND, fc.serializer())).toList();
-                    DeserializingMessage.forEachInBatch(messages, message -> {
-                        if (DeserializingMessage.getMessageBatchIndex() == 0) {
-                            producer.set(fc.executeModelCommit(new Message(new SetDocument("one", "parent", "alias", 1))));
-                            assertFalse(producer.get().isDone());
-                        } else {
-                            h.commitGate = null;
-                            Graph<Root> before = Fluxzero.loadCurrentGraph("parent", Root.class).getAndUpdate(g -> {
-                                calls.incrementAndGet();
-                                assertTrue(g.children("children", Document.class).isEmpty());
-                                assertNull(Fluxzero.loadGraph("doc-one").get());
-                                return g.delete();
-                            });
-                            assertEquals(1, before.get().version());
-                            assertFalse(producer.get().isDone());
-                        }
-                    });
-                    return null;
-                });
-            } finally {
-                h.commitGate = null;
-                gate.completeExceptionally(new IllegalStateException("Abort the deliberately uncommitted producer"));
-            }
-            assertThrows(Exception.class, () -> producer.get().join());
-            assertEquals(1, calls.get());
-            assertNull(h.writer.apply(fc -> Fluxzero.loadCurrentGraph("parent", Root.class).get()));
-        }
-    }
-
-    @Test
     void consumeOnceDoesNotReleaseValueBeforeDurability() throws Exception {
         try (var h = new Harness()) {
             h.set(1);
@@ -1085,56 +1044,6 @@ public abstract class DocumentGraphContract {
     public record ObserveDocument(String id) {}
     public record ObserveMixed(String id, String rootId) {}
     public record ObservePlain(String id, String rootId) {}
-
-    @ParameterizedTest
-    @CsvSource({"canonical,replace", "alias,replace", "canonical,delete", "alias,delete", "alias,move"})
-    void currentRootUsesRealPendingBatchState(String lookup, String change) {
-        try (var h = new Harness()) {
-            h.set(1);
-            var pending = new SetDocument("one", null, change.equals("move") ? "new-alias" : "alias",
-                    change.equals("delete") ? null : 2);
-            String requested = lookup.equals("canonical") ? "one" : change.equals("move") ? "new-alias" : "alias";
-            var completion = new AtomicReference<CompletableFuture<Void>>();
-            var retained = new AtomicReference<Graph<Document>>();
-            var gate = new CompletableFuture<Void>();
-            h.commitGate = gate;
-            try {
-                h.reader.apply(fc -> {
-                    var messages = List.of("producer", "reader").stream().map(payload -> {
-                        var message = new DeserializingMessage(new Message(payload), MessageType.COMMAND, fc.serializer());
-                        message.getSerializedObject().setSegment(17);
-                        return message;
-                    }).toList();
-                    DeserializingMessage.forEachInBatch(messages, message -> {
-                        if (DeserializingMessage.getMessageBatchIndex() == 0) {
-                            completion.set(fc.executeModelCommit(new Message(pending)));
-                            assertFalse(completion.get().isDone());
-                        } else {
-                            // Reset after producer evaluation: only the consumer's unnecessary body reads are forbidden.
-                            h.documentReads.set(0);
-                            Graph<Document> current = Fluxzero.loadCurrentGraph(requested, Document.class);
-                            retained.set(current);
-                            assertEquals(change.equals("delete") ? null : new Document("one", null, pending.alias(), 2),
-                                    current.get());
-                            assertEquals(0, h.documentReads.get(), "Winning pending state must avoid durable body reads");
-                            if (change.equals("move")) {
-                                assertNull(Fluxzero.loadCurrentGraph("alias", Document.class).get());
-                            }
-                            // Foreign application must retain the durable value despite the caller's active batch.
-                            assertEquals(1, h.writer.apply(other -> Fluxzero.loadCurrentGraph("one", Document.class).get().version()).intValue());
-                            h.commitGate = null;
-                            gate.complete(null);
-                        }
-                    });
-                    return null;
-                });
-            } finally { h.commitGate = null; gate.complete(null); }
-            completion.get().orTimeout(5, TimeUnit.SECONDS).join();
-            assertEquals(change.equals("delete") ? null : new Document("one", null, pending.alias(), 2),
-                    h.writer.apply(fc -> Fluxzero.loadCurrentGraph("one", Document.class).get()));
-            assertEquals(change.equals("delete") ? null : new Document("one", null, pending.alias(), 2), retained.get().get());
-        }
-    }
 
     protected final class Harness implements AutoCloseable {
         final AtomicReference<Runnable> afterHead = new AtomicReference<>();

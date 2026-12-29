@@ -16,6 +16,7 @@
 
 package io.fluxzero.sdk.modeling;
 
+import io.fluxzero.common.api.Metadata;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
@@ -26,15 +27,18 @@ import io.fluxzero.sdk.scheduling.Schedule;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.Association;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
+import io.fluxzero.sdk.tracking.handling.validation.ValidationException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
+import jakarta.annotation.Nullable;
 
 import static io.fluxzero.sdk.persisting.repository.ModelCacheTestSupport.awaitCacheTrackedToHead;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -230,6 +234,8 @@ class GraphComputationTest {
     void whatWasTriedInMemoryIsNotTakenForTheStoredValue(boolean async) {
         List<Consumer<Graph<Box>>> previews = List.of(
                 box -> box.apply(new Append("box", 2)).get(), box -> box.update(value -> new Box("box", 12)).get(),
+                box -> box.update(value -> new Box("box", 9)).apply(new Append("box", 1)).get(),
+                box -> box.delete().apply(new AddBox("box", 7)).get(),
                 box -> box.apply(new AppendToGraph("box", 5)).apply(new AppendToGraph("box", 2)).get());
         for (Consumer<Graph<Box>> preview : previews) {
             for (Object command : List.of(new ReplaceAfterRule("box", 12), new ReplaceInApply("box", 12))) {
@@ -275,6 +281,54 @@ class GraphComputationTest {
             assertThrows(UnsupportedOperationException.class, () -> tag.apply(new AddTag("tag", "box", 4)));
             assertThrows(UnsupportedOperationException.class, () -> tag.assertAndApply(new AddTag("tag", "box", 4)));
         }).expectSuccessfulResult();
+    }
+
+    /** An interceptor can store something, so it only runs for an update that is stored. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void computingAnUpdateDoesNotRunItsInterceptors(boolean async) {
+        everywhere(async, () -> {
+            Graph<Box> loaded = Fluxzero.loadGraph("box", Box.class);
+            assertEquals(12, past(loaded).apply(new AppendIntercepted("box", 2)).get().number());
+            if (!outsideCommit()) { assertEquals(12, loaded.apply(new AppendIntercepted("box", 2)).get().number()); }
+        });
+        assertEquals(2, stored("other"));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void everyApplySeesTheChangesBeforeIt(boolean async) {
+        List<BiFunction<String, Integer, Object>> updates = List.of(
+                Append::new, AppendNullable::new, AppendToGraph::new, AppendOnModel::new,
+                AppendByTarget::new);
+        everywhere(async, () -> updates.forEach(update -> {
+            Object two = update.apply("box", 2), three = update.apply("box", 3);
+            String name = two.getClass().getSimpleName();
+            assertEquals(123, graph("box").apply(two).apply(three).get().number(), name);
+            assertEquals(123, graph("box").apply(two, three).get().number(), name);
+            assertEquals(123, graph("box").apply(two, Metadata.of("a", "b")).apply(three, Metadata.of("a", "b"))
+                    .get().number(), name);
+            assertEquals(123, past(Fluxzero.loadGraph("box", Box.class)).apply(two).apply(three).get().number(), name);
+            assertEquals(52, graph("box").update(box -> new Box("box", 5)).apply(two).get().number(), name);
+            assertEquals(172, graph("box").apply(two).update(box -> new Box("box", box.number() + 5)).apply(two)
+                    .get().number(), name);
+            assertEquals(72, graph("new").apply(new AddBox("new", 7)).apply(update.apply("new", 2)).get().number(), name);
+        }));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void anApplySeesThatTheModelWasDeletedOrCreatedInMemory(boolean async) {
+        everywhere(async, () -> {
+            for (Supplier<Graph<Box>> deleted : List.<Supplier<Graph<Box>>>of(
+                    () -> graph("box").delete(), () -> graph("box").apply(new RemoveBox("box")))) {
+                assertRefused(ModelErrors.notFound().getMessage(), () -> deleted.get().apply(new Append("box", 2)));
+                assertEquals(92, deleted.get().apply(new AppendNullable("box", 2)).get().number());
+                assertEquals(6, deleted.get().apply(new AddBox("box", 6)).get().number());
+            }
+            assertRefused(ModelErrors.notFound().getMessage(), () -> graph("missing").apply(new Append("missing", 2)));
+            assertRefused(Entity.ALREADY_EXISTS_EXCEPTION.getMessage(), () -> graph("box").apply(new AddBox("box", 2)));
+            assertRefused(ModelErrors.notFound().getMessage(),
+                          () -> tag().apply(new AppendOther("tag", "missing", 2)));
+            assertThrows(ValidationException.class, () -> tag().apply(new AppendOther("tag", null, 2)));
+        });
     }
 
     @Model(searchable = false)
@@ -498,5 +552,26 @@ class GraphComputationTest {
         @Apply Named apply(@Association("reference") Named named) {
             return new Named(named.namedId(), named.name(), named.number() * 10 + digit);
         }
+    }
+
+    /** An update function or rule, but not a separate change, can apply an update of which the body does so too. */
+    static boolean outsideCommit() { return !CommitAttempt.insideEvaluation(); }
+    static void assertRefused(String message, org.junit.jupiter.api.function.Executable update) {
+        assertEquals(message, assertThrows(IllegalCommandException.class, update).getMessage());
+    }
+    record RemoveBox(String boxId) { @Apply Box apply(Box box) { return null; } }
+    record AppendIntercepted(String boxId, int digit) {
+        @InterceptApply Object intercept() {
+            Fluxzero.assertAndApply(new SetNumber("other", 0));
+            return new SetNumber(boxId, 0);
+        }
+        @Apply Box apply(Box box) { return box.append(digit); }
+    }
+    record AppendNullable(String boxId, int digit) {
+        @Apply Box apply(@Nullable Box box) { return (box == null ? new Box(boxId, 9) : box).append(digit); }
+    }
+    record SetNumber(String boxId, int number) { @Apply Box apply(Box box) { return new Box(boxId, number); } }
+    record AppendByTarget(String target, int digit) {
+        @Apply Box apply(@Association("target") Box box) { return box.append(digit); }
     }
 }

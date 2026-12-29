@@ -518,11 +518,10 @@ Roots used to select an apply ancestor remain dependencies, even if an assertion
 ancestor is nullable and currently missing. Rebase reloads those selection roots without rerunning assertions.
 Conflict-free eligible commits use the same cached-head/atomic-boundary Runtime optimization for all policies.
 
-A concurrent claim of the same new model identity fails under implicit defaults, including the new RETRY default,
-and is never silently `ACCEPT`-rebased into an overwrite. `ACCEPT` does keep a creation when only another Model that it
-read changed. An explicit
-`RETRY` instead reevaluates the complete action at the conflict boundary: create-only assertions still reject the
-existing identity, while deliberate upserts may continue from its freshly reconstructed value.
+A concurrent claim of the same new model identity is never overwritten. `RETRY`, also as the default, reevaluates the
+complete action at the conflict boundary: create-only applies and assertions reject the existing identity, while
+deliberate upserts continue from its freshly reconstructed value. `ACCEPT` fails, and only keeps a creation when
+another Model that it read changed.
 
 Configure a default through `FluxzeroBuilder` or `fluxzero.model.conflictPolicy`, and override it on `@Model` or an
 individual `@Apply`.
@@ -603,9 +602,10 @@ inherit another command's rejection. A validation failure against pending state 
 never staged, and evaluation resumes after the predecessors settle. This coordination does not consume or increase the
 configured conflict retry budget. Commits by other consumers and applications still require atomic conflict validation.
 
-An ordinary handler that reads pending state delays its result until the producing commit completes, and fails with it.
-This prevents a success response from escaping for state that is subsequently rejected. Pending changes that make no
-difference for what the handler reads do not affect it.
+An ordinary handler only sees stored state. When it loads a Model or Graph that an earlier message of the batch changes,
+it waits until that change is stored or refused, so its result never shows a change that is refused later on. It does not
+fail with the refused command. A local handler of an event sees the change that the event describes, and never waits for
+later messages of the batch.
 
 This mechanism does **not** combine several commands into one transaction. Each command keeps its own atomic model
 commit, result and conflict policy. It also does not create ordering across different consumers or routing segments;

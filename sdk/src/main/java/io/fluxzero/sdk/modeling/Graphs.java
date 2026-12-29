@@ -67,6 +67,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
@@ -461,7 +462,7 @@ public final class Graphs {
         }).toList();
     }
 
-    private static CommitAttempt readContext(ModelRepository repository) {
+    static CommitAttempt readContext(ModelRepository repository) {
         CommitAttempt mutation = CommitAttempt.currentReadContext(repository);
         return mutation == null ? CommitAttempt.currentReplayContext(repository) : mutation;
     }
@@ -1208,6 +1209,7 @@ final class GraphState {
     private final Map<String, Graph<?>> expansions = new ConcurrentHashMap<>();
     private final ViewContext canonical;
     private volatile Navigation navigation;
+    private volatile GraphState related;
     private volatile ModelGraphResolver.Value sourceRead;
     private volatile ModelGraphResolver.Identity identityRead;
     private AliasLookup aliasLookup;
@@ -1635,6 +1637,13 @@ final class GraphState {
         return this;
     }
 
+    /** The parents that were found to be missing when the direct parents of this Model were read. */
+    Set<String> absentParents(Node node) {
+        Navigation current = related == null ? navigation : related.navigation();
+        if (current == null) { return Set.of(); }
+        synchronized (current) { return current.absentParents.getOrDefault(node.data().id(), Set.of()); }
+    }
+
     List<Graph<?>> directParents(Node node, ViewContext context) {
         if (metadataNavigation()) {
             return navigation().parents(node, context);
@@ -1644,12 +1653,7 @@ final class GraphState {
             return List.of();
         }
         if (repository instanceof ModelGraphResolver && !node.data().hasDurableProjection()) {
-            // Only the relationships tell the parents: a value also names a parent that was deleted and created again.
-            GraphState single = GraphState.entity(node.data().entity(node), stateIndex(), repository, knownModels,
-                                                  historical, true, boundary(), Map.of());
-            return navigated(single).root().parents().stream().<Graph<?>>map(parent ->
-                    byId.getOrDefault(parent.id().toString(), List.of()).stream().filter(known -> !known.detached())
-                            .findFirst().<Graph<?>>map(context::view).orElseGet(() -> context.decorate(parent))).toList();
+            return relatedParents(node, value, context);
         }
         LinkedHashMap<String, Graph<?>> result = new LinkedHashMap<>();
         for (EntityMetadata.ParentRelationship relationship :
@@ -1696,6 +1700,72 @@ final class GraphState {
             }
         }
         return List.copyOf(result.values());
+    }
+
+    /**
+     * Only the relationships tell the parents: a value also names a parent that was deleted and created again. Those of
+     * a Model that is placed below all parents that it names are known. The others are read for many Models at once.
+     */
+    private List<Graph<?>> relatedParents(Node node, Object value, ViewContext context) {
+        if (namedParents(node, value).isEmpty()) { return List.of(); }
+        Map<String, Node> placements = missingPlacements(node, value).isEmpty() ? placements(node) : null;
+        if (placements != null) {
+            return namedParents(node, value).stream().<Graph<?>>map(id -> context.view(placements.get(id))).toList();
+        }
+        GraphState related = related(node);
+        if (!related.navigation().knowsParents(node.data().id())) {
+            // Not more than one request, also for a large Graph.
+            related.navigation().prepare(Stream.concat(Stream.of(node), byId.values().stream().map(List::getFirst)
+                    .filter(other -> !other.detached() && !related.navigation().knowsParents(other.data().id()))
+                    .filter(other -> {
+                        Entity<?> known = other.data().resolvedEntity();
+                        return known != null && !missingPlacements(other, known.get()).isEmpty();
+                    })).map(other -> other.data().id()).distinct().limit(Navigation.MAX_REQUEST_SIZE).toList(),
+                    ModelRelationshipRead.Direction.PARENTS);
+        }
+        return related.directParents(node, ((GraphView<?>) related.root()).context()).stream().<Graph<?>>map(parent -> {
+            String id = parent.id().toString();
+            Node known = byId.getOrDefault(id, List.of()).stream().filter(other -> !other.detached()).findFirst()
+                    .orElse(changes.values().isEmpty() ? detachedById.get(id) : null);
+            return known == null ? context.decorate(parent) : context.view(known);
+        }).toList();
+    }
+
+    private static Set<String> namedParents(Node node, Object value) {
+        return EntityMetadata.of(node.data().type()).parentRelationships(node.data().id(), value).stream()
+                .map(EntityMetadata.ParentRelationship::parentId).collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    private Set<String> missingPlacements(Node node, Object value) {
+        Set<String> result = namedParents(node, value);
+        result.removeAll(placements(node).keySet());
+        return result;
+    }
+
+    private Map<String, Node> placements(Node node) {
+        Map<String, Node> result = new LinkedHashMap<>();
+        byId.getOrDefault(node.data().id(), List.of()).stream().map(Node::parent)
+                .filter(parent -> parent != null && !parent.detached())
+                .forEach(parent -> result.putIfAbsent(parent.data().id(), parent));
+        return result;
+    }
+
+    /** The Graph through which the relationships of the Models in this Graph are read, at the same boundary. */
+    private GraphState related(Node node) {
+        GraphState result = related;
+        if (result == null) {
+            synchronized (this) {
+                result = related;
+                if (result == null) {
+                    result = navigated(GraphState.entity(node.data().entity(node), stateIndex(), repository,
+                                                         knownModels, historical, true, boundary(), Map.of()));
+                    // A Graph that was read completely keeps its state, also if a document was replaced since.
+                    if (complete && Graphs.readContext(repository) == null) { result.valueHistory(true); }
+                    related = result;
+                }
+            }
+        }
+        return result;
     }
 
     <T> Graph<T> replace(Entity<T> entity, Entity<T> previous, UnaryOperator<Entity<?>> replay) {
@@ -1984,6 +2054,7 @@ final class GraphState {
 
     /** Metadata caches belong to this immutable graph boundary, not to the application-wide Model cache. */
     final class Navigation {
+        private static final int MAX_REQUEST_SIZE = 128;
         private final ModelGraphResolver resolver;
         private final ModelBatchScope.Snapshot stagedSnapshot;
         private boolean historicalValues;
@@ -1995,6 +2066,7 @@ final class GraphState {
         private final Map<String, NodeData> data = new LinkedHashMap<>();
         private final Map<String, List<ModelGraphEdge>> childEdges = new LinkedHashMap<>();
         private final Map<String, List<ModelGraphEdge>> parentEdges = new LinkedHashMap<>();
+        private final Map<String, Set<String>> absentParents = new LinkedHashMap<>();
         private final Map<Node, List<Node>> children = new IdentityHashMap<>();
 
         private Navigation(ModelGraphResolver resolver) {
@@ -2025,8 +2097,8 @@ final class GraphState {
             Map<String, List<ModelGraphEdge>> index = direction == ModelRelationshipRead.Direction.CHILDREN
                     ? childEdges : parentEdges;
             List<String> missing = ids.stream().distinct().filter(id -> !index.containsKey(id)).toList();
-            for (int offset = 0; offset < missing.size(); offset += 128) {
-                List<String> batch = missing.subList(offset, Math.min(offset + 128, missing.size()));
+            for (int offset = 0; offset < missing.size(); offset += MAX_REQUEST_SIZE) {
+                List<String> batch = missing.subList(offset, Math.min(offset + MAX_REQUEST_SIZE, missing.size()));
                 ModelGraphResolver.Relations relations = stagedSnapshot.read(() ->
                         loadedCurrent && boundary.stateIndex() == null ? relationsOfLoaded(batch, direction)
                         : resolver.loadGraphRelations(batch, direction, boundary, staged, historicalValues),
@@ -2060,6 +2132,8 @@ final class GraphState {
                 Set<String> newlyLoaded = new HashSet<>(relations.completeCollections());
                 newlyLoaded.removeAll(index.keySet());
                 newlyLoaded.forEach(id -> index.put(id, new ArrayList<>()));
+                relations.absentParents().forEach(edge -> absentParents.computeIfAbsent(
+                        edge.getChildId(), ignored -> new LinkedHashSet<>()).add(edge.getParentId()));
                 for (ModelGraphEdge edge : relations.edges()) {
                     String id = direction == ModelRelationshipRead.Direction.CHILDREN ? edge.getParentId() : edge.getChildId();
                     if (newlyLoaded.contains(id)) {
@@ -2144,6 +2218,8 @@ final class GraphState {
                 }).toList();
             }
         }
+
+        synchronized boolean knowsParents(String id) { return parentEdges.containsKey(id); }
 
         synchronized ModelGraphResolver.ModelNode model(String id) {
             return models.get(id);
@@ -3099,6 +3175,7 @@ final class GraphView<T> implements Graph<T> {
                 }
             }
         }
+        state.absentParents(node).forEach(id -> CommitAttempt.graphMissingRead(this, id));
         return result;
     }
 
@@ -3381,12 +3458,18 @@ final class GraphView<T> implements Graph<T> {
         if (storesDirectly()) {
             // A value from a search result can be older than the Model that is changed.
             if (node.data().materialized()) { return current().update(update); }
-            if (node.data().entity(node) != null) {
-                // Without the filters and mappings of this view, which could leave out the change.
-                return changed(entity -> entity.update(update), graph -> graph.update(update), true).commit();
-            }
+            if (node.data().entity(node) != null) { return updateDirectly(update); }
         }
         return operate(entity -> entity.update(update), graph -> graph.update(update), true);
+    }
+
+    /** Commits a change of which the function runs in that commit, which thereby guards what the function reads. */
+    @SuppressWarnings("unchecked")
+    private Graph<T> updateDirectly(UnaryOperator<T> update) {
+        Graphs.requireOwnNamespace(this);
+        String id = id().toString();
+        ChangeSet.commitDirectly(this, current -> ((Entity<T>) current).update(update));
+        return stored(id, type());
     }
 
     /**

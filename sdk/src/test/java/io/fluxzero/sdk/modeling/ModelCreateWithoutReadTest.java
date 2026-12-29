@@ -120,6 +120,19 @@ class ModelCreateWithoutReadTest {
                 .children(Member.class).stream().map(member -> member.get().memberId()).sorted().toList()));
     }
 
+    @Test
+    void factoryThatReturnsNullDeletesTheExistingModel() throws Exception {
+        start();
+        commit(otherInstance, new CreateItem("removed", 1));
+        commit(app, new PutOrRemoveItem("removed", true));
+        assertNull(item(app, "removed"));
+        client.awaitTrackersAtHead();
+        assertNull(item(otherInstance, "removed"));
+
+        commit(app, new PutOrRemoveItem("never-there", true));
+        assertNull(item(app, "never-there"));
+    }
+
     private static Item item(Fluxzero application, String itemId) {
         return application.apply(fc -> Fluxzero.loadModel(itemId, Item.class).get());
     }
@@ -264,5 +277,9 @@ class ModelCreateWithoutReadTest {
 
     record CreateMember(String memberId, String groupId) {
         @Apply Member apply() { return new Member(memberId, groupId); }
+    }
+
+    record PutOrRemoveItem(String itemId, boolean remove) {
+        @Apply Item apply() { return remove ? null : new Item(itemId, 0); }
     }
 }

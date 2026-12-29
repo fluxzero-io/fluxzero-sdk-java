@@ -492,8 +492,8 @@ an earlier staged model update, including changed parent and ancestor relations,
 When their read/write sets overlap, the later command waits for the predecessor's durable result and is then
 reevaluated against canonical state before committing. A Model command that consumed provisional state is reevaluated
 after its predecessor settles, including when that predecessor is rejected during reevaluation; its own assertions
-then determine its result. This does not suppress commit transport failures. An ordinary handler still fails with a
-command of which it read a pending change. Unrelated Model chains remain parallel.
+then determine its result. This does not suppress commit transport failures. An ordinary handler only sees stored state:
+it waits for earlier changes of what it loads. Unrelated Model chains remain parallel.
 
 A command rejected during validation does not fail independent commands in that batch, including deferred commits.
 Each command retains its own commit/result outcome. A real outer batch abort still stops pending batch work;

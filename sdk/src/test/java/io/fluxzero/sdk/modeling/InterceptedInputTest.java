@@ -16,6 +16,7 @@
 
 package io.fluxzero.sdk.modeling;
 
+import org.junit.jupiter.api.Test;
 import io.fluxzero.common.ThrowingPredicate;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.exception.TechnicalException;
@@ -103,5 +104,32 @@ class InterceptedInputTest {
         CardRegistered intercept(AddByModel update) {
             return new CardRegistered(id, update.lastFour(), cards.size() + 1);
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void inputWithoutReplacementIsNotPublished(boolean async) {
+        fixture(async, Wallet.class).givenCommands(new OpenWallet("w"))
+                .whenCommand(new MaybeRegister("w", "suppress"))
+                .expectSuccessfulResult().expectNoEvents()
+                .expectThat(fc -> assertEquals(new Wallet("w", List.of()), reload(fc, "w")));
+    }
+
+    @Test
+    void inputOfAnAggregateCannotBePublishedApart() {
+        TestFixture.create().whenExecuting(fc -> Fluxzero.loadAggregate("p", Purse.class).assertAndApply(new OpenPurse("p")))
+                .expectExceptionalResult(IllegalStateException.class).expectNoEvents();
+    }
+
+    @Aggregate
+    record Purse(@EntityId String id) {}
+
+    record OpenPurse(String id) {
+        @InterceptApply(input = InterceptedInput.PUBLISH)
+        Object intercept() { return new PurseOpened(id); }
+    }
+
+    record PurseOpened(String id) {
+        @Apply Purse apply() { return new Purse(id); }
     }
 }

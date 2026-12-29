@@ -14,12 +14,16 @@
 package io.fluxzero.sdk.modeling;
 
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.configuration.DefaultFluxzero;
+import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import jakarta.annotation.Nullable;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -33,6 +37,7 @@ import java.util.function.Function;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The rules that {@link Parent} can declare: a parent that is required, a maximum number of children and a parent that
@@ -193,6 +198,49 @@ class ModelParentRuleMatrixTest {
         }).expectNoErrors();
         assertEquals("", String.join("\n", differences));
     }
+
+    /**
+     * A newer version of an application allows fewer children than there are. Its classes have the same stored names, as
+     * it adds the prefix to them.
+     */
+    @Test
+    void aParentWithTooManyChildrenMayHaveFewerButNotMore() {
+        LocalClient storage = LocalClient.newInstance(null);
+        try (Fluxzero older = application(storage, "")) {
+            older.execute(fc -> List.of(new PutOldRow("a"), new PutOldRow("b"), new PutOldSeat("s1", "a"),
+                                        new PutOldSeat("s2", "a"), new PutOldSeat("s3", "a")).forEach(Fluxzero::assertAndApply));
+        }
+        try (Fluxzero newer = application(storage, "new-")) {
+            newer.execute(fc -> {
+                assertEquals("accepted", attempt(() -> Fluxzero.assertAndApply(new PutSeat("s1", "a"))));
+                String refusal = attempt(() -> Fluxzero.assertAndApply(new PutSeat("s4", "a")));
+                assertTrue(refusal.startsWith("Cannot add another seat to this "), refusal);
+                assertEquals("accepted", attempt(() -> Fluxzero.assertAndApply(new PutSeat("s1", "b"))));
+                assertEquals("accepted", attempt(() -> Fluxzero.assertAndApply(new PutSeat("s2", null))));
+                assertEquals(1, Fluxzero.loadModel("a", Row.class).children(Seat.class).size());
+            });
+        }
+    }
+
+    private static Fluxzero application(LocalClient storage, String modelNamePrefix) {
+        return DefaultFluxzero.builder().disableKeepalive().disableShutdownHook()
+                .replacePropertySource(properties -> new SimplePropertySource(
+                        Map.of("fluxzero.model.namePrefix", modelNamePrefix)).andThen(properties)).build(storage);
+    }
+
+    @Model(name = "new-row") record OldRow(@EntityId String rowId) {}
+    @Model(name = "new-seat") record OldSeat(@EntityId String seatId, @Parent(OldRow.class) String rowId) {}
+    record PutOldRow(String rowId) { @Apply OldRow apply() { return new OldRow(rowId); } }
+    record PutOldSeat(String seatId, String rowId) {
+        @Apply OldSeat apply() { return new OldSeat(seatId, rowId); }
+    }
+    @Model(name = "row") record Row(@EntityId String rowId) {
+        @Apply static Row apply(PutOldRow update) { return new Row(update.rowId()); }
+    }
+    @Model(name = "seat") record Seat(@EntityId String seatId, @Parent(value = Row.class, maxChildren = 1) String rowId) {
+        @Apply static Seat apply(PutOldSeat update, @Nullable Seat seat) { return new Seat(update.seatId(), update.rowId()); }
+    }
+    record PutSeat(String seatId, String rowId) { @Apply Seat apply(@Nullable Seat seat) { return new Seat(seatId, rowId); } }
 
     private static void compare(String moment, Map<String, Boolean> exists, Map<String, Class<?>> models, List<String> differences) {
         exists.forEach((id, wanted) -> {

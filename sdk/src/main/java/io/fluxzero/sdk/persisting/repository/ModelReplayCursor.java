@@ -51,6 +51,7 @@ import io.fluxzero.sdk.modeling.ImmutableModelRoot;
 import io.fluxzero.sdk.modeling.ImmutableRoot;
 import io.fluxzero.sdk.modeling.ApplyReads;
 import io.fluxzero.sdk.modeling.CommitAttempt;
+import io.fluxzero.sdk.modeling.ModelBatchScope;
 import io.fluxzero.sdk.modeling.ModelErrors;
 import io.fluxzero.sdk.modeling.ModelReducer;
 import io.fluxzero.sdk.modeling.EntityMetadata;
@@ -2194,7 +2195,7 @@ final class ModelReplayCursor {
             nodes.put(id, new ModelGraphResolver.ModelNode(id, head.getModelType(), type, () -> entity));
         }
         return new ModelGraphResolver.Relations(boundary, nodes, edges, selected, false,
-                                                Graphs.changed(ancestry.edges(), staged, selected));
+                                                Graphs.changed(ancestry.edges(), staged, selected), List.of());
     }
 
     private ModelGraphResolver.Relations graphRelations(
@@ -2336,10 +2337,10 @@ final class ModelReplayCursor {
                 throw new EventSourcingException("Graph relationship refers to missing Model head '" + id + "'");
             }
         }
-        if (direction == ModelRelationshipRead.Direction.PARENTS) {
-            edges.removeIf(edge -> !nodes.containsKey(edge.getParentId())
-                                  || staged.containsKey(edge.getParentId()) && staged.get(edge.getParentId()).isEmpty());
-        }
+        List<ModelGraphEdge> absentParents = direction != ModelRelationshipRead.Direction.PARENTS ? List.of()
+                : edges.stream().filter(edge -> !nodes.containsKey(edge.getParentId())
+                        || staged.containsKey(edge.getParentId()) && staged.get(edge.getParentId()).isEmpty()).toList();
+        edges.removeAll(absentParents);
         Set<String> complete = new LinkedHashSet<>(roots);
         if (recursive || direction == ModelRelationshipRead.Direction.PARENTS) {
             response.getEvents().getStreams().forEach(stream -> complete.add(stream.getModelId()));
@@ -2350,7 +2351,7 @@ final class ModelReplayCursor {
             complete.retainAll(selected);
         }
         return new ModelGraphResolver.Relations(pinned, nodes, edges, complete, historical,
-                                                Graphs.changed(response.getEdges(), staged, selected));
+                                                Graphs.changed(response.getEdges(), staged, selected), absentParents);
     }
 
     /**
@@ -3172,6 +3173,7 @@ final class ModelReplayCursor {
                     // of an assertion that matches nothing: it names a property or path.
                     continue;
                 }
+                ModelBatchScope.failedLookup(reachableById.keySet());
                 if (staged != null && !Entity.isLoading() && resolution.models().stream().anyMatch(
                         target -> EntityMetadata.mayHaveAncestor(
                                 target.modelType(), dependency.modelType(), dependency.association()))) {
@@ -3187,6 +3189,7 @@ final class ModelReplayCursor {
                                         dependency.handler(), roots));
             }
             if (candidates.size() > 1 && !allowMultipleAncestors) {
+                ModelBatchScope.failedLookup(reachableById.keySet());
                 throw new IllegalStateException(
                         "Multiple reachable ancestors of type %s%s were found for %s: %s. "
                                 .formatted(
@@ -3842,8 +3845,9 @@ final class ModelReplayCursor {
                         || stateIndex(cached)
                            <= maxStateIndex)) {
                     if (cached.type() != null && cached.type() != target.modelType()
-                        && cached.type().isAssignableFrom(target.modelType())) {
-                        // Cached for a supertype, while the caller already resolved the stored type: rebuild it for that.
+                        && (cached.isEmpty() || cached.type().isAssignableFrom(target.modelType()))) {
+                        // Without a value, this is only the type that was asked for. Otherwise it was cached for a
+                        // supertype, while the caller already resolved the stored type: rebuild it for that.
                         modelCache.remove(target.modelId());
                     } else if (!target.modelType()
                             .equals(cached.type())) {
@@ -3955,6 +3959,10 @@ final class ModelReplayCursor {
                 ModelSnapshotStore.Snapshot snapshot) {
             if (snapshot.value() == null
                 || !target.modelType().isInstance(snapshot.value())) {
+                if (snapshot.value() != null && EntityMetadata.of(snapshot.value().getClass()).isModel()
+                    && !EntityMetadata.compatibleTypes(target.modelType(), snapshot.value().getClass())) {
+                    throw primaryOfOtherModel(target, snapshot.value().getClass(), null);
+                }
                 throw new EventSourcingException(
                         "Snapshot for model '%s' contains %s instead of %s"
                                 .formatted(

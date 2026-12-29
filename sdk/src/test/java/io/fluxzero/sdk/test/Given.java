@@ -456,7 +456,8 @@ public interface Given<Self extends Given<Self>> extends When {
     /**
      * Sets an application property for the duration of the test fixture.
      * <p>
-     * Only effective if your components resolve properties through {@link ApplicationProperties}.
+     * Only effective if your components resolve properties through {@link ApplicationProperties}. Settings that are read
+     * while the application is built, such as the conflict policy of Models, have to be given to its builder instead.
      */
     Self withProperty(String name, Object value);
 

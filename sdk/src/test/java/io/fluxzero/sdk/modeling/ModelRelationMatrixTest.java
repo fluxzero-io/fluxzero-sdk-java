@@ -262,6 +262,8 @@ class ModelRelationMatrixTest {
             expected.put("children", state.keySet().stream().filter(child -> state.get(child).contains(id)).toList());
             expected.put("descendants", state.keySet().stream().filter(child -> above(state, child, new LinkedHashSet<>()).contains(id)).toList());
             expected.put("ancestors", above(state, id, new LinkedHashSet<>()).stream().filter(state::containsKey).sorted().toList());
+            List<String> folders = state.getOrDefault(id, Set.of()).stream().filter(parent -> parent.startsWith("f")).sorted().toList();
+            expected.put("folder", folders.size() > 1 ? List.of("refused") : folders);
             try {
                 Graph<?> graph = view.apply(Fluxzero.loadModel(id, type));
                 actual.put("exists", List.of(graph.isPresent() + ""));
@@ -269,10 +271,20 @@ class ModelRelationMatrixTest {
                 actual.put("children", ids(graph.children()));
                 actual.put("descendants", ids(graph.stream().skip(1).toList()));
                 actual.put("ancestors", ids(ancestors(graph).toList()));
+                actual.put("folder", folder(graph));
             } catch (Throwable e) {
                 actual.put("error", List.of(e.toString().lines().findFirst().orElse("")));
             }
             if (!expected.equals(actual)) { differences.add("%s %s: expected %s but was %s".formatted(moment, id, expected, actual)); }
+        }
+    }
+
+    /** The only folder that a Model is in: that question has no answer if there are more. */
+    private static List<String> folder(Graph<?> graph) {
+        try {
+            return graph.parent(Folder.class).map(folder -> List.of(folder.id().toString())).orElse(List.of());
+        } catch (IllegalStateException e) {
+            return List.of("refused");
         }
     }
 

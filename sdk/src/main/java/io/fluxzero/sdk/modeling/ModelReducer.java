@@ -1929,7 +1929,7 @@ public final class ModelReducer {
                             graphMutation,
                             context, readStateIndex,
                             staged.containsKey(
-                                    graphMutation.modelId()));
+                                    graphMutation.modelId()), applyReadModelIds);
                     applyReadModelIds.add(change.modelId());
                     if (parent != null) { attempt.nestedCheck().stage(context, List.of(change)); }
                     Change earlier = null;
@@ -2067,7 +2067,8 @@ public final class ModelReducer {
             GraphMutation change,
             CommitAttempt context,
             long readStateIndex,
-            boolean alreadyStaged) {
+            boolean alreadyStaged,
+            Set<String> applyReads) {
         String modelId = change.modelId();
         Class<?> modelType = change.modelType();
         long targetStateIndex = targetStateIndex(
@@ -2084,9 +2085,15 @@ public final class ModelReducer {
                     "Staged graph '%s' of type %s is not a resolved write target"
                             .formatted(modelId, modelType.getName()));
         }
-        Object after = change.expectedStateIndex() == null || alreadyStaged
-                ? CommitAttempt.<Object>repeat(context, () -> change.replay().apply(target).get())
-                : change.preview();
+        Object after;
+        Set<String> previousReads = context.collectReads(applyReads);
+        try {
+            after = change.expectedStateIndex() == null || alreadyStaged
+                    ? CommitAttempt.<Object>repeat(context, () -> change.replay().apply(target).get())
+                    : change.preview();
+        } finally {
+            context.collectReads(previousReads);
+        }
         if (!EntityMetadata.of(modelType).identifies(modelId, after)) {
             throw new IllegalStateException("A change of %s '%s' cannot give it another ID: '%s'".formatted(
                     modelType.getSimpleName(), modelId, EntityMetadata.of(modelType).functionalIdOf(after)));
@@ -2365,7 +2372,12 @@ public final class ModelReducer {
      * their logical before-state, then every after-handler rule against the complete final state.
      */
     static void assertResults(CommitAttempt attempt, MutationPlan.Compiler compiler) {
-        assertAfter(attempt, assertCascades(attempt, compiler));
+        try {
+            assertAfter(attempt, assertCascades(attempt, compiler));
+        } catch (Throwable failure) {
+            attempt.retainFailedPreparationReads(attempt.readModelIds());
+            throw failure;
+        }
     }
 
     private static void assertAfter(CommitAttempt attempt, CascadeChecks cascades) {

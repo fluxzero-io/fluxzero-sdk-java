@@ -28,6 +28,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -169,7 +170,8 @@ class ModelGraphMatrixTest {
 
     /** How the Models below a Model are found, or those above it. */
     enum Navigation {
-        CHILDREN, CHILDREN_BY_TYPE, NAMED_CHILDREN, DESCENDANTS_BY_TYPE, NAMED_DESCENDANTS, STREAM, FIND, PARENTS, ANCESTORS;
+        CHILDREN, CHILDREN_BY_TYPE, NAMED_CHILDREN, DESCENDANTS_BY_TYPE, NAMED_DESCENDANTS, STREAM, FIND, PARENTS, ANCESTORS,
+        PARENTS_OF_DESCENDANTS;
 
         /** The IDs and numbers of all Models that are found. */
         List<String> find(Graph<?> graph, Stored stored, Set<String> ids) {
@@ -183,6 +185,7 @@ class ModelGraphMatrixTest {
                 case STREAM -> graph.stream().skip(1);
                 case FIND -> ids.stream().filter(id -> !id.equals(graph.id().toString())).flatMap(id -> graph.find((Object) id).stream());
                 case PARENTS -> each(graph, Graph::parents);
+                case PARENTS_OF_DESCENDANTS -> graph.stream().skip(1).flatMap(node -> node.parents().stream());
                 case ANCESTORS -> stored.types.stream().filter(type -> !type.equals(graph.type()))
                         .flatMap(type -> graph.ancestor(type).stream());
             };
@@ -194,6 +197,9 @@ class ModelGraphMatrixTest {
         }
 
         List<String> expected(String id, State state) {
+            if (this == PARENTS_OF_DESCENDANTS) {
+                return each(id, state::children).flatMap(node -> state.parent(node.nodeId())).map(Description::shortText).sorted().toList();
+            }
             Function<String, Stream<Node>> next = this == PARENTS || this == ANCESTORS ? state::parent : state::children;
             return each(id, next).map(Description::shortText).sorted().toList();
         }
@@ -211,10 +217,19 @@ class ModelGraphMatrixTest {
         Given<?> fixture = async ? TestFixture.createAsync(types) : TestFixture.create(types);
         Expected expected = new Expected(stored);
         Map<Long, State> history = new LinkedHashMap<>();
+        Map<Long, Map<Node, Graph<?>>> kept = new LinkedHashMap<>();
         for (Change change : Change.values()) {
             expected.apply(change, made);
             fixture = fixture.whenCommand(made.command(stored, change)).expectNoErrors().expectThat(fc -> {
-                history.put(Fluxzero.loadCurrentGraph("north", stored.types.getFirst()).stateIndex(), expected.current());
+                Map<Node, Graph<?>> complete = new LinkedHashMap<>();
+                expected.compareNavigation(change + " complete", expected.current(), node -> complete.computeIfAbsent(
+                        node, n -> fc.modelRepository().loadGraph(n.nodeId(), n.getClass(), Graph.Options.DEFAULT)));
+                Map<Node, Graph<?>> unused = new LinkedHashMap<>();
+                complete.keySet().forEach(node -> unused.put(
+                        node, fc.modelRepository().loadGraph(node.nodeId(), node.getClass(), Graph.Options.DEFAULT)));
+                long stateIndex = Fluxzero.loadCurrentGraph("north", stored.types.getFirst()).stateIndex();
+                kept.put(stateIndex, unused);
+                history.put(stateIndex, expected.current());
                 expected.compareNavigation(change + "", expected.current(), node -> Fluxzero.loadModel(node.nodeId(), node.getClass()));
                 expected.compareNavigation(change + " staged", expected.current(),
                                            node -> Fluxzero.loadModel(node.nodeId(), node.getClass()).stageChanges());
@@ -225,6 +240,7 @@ class ModelGraphMatrixTest {
         }
         fixture.whenNothingHappens().expectThat(fc -> history.forEach((index, state) -> {
             String moment = "at index of commit " + List.copyOf(history.keySet()).indexOf(index);
+            expected.compareNavigation(moment + " kept", kept.get(index).keySet(), state, kept.get(index)::get);
             expected.compareNavigation(moment, state, node -> Fluxzero.loadModel(node.nodeId(), node.getClass()).atStateIndex(index));
             expected.compareNavigation(moment + " whole", state, node -> Fluxzero.loadGraphAt(new NodeId<>(node), index));
         }));
@@ -364,7 +380,11 @@ class ModelGraphMatrixTest {
         }
 
         void compareNavigation(String moment, State state, Function<Node, Graph<?>> load) {
-            for (Node node : known.values()) {
+            compareNavigation(moment, known.values(), state, load);
+        }
+
+        void compareNavigation(String moment, Collection<Node> nodes, State state, Function<Node, Graph<?>> load) {
+            for (Node node : nodes) {
                 for (Navigation navigation : Navigation.values()) {
                     List<String> wanted = navigation.expected(node.nodeId(), state);
                     Object actual;

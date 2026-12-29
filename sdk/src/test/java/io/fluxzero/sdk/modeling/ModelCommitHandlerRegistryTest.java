@@ -362,9 +362,6 @@ class ModelCommitHandlerRegistryTest {
         @SuppressWarnings("unchecked")
         CompletableFuture<Void>[] update =
                 new CompletableFuture[1];
-        @SuppressWarnings("unchecked")
-        CompletableFuture<Void>[] publicationBarrier =
-                new CompletableFuture[1];
 
         try {
             DeserializingMessage.forEachInBatch(
@@ -389,15 +386,12 @@ class ModelCommitHandlerRegistryTest {
                                         .build();
                         assertEquals(
                                 new TimingModel("manual-batch"),
-                                ModelBatchScope.overlayCurrent(
-                                        null, "manual-batch",
-                                        TimingModel.class,
-                                        durable).get());
-                        publicationBarrier[0] =
-                                Invocation.resultPublicationBarrier(
-                                        current);
-                        assertFalse(
-                                publicationBarrier[0].isDone());
+                                ModelBatchScope.withDependency(
+                                        ModelBatchScope.CommitCoordination.direct(),
+                                        () -> ModelBatchScope.overlayCurrent(
+                                                null, "manual-batch",
+                                                TimingModel.class,
+                                                durable)).get());
                     });
 
             CommitModels commit =
@@ -405,7 +399,6 @@ class ModelCommitHandlerRegistryTest {
             assertFalse(update[0].isDone());
             response.complete(acceptedResult(commit));
             update[0].get(5, TimeUnit.SECONDS);
-            publicationBarrier[0].get(5, TimeUnit.SECONDS);
         } finally {
             subject.close();
         }
@@ -512,10 +505,12 @@ class ModelCommitHandlerRegistryTest {
                         assertEquals(
                                 new TimingModel(
                                         "stored-event-batch"),
-                                ModelBatchScope.overlayCurrent(
-                                        null, "stored-event-batch",
-                                        TimingModel.class,
-                                        durable).get());
+                                ModelBatchScope.withDependency(
+                                        ModelBatchScope.CommitCoordination.direct(),
+                                        () -> ModelBatchScope.overlayCurrent(
+                                                null, "stored-event-batch",
+                                                TimingModel.class,
+                                                durable)).get());
                     });
 
             CommitModels commit =

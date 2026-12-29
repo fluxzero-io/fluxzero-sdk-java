@@ -146,7 +146,7 @@ class ModelIdentityRejectionTest {
     void aLoadUnderThePrimaryIdOfAnotherModelTypeNamesItsOwner(boolean async, boolean cold) {
         TestFixture fixture = fixture(async).givenCommands(
                 new CreateTagged(new TaggedId("t1"), "k"), new CreateShipment(new ShipmentId("k")),
-                new CreateLedger(new LedgerId("d")));
+                new CreateLedger(new LedgerId("d")), new CreateCrate("c"));
         // The primary ID shadows the equal alias of the Tagged.
         expectLoadFailure(fixture, cold, "k", Tagged.class,
                 "ID 'k' is the primary ID of Model type Shipment and cannot be loaded as Tagged. A primary ID takes "
@@ -156,6 +156,10 @@ class ModelIdentityRejectionTest {
                 "ID 'k' is the primary ID of Model type Shipment and cannot be loaded as Order.");
         expectLoadFailure(fixture, cold, "d", Order.class,
                 "ID 'd' is the primary ID of Model type Ledger and cannot be loaded as Order.");
+        expectLoadFailure(fixture, cold, "c", Order.class,
+                "ID 'c' is the primary ID of Model type Crate and cannot be loaded as Order.");
+        expectLoadFailure(fixture, cold, "c", Barrel.class,
+                "ID 'c' is the primary ID of Model type Crate and cannot be loaded as Barrel.");
         // Both owners and the shadowed Model stay loadable by their own IDs.
         if (cold) { fixture.getFluxzero().cache().clear(); }
         fixture.whenApplying(fz -> Fluxzero.loadModel(new ShipmentId("k")).get())
@@ -190,6 +194,9 @@ class ModelIdentityRejectionTest {
     @Model(searchable = false, persistence = ModelPersistence.DOCUMENT)
     record Ledger(@EntityId LedgerId ledgerId, int touches) {}
     @Model(searchable = false, persistence = ModelPersistence.DOCUMENT) record Book(@EntityId BookId bookId) {}
+    @Model(searchable = false, snapshotPeriod = 1) record Crate(@EntityId String crateId) {}
+    record CreateCrate(String crateId) { @Apply Crate apply() { return new Crate(crateId); } }
+    @Model(searchable = false, snapshotPeriod = 1) record Barrel(@EntityId String barrelId) {}
     @Model(searchable = false) record Parcel(@EntityId ParcelId parcelId) {}
     @SuppressWarnings("removal")
     @Aggregate(searchable = false) record Legacy(@EntityId LegacyId legacyId) {}

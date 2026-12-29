@@ -13,6 +13,10 @@
 
 package io.fluxzero.sdk.modeling;
 
+import io.fluxzero.sdk.tracking.handling.LocalHandler;
+import io.fluxzero.sdk.tracking.handling.HandleEvent;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.Collections;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.sdk.Fluxzero;
@@ -23,7 +27,9 @@ import io.fluxzero.sdk.test.Given;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.test.Then;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
+import jakarta.annotation.Nullable;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -37,6 +43,7 @@ import java.util.function.Function;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -252,6 +259,56 @@ class ModelSubtypeTest {
         }).expectSuccessfulResult();
     }
 
+    /** An ID without a Model has no type yet, whichever type it was looked up as. */
+    @ParameterizedTest
+    @ValueSource(strings = {"events", "document", "snapshots", "uncached"})
+    void anAbsentModelCanBeLookedUpAsAnyType(String storage) {
+        Map<String, List<Class<?>>> types = Map.of(
+                "events", List.of(Truck.class, Car.class, Van.class), "document", List.of(TruckDocument.class, CarDocument.class, VanDocument.class),
+                "snapshots", List.of(TruckSnapshot.class, CarSnapshot.class, VanSnapshot.class), "uncached", List.of(UncachedTruck.class, UncachedCar.class, UncachedVan.class));
+        List<String> differences = new ArrayList<>();
+        TestFixture.createAsync(Tally.class).whenExecuting(fc -> {
+            int number = 0;
+            for (Class<?> first : types.get(storage)) {
+                for (Class<?> second : types.get(storage)) {
+                    for (String between : List.of("nothing", "other model", "empty cache")) {
+                        String id = "id" + number++;
+                        try {
+                            assertTrue(Fluxzero.loadModel(id, first).isEmpty());
+                            switch (between) {
+                                case "other model" -> Fluxzero.loadModel("tally", Tally.class).update(tally -> new Tally("tally", tally == null ? 1 : tally.count() + 1));
+                                case "empty cache" -> fc.cache().clear();
+                                default -> {}
+                            }
+                            assertTrue(Fluxzero.loadModel(id, second).update(value -> null).isEmpty());
+                            assertTrue(Fluxzero.loadModel(id, first).isEmpty());
+                            // Not even another Model has to take that type into account.
+                            Fluxzero.assertAndApply(new CountTally(id));
+                            assertEquals(1, Fluxzero.loadModel(id, Tally.class).get().count());
+                        } catch (Throwable e) {
+                            differences.add(first.getSimpleName() + ", " + between + ", " + second.getSimpleName() + ": " + e);
+                        }
+                    }
+                }
+            }
+        }).expectSuccessfulResult();
+        assertEquals("", String.join("\n", differences));
+    }
+
+    record CountTally(String tallyId) { @Apply Tally count(@Nullable Tally tally) { return new Tally(tallyId, tally == null ? 1 : tally.count() + 1); } }
+    @Model sealed interface Truck { @EntityId String truckId(); }
+    record Car(String truckId) implements Truck {}
+    record Van(String truckId) implements Truck {}
+    @Model(persistence = ModelPersistence.DOCUMENT) sealed interface TruckDocument { @EntityId String truckId(); }
+    record CarDocument(String truckId) implements TruckDocument {}
+    record VanDocument(String truckId) implements TruckDocument {}
+    @Model(snapshotPeriod = 1) sealed interface TruckSnapshot { @EntityId String truckId(); }
+    record CarSnapshot(String truckId) implements TruckSnapshot {}
+    record VanSnapshot(String truckId) implements TruckSnapshot {}
+    @Model(cached = false) sealed interface UncachedTruck { @EntityId String truckId(); }
+    record UncachedCar(String truckId) implements UncachedTruck {}
+    record UncachedVan(String truckId) implements UncachedTruck {}
+
     enum RegisteredPlants {
         SUPERTYPE(Plant.class), ONE_RECORD(Rose.class), RECORDS(Rose.class, Tulip.class), ALL(Plant.class, Rose.class, Tulip.class);
 
@@ -440,7 +497,7 @@ class ModelSubtypeTest {
         @AssertLegal void checkCat(Care update) { refuse(this, Rule.ON_RECORD); }
         @InterceptApply List<Object> send(SendByRecord update) { return update.updates(); }
         @Apply Cat groom(Grooming update) { return withPoints(points + 1); }
-        @Apply Cat wash(Washing update) { return withPoints(points + 1); }
+        @Apply Pet wash(Washing update) { return withPoints(points + 1); }
         public Cat withPoints(int points) { return new Cat(petId, points, walks, dishes, toys); }
         public Cat withWalks(int walks) { return new Cat(petId, points, walks, dishes, toys); }
         public Cat withMembers(List<Dish> dishes, List<Toy> toys) { return new Cat(petId, points, walks, dishes, toys); }
@@ -553,4 +610,100 @@ class ModelSubtypeTest {
     record Walk(String petId, List<Object> updates) {
         @InterceptApply List<Object> send() { return Stream.concat(Stream.of(this), updates.stream()).toList(); }
     }
+
+    /** The rules of the record hold as soon as it exists, also for the next update in the same commit. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aSubtypeCanBeCreatedAndChangedInOneCommit(boolean async) {
+        for (Class<? extends Pet> type : List.of(Cat.class, Lion.class, Dog.class)) {
+            for (Rule rule : List.of(Rule.ON_SUPERTYPE, Rule.ON_MIDDLE_TYPE, Rule.ON_RECORD, Rule.ON_UPDATE)) {
+                TestFixture fixture = async ? TestFixture.createAsync() : TestFixture.create();
+                Pet expected = new Expected().create("pet", type, rule.points, new ArrayList<>());
+                var then = fixture.whenCommand(new AdoptAndFeed("pet", type, rule.points));
+                if (rule.refuses(type)) {
+                    then.expectExceptionalResult(IllegalCommandException.class)
+                            .expectThat(fc -> assertTrue(Fluxzero.loadModel("pet", Pet.class).isEmpty()));
+                } else {
+                    then.expectSuccessfulResult().expectThat(fc -> {
+                        for (int i = 0; i < 2; i++) {
+                            assertEquals(expected.withPoints(rule.points + 1), Fluxzero.loadModel("pet", Pet.class).get());
+                            fc.cache().clear();
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    record AdoptAndFeed(String petId, Class<? extends Pet> type, int points) {
+        @InterceptApply List<Object> intercept() { return List.of(new Adopt(petId, type, points), new Feed(petId, null)); }
+    }
+    record Adopt(String petId, Class<? extends Pet> type, int points) {
+        @Apply Pet adopt() { return new Expected().create(petId, type, points, new ArrayList<>()); }
+    }
+
+    /** What was stored for the ID before, by an update without a Model, does not concern the later Model. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aModelCanBeCreatedForAnIdThatAnEarlierEventMentioned(boolean async) {
+        (async ? TestFixture.createAsync() : TestFixture.create()).registerHandlers(Pet.class)
+                .givenEvents(new Feed("pet", "before")).givenCommands(new Adopt("pet", Cat.class, 0), new Feed("pet", "after"))
+                .whenApplying(fc -> {
+                    Object live = Fluxzero.loadModel("pet", Pet.class).get();
+                    fc.cache().clear();
+                    return List.of(live, Fluxzero.loadModel("pet", Pet.class).get());
+                }).expectResult(Collections.nCopies(2, new Expected().create("pet", Cat.class, 1, new ArrayList<>())))
+                .expectNoErrors();
+    }
+
+    /**
+     * As for updates, a handler does not match if the Model has another type than it asks for. That does not concern the
+     * other handlers of the event.
+     */
+    @ParameterizedTest
+    @CsvSource({"false, false", "false, true", "true, false", "true, true"})
+    void anEventHandlerOnlyGetsModelsOfTheTypeThatItAsksFor(boolean async, boolean local) {
+        List<String> seen = new CopyOnWriteArrayList<>();
+        (async ? TestFixture.createAsync() : TestFixture.create()).registerHandlers(Pet.class)
+                .registerHandlers(local ? localWatchers(seen) : watchers(seen))
+                .givenCommands(new Adopt("cat", Cat.class, 0), new Adopt("dog", Dog.class, 0))
+                .whenCommand(new Feed("cat", null)).expectSuccessfulResult().andThen()
+                .whenCommand(new Feed("dog", null)).expectSuccessfulResult().expectNoErrors()
+                .expectThat(fc -> assertEquals(
+                        List.of("cat Cat 1", "graph of a cat Cat 1", "graph of a dog Dog 1", "graph of Cat 1",
+                                "graph of Dog 1", "nullable cat Cat 1", "pet Cat 1", "pet Dog 1"),
+                        seen.stream().sorted(String.CASE_INSENSITIVE_ORDER).toList()));
+    }
+
+    private static Object[] watchers(List<String> seen) {
+        return new Object[]{new Object() {
+            @HandleEvent void handle(Feed event, Graph<Pet> pet) { seen.add("graph of " + describe(pet.get())); }
+        }, new Object() {
+            @HandleEvent void handle(Feed event, Pet pet) { seen.add("pet " + describe(pet)); }
+        }, new Object() {
+            @HandleEvent void handle(Feed event, Cat cat) { seen.add("cat " + describe(cat)); }
+        }, new Object() {
+            @HandleEvent void handle(Feed event, @Nullable Cat cat) { seen.add("nullable cat " + describe(cat)); }
+        }, new Object() {
+            @HandleEvent void cat(Feed event, Graph<Cat> cat) { seen.add("graph of a cat " + describe(cat.get())); }
+            @HandleEvent void dog(Feed event, Graph<Dog> dog) { seen.add("graph of a dog " + describe(dog.get())); }
+        }};
+    }
+
+    private static Object[] localWatchers(List<String> seen) {
+        return new Object[]{new Object() {
+            @LocalHandler @HandleEvent void handle(Feed event, Graph<Pet> pet) { seen.add("graph of " + describe(pet.get())); }
+        }, new Object() {
+            @LocalHandler @HandleEvent void handle(Feed event, Pet pet) { seen.add("pet " + describe(pet)); }
+        }, new Object() {
+            @LocalHandler @HandleEvent void handle(Feed event, Cat cat) { seen.add("cat " + describe(cat)); }
+        }, new Object() {
+            @LocalHandler @HandleEvent void handle(Feed event, @Nullable Cat cat) { seen.add("nullable cat " + describe(cat)); }
+        }, new Object() {
+            @LocalHandler @HandleEvent void cat(Feed event, Graph<Cat> cat) { seen.add("graph of a cat " + describe(cat.get())); }
+            @LocalHandler @HandleEvent void dog(Feed event, Graph<Dog> dog) { seen.add("graph of a dog " + describe(dog.get())); }
+        }};
+    }
+
+    private static String describe(Pet pet) { return pet.getClass().getSimpleName() + " " + pet.points(); }
 }

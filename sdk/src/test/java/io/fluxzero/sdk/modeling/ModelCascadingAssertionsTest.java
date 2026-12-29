@@ -490,4 +490,80 @@ class ModelCascadingAssertionsTest {
         @Apply(ancestorValidation = AncestorValidation.DISABLED)
         Task apply(Task task) { return new Task(taskId, task.projectId(), task.revision() + 1); }
     }
+
+    /** One rule on top, a child with two routes to it, and one with a route that does not validate. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aRuleOfASharedAncestorIsCheckedOnceAndNotAcrossACutRoute(boolean async) {
+        fixture(async).givenCommands(new PutTop("top"), new PutBranch("left", "top"), new PutBranch("right", "top"))
+                .given(fc -> checks.set(0))
+                .whenCommand(new PutLeaf("shared", List.of("left", "right"), null))
+                .expectThat(fc -> assertEquals(1, checks.getAndSet(0)))
+                .andThen().whenCommand(new PutLeaf("cut", List.of(), "top"))
+                .expectSuccessfulResult().expectThat(fc -> assertEquals(0, checks.get()));
+    }
+
+    /** The update does not name the Invoice, so its rules only find the deleted Line through their own Graph. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void rulesOfAParentDoNotSeeADeletedChild(boolean async) {
+        fixture(async).givenCommands(new CreateInvoice("invoice"), new AddLine("one", "invoice"),
+                                     new AddLine("two", "invoice"), new AddLine("three", "invoice"))
+                .given(fc -> seenLines.clear())
+                .whenCommand(new RemoveLines(List.of("one", "two"))).expectSuccessfulResult()
+                .expectThat(fc -> assertEquals(List.of("before [one, three, two]", "before [three, two]", "after [three]",
+                                                       "after [three]"), seenLines))
+                .andThen().given(fc -> seenLines.clear())
+                .whenExecuting(fc -> io.fluxzero.sdk.Fluxzero.loadModel("three", InvoiceLine.class).delete())
+                .expectThat(fc -> assertEquals(List.of("before [three]", "after []"), seenLines));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aRuleThatARuleReturnsSeesTheSameChildren(boolean async) {
+        fixture(async).givenCommands(new CreateInvoice("invoice"), new AddLine("one", "invoice"),
+                                     new AddLine("two", "invoice"), new AddLine("three", "invoice"))
+                .given(fc -> seenLines.clear())
+                .whenCommand(new CheckedRemoveLines(new InvoiceId("invoice"), List.of("one", "two"))).expectSuccessfulResult()
+                .expectThat(fc -> assertEquals(List.of("returned before [one, three, two]", "returned before [three, two]",
+                        "returned after [three]", "returned after [three]"),
+                        seenLines.stream().filter(line -> line.startsWith("returned")).toList()));
+    }
+
+    @Model(searchable = false) record Top(@EntityId String topId) {
+        @AssertLegal(cascade = true) void check(PutLeaf update) { checks.incrementAndGet(); }
+    }
+    record PutTop(String topId) { @Apply Top apply() { return new Top(topId); } }
+    @Model(searchable = false) record Branch(@EntityId String branchId, @Parent(Top.class) String topId) {}
+    record PutBranch(String branchId, String topId) { @Apply Branch apply() { return new Branch(branchId, topId); } }
+    @Model(searchable = false) record Leaf(@EntityId String leafId, @Parent(Branch.class) List<String> branchIds,
+                                           @Parent(value = Top.class, validateAncestors = false) String cutId) {}
+    record PutLeaf(String leafId, List<String> branchIds, String cutId) {
+        @Apply Leaf apply() { return new Leaf(leafId, branchIds, cutId); }
+    }
+
+    static class InvoiceId extends io.fluxzero.sdk.modeling.Id<Invoice> { InvoiceId(String id) { super(id); } }
+    record CheckedRemoveLines(InvoiceId invoiceId, List<String> lineIds) {
+        @InterceptApply List<CheckedRemoveLine> split() {
+            return lineIds.stream().map(line -> new CheckedRemoveLine(invoiceId, line)).toList();
+        }
+    }
+    record CheckedRemoveLine(InvoiceId invoiceId, String lineId) {
+        @AssertLegal Object before() { return new LinesBefore(); }
+        @AssertLegal(afterHandler = true) Object after() { return new LinesAfter(); }
+        @Apply InvoiceLine apply(InvoiceLine line) { return null; }
+    }
+    record LinesBefore() {
+        @AssertLegal void check(Graph<Invoice> invoice) { seenLines.add("returned before " + Invoice.lines(invoice)); }
+    }
+    record LinesAfter() {
+        @AssertLegal(afterHandler = true) void check(Graph<Invoice> invoice) {
+            seenLines.add("returned after " + Invoice.lines(invoice));
+        }
+    }
+    record CreateInvoice(String invoiceId) { @Apply Invoice apply() { return new Invoice(invoiceId, null); } }
+    record AddLine(String lineId, String invoiceId) {
+        @Apply InvoiceLine apply(@Nullable InvoiceLine before) { return new InvoiceLine(lineId, invoiceId); }
+    }
+    record RemoveLines(List<String> lineIds) {
+        @InterceptApply List<RemoveLine> split() { return lineIds.stream().map(RemoveLine::new).toList(); }
+    }
+    record RemoveLine(String lineId) { @Apply InvoiceLine apply(InvoiceLine line) { return null; } }
 }

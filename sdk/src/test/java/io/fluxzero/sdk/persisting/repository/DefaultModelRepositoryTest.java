@@ -52,6 +52,7 @@ import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
+import io.fluxzero.sdk.modeling.EntityHelper;
 import io.fluxzero.sdk.modeling.EntityId;
 import io.fluxzero.sdk.modeling.Alias;
 import io.fluxzero.sdk.modeling.CommitAttempt;
@@ -473,7 +474,6 @@ class DefaultModelRepositoryTest {
             CompletableFuture<Void>[] updates =
                     new CompletableFuture[2];
 
-            var publicationBarrier = new AtomicReference<CompletableFuture<Void>>();
             fluxzero.apply(ignored -> {
                 DeserializingMessage first =
                         new DeserializingMessage(
@@ -490,13 +490,6 @@ class DefaultModelRepositoryTest {
                         current -> {
                             int index = DeserializingMessage
                                     .getMessageBatchIndex();
-                            if (index == 1) {
-                                assertEquals(
-                                        new Account(id, 6),
-                                        fluxzero.modelRepository()
-                                                .load(id).get());
-                                publicationBarrier.set(io.fluxzero.sdk.tracking.handling.Invocation.resultPublicationBarrier(current));
-                            }
                             updates[index] =
                                     fluxzero.executeModelCommit(
                                             new Message(
@@ -515,7 +508,6 @@ class DefaultModelRepositoryTest {
                     CompletionException.class,
                     () -> updates[0].join());
             updates[1].join();
-            assertThrows(CompletionException.class, () -> publicationBarrier.get().join());
             assertEquals(
                     new Account(id, 7),
                     fluxzero.modelRepository().load(id).get());
@@ -760,6 +752,37 @@ class DefaultModelRepositoryTest {
                     new Account(second, 2),
                     fluxzero.modelRepository().load(second).get());
         }
+    }
+
+    @Test
+    void olderCommitCompletionCannotOverwriteANewerCachedModel() {
+        modelCaches().forEach(cache -> {
+            try {
+                JacksonSerializer serializer = new JacksonSerializer();
+                DefaultModelRepository repository = new DefaultModelRepository(
+                        client, documentStore, serializer,
+                        mock(EntityHelper.class), null,
+                        cache, List.of());
+                AccountId id = new AccountId("fenced");
+                repository.updateAfterCommit(List.of(
+                        committed(repository, id, 20, 1L, 20L)));
+                repository.updateAfterCommit(List.of(
+                        committed(repository, id, 10, 0L, 10L)));
+                AtomicReference<Entity<?>> cached = new AtomicReference<>();
+                cache.<Object>modifyEach((ignored, value) -> {
+                    if (value instanceof Entity<?> entity) {
+                        cached.set(entity);
+                    }
+                    return value;
+                });
+
+                assertNotNull(cached.get());
+                assertEquals(new Account(id, 20), cached.get().get());
+                assertEquals(20L, ((ModelRoot<?>) cached.get()).stateIndex());
+            } finally {
+                cache.close();
+            }
+        });
     }
 
     private static Fluxzero withModelHandlers(Fluxzero fluxzero) {
@@ -1210,4 +1233,5 @@ class DefaultModelRepositoryTest {
             super(id, "unplaced-child-");
         }
     }
+
 }

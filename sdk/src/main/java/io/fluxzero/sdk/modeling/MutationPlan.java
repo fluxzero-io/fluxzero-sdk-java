@@ -1133,8 +1133,11 @@ public final class MutationPlan {
                 String source = parameter.associationProperty() == null
                         ? EntityMetadata.of(parameter.modelType()).entityIdName()
                         : parameter.associationProperty();
+                // A handler of an event only matches if the Model has the type that it asks for, so any type is loaded.
+                boolean anyType = scope == null && !message.getMessageType().isRequest();
                 merge(targets, new ResolvedModel(
-                        direct.modelId(), parameter.modelType(), Access.READ_ONLY, List.of(source)));
+                        direct.modelId(), anyType ? EntityMetadata.widestModelType(parameter.modelType()) : parameter.modelType(),
+                        Access.READ_ONLY, List.of(source)));
             }
         }
         if (!ancestors.isEmpty()) {
@@ -2722,7 +2725,8 @@ public final class MutationPlan {
         /** Whether this Model has an apply that only returns another type of the same Model, which is never valid. */
         private boolean replacesType() {
             return apply && !access.writes() && handler != null && handler.targetModelTypes().stream().anyMatch(type ->
-                    EntityMetadata.widestModelType(type) == EntityMetadata.widestModelType(requestedType));
+                    EntityMetadata.widestModelType(type) == EntityMetadata.widestModelType(requestedType)
+                    && !type.isAssignableFrom(requestedType));
         }
 
         private boolean associated() { return parameter != null && parameter.associationProperty() != null; }

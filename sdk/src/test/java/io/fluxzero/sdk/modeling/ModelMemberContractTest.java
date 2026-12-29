@@ -12,6 +12,7 @@
  */
 package io.fluxzero.sdk.modeling;
 
+import java.util.Collections;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
@@ -53,6 +54,29 @@ class ModelMemberContractTest {
                 }).expectSuccessfulResult().expectNoErrors();
     }
 
+    /** Such a part is replaced in its place. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aMemberCanBecomeAnotherTypeOrGetAnotherId(boolean async) {
+        (async ? TestFixture.createAsync() : TestFixture.create())
+                .givenCommands(new CreatePolymorphic("poly"), new SetAvailability("availability", true))
+                .given(fc -> List.of(new BecomeSecond("first"), new NewPartId("second", "third"), new RenamePart("first", "availability", "one"),
+                                     new RenamePart("third", "availability", "two"))
+                        .forEach(update -> Fluxzero.loadModel("poly", PolymorphicOwner.class).assertAndApply(update)))
+                .whenApplying(fc -> List.of(Fluxzero.loadModel("poly", PolymorphicOwner.class).get().parts(), rebuiltParts(fc)))
+                .expectResult(result -> result.equals(Collections.nCopies(
+                        2, List.of(new SecondPart("first", "one"), new SecondPart("third", "two")))))
+                .expectNoErrors();
+    }
+
+    private static List<Part> rebuiltParts(Fluxzero fluxzero) {
+        ((DefaultModelRepository) fluxzero.modelRepository()).invalidateModels(List.of("poly"));
+        return Fluxzero.loadModel("poly", PolymorphicOwner.class).get().parts();
+    }
+
+    record BecomeSecond(String partId) {}
+    record NewPartId(String partId, String nextId) {}
+
     @Model(searchable = false) record PolymorphicOwner(@EntityId String id, @Member List<Part> parts) {}
     @com.fasterxml.jackson.annotation.JsonTypeInfo(use = com.fasterxml.jackson.annotation.JsonTypeInfo.Id.CLASS)
     sealed interface Part permits FirstPart, SecondPart {
@@ -65,12 +89,14 @@ class ModelMemberContractTest {
     }
     record FirstPart(String partId, String name) implements Part {
         @Apply FirstPart rename(RenamePart event) { return new FirstPart(partId, event.name()); }
+        @Apply Part become(BecomeSecond event) { return new SecondPart(partId, name); }
         @AssertLegal void check(RenamePart event, Graph<Availability> availability) {
             if (!availability.get().active()) { throw new IllegalArgumentException("unavailable"); }
         }
     }
     record SecondPart(String partId, String name) implements Part {
         @Apply SecondPart rename(RenamePart event) { return new SecondPart(partId, event.name()); }
+        @Apply SecondPart identify(NewPartId event) { return new SecondPart(event.nextId(), name); }
     }
     record CreatePolymorphic(String id) {
         @Apply PolymorphicOwner create() {

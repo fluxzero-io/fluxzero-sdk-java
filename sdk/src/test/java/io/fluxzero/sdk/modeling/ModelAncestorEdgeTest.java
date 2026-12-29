@@ -20,6 +20,7 @@ import io.fluxzero.common.api.modeling.CommitModels;
 import io.fluxzero.common.api.modeling.GetModelEvents;
 import io.fluxzero.common.api.modeling.GetModelGraph;
 import io.fluxzero.common.api.modeling.TrackModelUpdates;
+import io.fluxzero.common.caching.CacheEviction;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.Namespaced;
@@ -31,10 +32,12 @@ import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import lombok.experimental.Delegate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -139,6 +142,75 @@ class ModelAncestorEdgeTest {
         assertEquals(1, client.primary.navigationRequests.get(), "Unchanged relationships must not be read again");
         assertEquals(1, app.apply(fc -> Fluxzero.loadModel("root", Root.class).get()).value());
         assertEquals(0, client.primary.valueRequests.get(), "A parent value read through a Graph must remain cached");
+    }
+
+    /** Only an event without an outcome makes a rebuild read other Models: one of an older version. */
+    @Nested
+    class Replay {
+        private final Observations reads = client.peer;
+
+        @BeforeEach
+        void storeNoOutcomes() { client.outcomes = false; }
+
+        @Test
+        void replayObservesTheParentAsEachEventObservedIt() throws Exception {
+            for (int i = 0; i < 5; i++) {
+                commit(new IncrementRoot("root"));
+                commit(new AppendParentValue("c1"));
+            }
+            assertEquals(23456, child().observed());
+            assertEquals(child(), replayed("c1", Child.class));
+            assertEquals(3, reads.valueRequests.get(),
+                         "A parent that is needed again must be read once for the remaining events");
+            assertEquals(1, reads.replayGraphRequests.get(),
+                         "The relationships at every remaining read boundary must be read once");
+        }
+
+        @Test
+        void replayAgainstAStoreWithoutRelationshipPeriodsReadsEachBoundary() throws Exception {
+            client.ignoreRelationshipPeriods = true;
+            for (int i = 0; i < 5; i++) {
+                commit(new IncrementRoot("root"));
+                commit(new AppendParentValue("c1"));
+            }
+            commit(new MoveChild("c1", "other"));
+            commit(new AppendParentValue("c1"));
+            assertEquals(234561, child().observed());
+            assertEquals(child(), replayed("c1", Child.class));
+            assertEquals(6, reads.replayGraphRequests.get(), "Each read boundary must be read once");
+            assertEquals(child(), replayed("c1", Child.class));
+            assertEquals(6, reads.replayGraphRequests.get(), "A period must not be requested again");
+        }
+
+        /** Replays all stored events for the Model in the other instance with an empty cache. */
+        private <T> T replayed(String modelId, Class<T> modelType) throws Exception {
+            emptyOtherInstanceCache();
+            return otherInstance.apply(fc -> Fluxzero.loadModel(modelId, modelType).get());
+        }
+
+        private void emptyOtherInstanceCache() throws Exception {
+            client.awaitTrackersAtHead();
+            // Tracking schedules refreshes asynchronously. Join the refreshes of both entries loaded in setUp
+            // before clearing them, so an outstanding batch cannot overlap the measured cold replay.
+            otherInstance.execute(fc -> {
+                Fluxzero.loadModel("root", Root.class).get();
+                Fluxzero.loadModel("c1", Child.class).get();
+            });
+            var cleared = new CompletableFuture<Void>();
+            var registration = otherInstance.cache().registerEvictionListener(event -> {
+                if (event.getId() == null && event.getReason() == CacheEviction.Reason.manual) {
+                    cleared.complete(null);
+                }
+            });
+            try {
+                otherInstance.cache().clear();
+                cleared.get(5, TimeUnit.SECONDS);
+            } finally {
+                registration.cancel();
+            }
+            reads.valueRequests.set(0);
+            reads.replayGraphRequests.set(0);
+        }
     }
 
     private Integer graphAncestorValue() {
@@ -359,5 +431,11 @@ class ModelAncestorEdgeTest {
 
     record RefreshChild(String childId) {
         @Apply Child apply(Child child, Root root) { return new Child(childId, child.rootId(), root.value()); }
+    }
+
+    record AppendParentValue(String childId) {
+        @Apply Child apply(Child child, Root root) {
+            return new Child(childId, child.rootId(), child.observed() * 10 + root.value());
+        }
     }
 }

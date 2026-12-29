@@ -27,6 +27,8 @@ import io.fluxzero.sdk.tracking.handling.Association;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -80,6 +82,19 @@ class ModelApplyOnOtherModelTest {
             fc.cache().clear();
             assertNull(Fluxzero.loadModel("s1", Shipment.class).get());
             assertStored(new Shipment("s2", "o", 1, null));
+        });
+    }
+
+    /** The changed Shipment applies this update too, but not if the update is called on the Order. */
+    @ParameterizedTest
+    @ValueSource(classes = {Inspect.class, InspectByOrder.class, InspectAll.class})
+    void anApplyThatTheSelectedModelSkipsIsAlsoSkippedWhenRebuilding(Class<?> type) {
+        orders(false).whenExecuting(fc -> Fluxzero.loadGraph("o", Order.class).assertAndApply(
+                type == Inspect.class ? new Inspect("o", "s1") : type == InspectByOrder.class
+                        ? new InspectByOrder("o", "s1") : new InspectAll("o"))).expectNoErrors().expectThat(fc -> {
+            assertStored(new Order("o", type == Inspect.class ? 1 : 0));
+            assertStored(new Shipment("s1", "o", 2, null));
+            assertStored(new Shipment("s2", "o", type == InspectAll.class ? 2 : 1, null));
         });
     }
 
@@ -390,4 +405,5 @@ class ModelApplyOnOtherModelTest {
 
     record RestartAll() {
     }
+
 }

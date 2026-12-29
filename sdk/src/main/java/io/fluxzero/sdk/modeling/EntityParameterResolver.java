@@ -233,27 +233,24 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
             if (binding.isEmpty()) {
                 return false;
             }
-            if (requiresPresentModel(parameter, model, message, references)) {
-                // The handler would load this context anyway; an event handler does not match an absent Model.
-                boolean present = binding.get().present(parameter, model, message, references, plan);
-                if (!present && binding.get().firstSkip(parameter) && log.isInfoEnabled()) {
-                    // INFO on purpose: WARN and above are forwarded to the error log, and an absent Model is often
-                    // an expected reason not to react.
-                    log.info("Skipped {} for {} {}: {}{} does not exist. Declare the parameter @Nullable to "
-                             + "handle the message without it.",
-                             parameter.getDeclaringExecutable().toGenericString(),
-                             message.getMessageType().name().toLowerCase(), message.getPayloadClass().getSimpleName(),
-                             model.modelType().getSimpleName(),
-                             references.present() ? " '" + references.modelId() + "'" : "");
-                }
-                return present;
+            if (dependsOnModel(parameter, model, message, references)) {
+                // The handler would load this context anyway.
+                return binding.get().suits(parameter, model, message, references, plan);
             }
             return true;
         }
-        Entity<?> entity = context.get().resolve(model.modelType(), model.associationProperty());
-        if (entity == null || entity.isEmpty()) { return isNullable(parameter) || entity != null && model.graphWrapped(); }
-        // An update with methods for several types of a Model uses those for the type that is stored.
-        return model.modelType().isInstance(entity.get());
+        return suits(parameter, model, context.get().resolve(model.modelType(), model.associationProperty()));
+    }
+
+    /** A message or update with methods for several types of a Model uses those for the type that is stored. */
+    private static boolean suits(Parameter parameter, EntityMetadata.ModelParameter model, Entity<?> entity) {
+        return entity == null || entity.isEmpty() ? isNullable(parameter) || entity != null && model.graphWrapped()
+                : model.modelType().isInstance(entity.get());
+    }
+
+    /** Whether another type of the same Model can be stored, such as another record of a sealed interface. */
+    private static boolean oneOfSeveralTypes(EntityMetadata.ModelParameter model) {
+        return EntityMetadata.widestModelType(model.modelType()) != model.modelType();
     }
 
     private static boolean requestWithoutModelContext(Object input) {
@@ -262,16 +259,18 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
     }
 
     /**
-     * Whether an event, notification or schedule handler's non-null Model parameter has to be checked for presence
-     * while matching. The Graph of a Model that does not exist is empty, but without an ancestor there is no Graph. Such a message has already happened and cannot be refused, so its handler is skipped
-     * when the Model is absent. The check needs the handled message as the current message so the load uses its read boundary.
+     * Whether the Model of an event, notification or schedule handler has to be loaded while matching. Such a message has
+     * already happened and cannot be refused, so its handler is skipped if a non-null Model is absent, or if the Model has
+     * another type. The Graph of a Model that does not exist is empty, but without an ancestor there is no Graph. The
+     * check needs the handled message as the current message so the load uses its read boundary.
      */
-    private static boolean requiresPresentModel(
+    private static boolean dependsOnModel(
             Parameter parameter, EntityMetadata.ModelParameter model, DeserializingMessage message,
             MutationPlan.DirectReferences references) {
         return (message.getMessageType() == MessageType.EVENT || message.getMessageType() == MessageType.NOTIFICATION
                 || message.getMessageType() == MessageType.SCHEDULE)
-               && !(model.graphWrapped() && references.present()) && !isNullable(parameter)
+               && (references.present() && oneOfSeveralTypes(model)
+                   || !(model.graphWrapped() && references.present()) && !isNullable(parameter))
                && DeserializingMessage.getCurrent() == message && !Entity.isLoading();
     }
 
@@ -310,6 +309,7 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
                 input instanceof DeserializingMessage message ? modelContext(message, plan) : null);
         Entity<?> entity = context == null ? null
                 : context.resolve(model.modelType(), model.associationProperty());
+        if (entity != null && entity.isPresent() && !model.modelType().isInstance(entity.get())) { entity = null; }
         if (model.graphWrapped() && entity != null) {
             return Graphs.lazy(entity, context, modelRepository(input));
         }
@@ -500,15 +500,29 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
             return identity.entity().get();
         }
 
-        /** Whether there is a Model for this parameter, or a Graph of it. */
-        private boolean present(Parameter parameter, EntityMetadata.ModelParameter model, DeserializingMessage message,
-                                MutationPlan.DirectReferences references, EntityMetadata.ExecutableParameters plan) {
+        /** Whether there is a Model of the right type for this parameter, or a Graph of it. */
+        private boolean suits(Parameter parameter, EntityMetadata.ModelParameter model, DeserializingMessage message,
+                              MutationPlan.DirectReferences references, EntityMetadata.ExecutableParameters plan) {
             ModelGraphResolver fallback = documentFallbackResolver(message, plan);
             Graph<?> graph = fallback == null ? null
                     : graph(parameter, model, references, fallback, modelRepository(message));
-            Entity<?> entity = graph == null ? context(message).resolve(model.modelType(), model.associationProperty())
-                    : model.graphWrapped() ? null : strictEntity(graph, fallback);
-            return model.graphWrapped() ? graph != null || entity != null : entity != null && entity.isPresent();
+            if (graph != null && model.graphWrapped() && !(references.present() && oneOfSeveralTypes(model))) { return true; }
+            // The Model with the given ID is found by that ID, as it can have another type.
+            Entity<?> entity = graph != null ? strictEntity(graph, fallback)
+                    : references.present() ? context(message).resolveRead(references.modelId())
+                    : context(message).resolve(model.modelType(), model.associationProperty());
+            if (EntityParameterResolver.suits(parameter, model, entity)) { return true; }
+            if ((entity == null || entity.isEmpty()) && firstSkip(parameter) && log.isInfoEnabled()) {
+                // INFO on purpose: WARN and above are forwarded to the error log, and an absent Model is often
+                // an expected reason not to react.
+                log.info("Skipped {} for {} {}: {}{} does not exist. Declare the parameter @Nullable to "
+                         + "handle the message without it.",
+                         parameter.getDeclaringExecutable().toGenericString(),
+                         message.getMessageType().name().toLowerCase(), message.getPayloadClass().getSimpleName(),
+                         model.modelType().getSimpleName(),
+                         references.present() ? " '" + references.modelId() + "'" : "");
+            }
+            return false;
         }
 
         /** Whether this is the first time the handled message skips the handler for this parameter. */

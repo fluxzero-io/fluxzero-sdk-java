@@ -96,6 +96,20 @@ class CurrentGraphSharingTest {
         });
     }
 
+    @Test
+    void changeObservedFromAnotherInstanceIsVisibleToTheNextLoad() {
+        inMessage(() -> {
+            Graph<Item> before = Fluxzero.loadCurrentGraph("a", Item.class);
+            assertEquals(new Item("a", 1), before.get());
+            commit(otherInstance, new IncrementItem("a"));
+            client.awaitTrackersAtHead();
+            Graph<Item> after = Fluxzero.loadCurrentGraph("a", Item.class);
+            assertEquals(new Item("a", 2), after.get());
+            assertSame(after, Fluxzero.loadCurrentGraph("a", Item.class));
+            return null;
+        });
+    }
+
     private static Object resume(boolean retry, boolean graph) {
         return graph ? retry ? new ResumeGraphRetry("reservation") : new ResumeGraphFail("reservation")
                 : retry ? new ResumePlainRetry("reservation") : new ResumePlainFail("reservation");
@@ -283,4 +297,5 @@ class CurrentGraphSharingTest {
             }
         }
     }
+
 }
