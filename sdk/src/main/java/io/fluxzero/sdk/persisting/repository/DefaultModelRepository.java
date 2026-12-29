@@ -73,6 +73,7 @@ import io.fluxzero.sdk.modeling.Change;
 import io.fluxzero.sdk.modeling.DirectModelUpdate;
 import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.modeling.ModelState;
+import io.fluxzero.sdk.modeling.ModelValue;
 import io.fluxzero.sdk.modeling.ModelCommitConflictException;
 import io.fluxzero.sdk.modeling.GraphProjectionCompletion;
 import io.fluxzero.sdk.modeling.Id;
@@ -3488,7 +3489,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                 Object restored = serializer.deserializeUnchanged(data);
                 if (value.getClass().isInstance(restored)
                     && EntityMetadata.of(value.getClass()).identifies(change.modelId(), restored)
-                    && RestoredValue.same(value, restored)) {
+                    && ModelValue.restored(value, restored)) {
                     return new ModelOutcome(data);
                 }
                 log.warn("Model {} of type {} is not the same after it is serialized and read back. {}",

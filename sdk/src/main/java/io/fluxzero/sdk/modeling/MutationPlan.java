@@ -47,6 +47,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -74,6 +75,7 @@ import static java.util.stream.Collectors.toSet;
  * Registered and compiled knowledge for one reachable model mutation payload.
  */
 public final class MutationPlan {
+    private final Set<Class<?>> modelTypes;
     private final ModelReducer reducer;
     private final TargetPlan targets;
     private final ModelCommitPolicy commitPolicy;
@@ -85,7 +87,8 @@ public final class MutationPlan {
             TargetPlan targets,
             ModelCommitPolicy commitPolicy,
             boolean commit,
-            boolean automatic) {
+            boolean automatic, Set<Class<?>> modelTypes) {
+        this.modelTypes = Set.copyOf(modelTypes);
         this.reducer = Objects.requireNonNull(reducer, "reducer");
         this.targets = Objects.requireNonNull(targets, "targets");
         this.commitPolicy = Objects.requireNonNull(commitPolicy, "commitPolicy");
@@ -128,6 +131,16 @@ public final class MutationPlan {
      */
     public boolean direct() {
         return reducer.direct();
+    }
+
+    /**
+     * The types that the Model of a target can have according to this plan. Which one is stored is only known once the
+     * Model is found.
+     */
+    List<Class<?>> typesOf(Class<?> targetType) {
+        if (Modifier.isFinal(targetType.getModifiers())) { return List.of(targetType); }
+        return Stream.concat(Stream.of(targetType), modelTypes.stream().filter(
+                type -> type != targetType && targetType.isAssignableFrom(type))).toList();
     }
 
     /** Whether replay can discover dependencies on concrete embedded subtypes during execution. */
@@ -402,7 +415,7 @@ public final class MutationPlan {
             return new MutationPlan(
                     new ModelReducer(compileHandlers(handlers), direct, List.of(), this, embedded, false),
                     compile(key.payloadType(), handlers, List.of(), embedded, true),
-                    ModelCommitPolicy.SYNC_AFTER_HANDLER, !handlers.isEmpty() || !embedded.isEmpty(), false);
+                    ModelCommitPolicy.SYNC_AFTER_HANDLER, !handlers.isEmpty() || !embedded.isEmpty(), false, Set.of());
         }
 
         private record ReplayKey(Class<?> payloadType, Class<?> modelType) {
@@ -720,6 +733,18 @@ public final class MutationPlan {
         }
     }
 
+    /** Returns the type of the Model without which an {@code @Apply}, or a handler of the Model itself, does not run. */
+    private static Class<?> subject(EntityMetadata.HandlerMethod handler, List<Slot> named) {
+        if (handler.receiverModelType() != null || handler.kind() != EntityMetadata.HandlerKind.APPLY) {
+            return handler.receiverModelType();
+        }
+        return ApplyCompatibility.of(handler).required().stream()
+                .filter(parameter -> named.stream().anyMatch(slot -> slot.parameter == parameter))
+                .map(EntityMetadata.ModelParameter::modelType)
+                .filter(type -> handler.targetModelTypes().stream().anyMatch(
+                        target -> EntityMetadata.compatibleTypes(type, target))).findFirst().orElse(null);
+    }
+
     record AssertionField(EntityMetadata.Property property, Class<?> receiverModelType) {
     }
 
@@ -985,7 +1010,7 @@ public final class MutationPlan {
                         parameter.modelType(), parameter.associationProperty(),
                         plan.executable().toGenericString(),
                         !ReflectionUtils.isNullable(parameter.parameter()), Access.READ_ONLY,
-                        ReflectionUtils.getMethodAnnotation(plan.executable(), AssertLegal.class).isPresent()));
+                        ReflectionUtils.getMethodAnnotation(plan.executable(), AssertLegal.class).isPresent(), null));
             } else if (direct.modelId() != null) {
                 String source = parameter.associationProperty() == null
                         ? EntityMetadata.of(parameter.modelType()).entityIdName()
@@ -1149,6 +1174,12 @@ public final class MutationPlan {
             clear();
         }
 
+        /** Adds subtypes that were found in storage. They take part in what is evaluated from then on. */
+        void learn(Collection<Class<?>> modelTypes) {
+            knownModelTypes.addAllAbsent(modelTypes);
+            clear();
+        }
+
         void unregister(Class<?> modelType) {
             registeredModelTypes.remove(modelType);
             clear();
@@ -1167,6 +1198,7 @@ public final class MutationPlan {
         MutationPlan get(Class<?> payloadType, Class<?> explicitType) {
             // The selected Model takes part with its own methods, also when the application did not register it.
             return explicitType == null || !EmbeddedModelPlan.hasMembers(explicitType)
+                    && Modifier.isFinal(explicitType.getModifiers()) && EntityMetadata.widestModelType(explicitType) == explicitType
                     && (registeredModelTypes.contains(explicitType) && payload(payloadType).unambiguousIdentity(explicitType) != null
                         || EntityMetadata.of(explicitType).handlerMethods().isEmpty())
                     ? get(payloadType) : explicitDefinitions.computeIfAbsent(
@@ -1186,19 +1218,22 @@ public final class MutationPlan {
             applies.stream().flatMap(handler -> handler.targetModelTypes().stream())
                     .forEach(knownModelTypes::addIfAbsent);
             PlanTraits traits = inspectPlanTraits(payloadType, new LinkedHashSet<>(), explicitType);
-            LinkedHashSet<Class<?>> assertionModels = new LinkedHashSet<>(referencedModelTypes(payloadType));
+            LinkedHashSet<Class<?>> assertionModels = new LinkedHashSet<>();
+            referencedModelTypes(payloadType).forEach(type -> assertionModels.addAll(typesOf(type, List.of())));
             registeredModelTypes.stream().filter(type -> !EntityMetadata.of(type).assertionFields().isEmpty())
                     .forEach(assertionModels::add);
             LinkedHashSet<Class<?>> roots = new LinkedHashSet<>(referencedModelTypes(payloadType));
             handlers.forEach(handler -> roots.addAll(handler.targetModelTypes()));
             if (explicitType != null) { roots.add(explicitType); }
+            List.copyOf(roots).forEach(root -> roots.addAll(typesOf(root, roots)));
             Set<Class<?>> addressedRoots = Set.copyOf(roots);
             Set<Class<?>> writableRoots = new LinkedHashSet<>(addressedRoots);
             writableRoots.removeIf(root -> !Objects.equals(root, explicitType)
                     && handlers.stream().noneMatch(handler -> handler.targetModelTypes().contains(root))
                     && handlers.stream().anyMatch(handler -> handler.modelParameters().stream()
                             .anyMatch(parameter -> parameter.modelType() == root)));
-            registeredModelTypes.stream().filter(type -> !sharesIdentity(payloadType, type, explicitType)).forEach(roots::add);
+            registeredModelTypes.stream().filter(type -> !sharesIdentity(payloadType, type, explicitType))
+                    .forEach(type -> roots.addAll(typesOf(type, roots)));
             List<EmbeddedModelPlan> embedded = EmbeddedModelPlan.compile(payloadType, roots, addressedRoots, writableRoots);
             boolean writes = embedded.stream().anyMatch(EmbeddedModelPlan::writes);
             LinkedHashSet<ModelCommitPolicy> policies = new LinkedHashSet<>(traits.policies());
@@ -1206,6 +1241,9 @@ public final class MutationPlan {
                     .map(EntityMetadata::of).map(EntityMetadata::rootConfiguration).flatMap(Optional::stream)
                     .map(EntityMetadata.RootConfiguration::commitPolicy).map(ModelCommitPolicy.class::cast)
                     .map(ModelCommitPolicy::resolve).forEach(policies::add);
+            Set<Class<?>> modelTypes = new LinkedHashSet<>(roots);
+            handlers.stream().flatMap(handler -> handler.modelParameters().stream()).forEach(
+                    parameter -> modelTypes.addAll(typesOf(parameter.modelType(), roots)));
             return new MutationPlan(
                     compiler.compileReducer(handlers, payloadType, assertionModels, embedded),
                     compile(payloadType, handlers, assertionModels, embedded, compiler.aliasTargets),
@@ -1231,7 +1269,7 @@ public final class MutationPlan {
                                     return (value == AutomaticModelHandling.DEFAULT ? automaticHandling : value)
                                            != AutomaticModelHandling.DISABLED;
                                 });
-                    }));
+                    }), modelTypes);
         }
 
         private List<EntityMetadata.HandlerMethod> inspectHandlers(Class<?> payloadType) {
@@ -1244,6 +1282,44 @@ public final class MutationPlan {
             Payload payload = payload(payloadType);
             Property identity = payload.unambiguousIdentity(type);
             return identity != null && identity.equals(payload.unambiguousIdentity(explicitType));
+        }
+
+        /**
+         * The known types of the Model that the given type is or belongs to, supertypes first: its widest type, the
+         * permitted subtypes of a sealed type, and the registered and given ones.
+         */
+        private List<Class<?>> typesOf(Class<?> type, Collection<Class<?>> known) {
+            Class<?> widest = EntityMetadata.widestModelType(type);
+            if (Modifier.isFinal(widest.getModifiers())) { return List.of(widest); }
+            Set<Class<?>> result = new LinkedHashSet<>();
+            addPermitted(widest, result);
+            // The subtypes of a type that is not sealed are found through the index of all Models.
+            boolean open = result.stream().anyMatch(candidate -> !candidate.isSealed()
+                                                                 && !Modifier.isFinal(candidate.getModifiers()));
+            Stream.of(List.of(type), open ? knownModelTypes() : List.<Class<?>>of(), registeredModelTypes, known)
+                    .flatMap(Collection::stream)
+                    .filter(widest::isAssignableFrom).forEach(result::add);
+            return result.stream().sorted(Comparator.comparingInt(
+                    candidate -> EntityMetadata.modelTypes(candidate).size())).toList();
+        }
+
+        private static void addPermitted(Class<?> type, Set<Class<?>> result) {
+            if (result.add(type) && type.isSealed()) {
+                for (Class<?> subtype : type.getPermittedSubclasses()) { addPermitted(subtype, result); }
+            }
+        }
+
+        /** Whether invoking a method on a supertype already invokes the method that the subtype inherits or overrides. */
+        private static boolean includes(EntityMetadata.HandlerMethod selected, EntityMetadata.HandlerMethod other) {
+            if (selected.kind() != other.kind() || selected.receiverModelType() == null || other.receiverModelType() == null
+                || !selected.receiverModelType().isAssignableFrom(other.receiverModelType())) { return false; }
+            Executable method = selected.executable(), override = other.executable();
+            return method.equals(override) || !Modifier.isPrivate(method.getModifiers())
+                    && method.getName().equals(override.getName())
+                    && (Arrays.equals(method.getParameterTypes(), override.getParameterTypes())
+                        || Arrays.stream(override.getDeclaringClass().getDeclaredMethods()).anyMatch(bridge ->
+                            bridge.isBridge() && bridge.getName().equals(method.getName())
+                            && Arrays.equals(bridge.getParameterTypes(), method.getParameterTypes())));
         }
 
         /** Whether the method is written for this update, instead of for every update of its Model. */
@@ -1260,16 +1336,14 @@ public final class MutationPlan {
         private List<EntityMetadata.HandlerMethod> inspectHandlers(Class<?> payloadType, Class<?> explicitType) {
             LinkedHashSet<EntityMetadata.HandlerMethod> result =
                     new LinkedHashSet<>(EntityMetadata.of(payloadType).handlerMethods());
-            LinkedHashSet<Class<?>> receiverTypes =
-                    new LinkedHashSet<>(referencedModelTypes(payloadType));
-            receiverTypes.addAll(registeredModelTypes);
+            LinkedHashSet<Class<?>> known = new LinkedHashSet<>(referencedModelTypes(payloadType));
+            known.addAll(registeredModelTypes);
+            if (explicitType != null) { known.add(explicitType); }
+            // Which subtype is stored is only known once the Model is found, so all types of a Model take part.
+            LinkedHashSet<Class<?>> receiverTypes = new LinkedHashSet<>();
+            known.forEach(type -> receiverTypes.addAll(typesOf(type, known)));
             Set<Class<?>> rejected = new HashSet<>();
-            if (explicitType != null) {
-                // The selected type has the methods of its supertypes too.
-                rejected.addAll(EntityMetadata.modelTypes(explicitType));
-                receiverTypes.removeAll(rejected);
-                receiverTypes.add(explicitType);
-            }
+            Class<?> selectedType = explicitType == null ? null : EntityMetadata.widestModelType(explicitType);
             // A plain ID identifies its Model exactly as a typed Id does once a selected handler names that Model
             // as its apply target or as an injected parameter. Such a Model then takes part with all of its own
             // handler methods, whether or not it is registered as a handler, so that live handling and replay see
@@ -1284,7 +1358,8 @@ public final class MutationPlan {
                     EntityMetadata.of(receiverType).handlerMethods().stream()
                             .filter(handler -> !cascades(handler))
                             .filter(handler -> EntityMetadata.acceptsPayload(handler, payloadType))
-                            .filter(handler -> receiverType == explicitType || payload.identity(receiverType) != null
+                            .filter(handler -> result.stream().noneMatch(other -> includes(other, handler)))
+                            .filter(handler -> EntityMetadata.widestModelType(receiverType) == selectedType || payload.identity(receiverType) != null
                                                || namesPayload(handler, payloadType)
                                                   && (handler.kind() == EntityMetadata.HandlerKind.INTERCEPT_APPLY
                                                       || !payload.changes(receiverType)))
@@ -1303,8 +1378,7 @@ public final class MutationPlan {
                 for (Class<?> type : named) {
                     if (!receiverTypes.contains(type) && !rejected.contains(type)) {
                         if (EntityMetadata.of(type).isModel() && payload.identity(type) != null) {
-                            receiverTypes.add(type);
-                            pending.add(type);
+                            typesOf(type, known).stream().filter(receiverTypes::add).forEach(pending::add);
                         } else {
                             rejected.add(type);
                         }
@@ -1472,12 +1546,30 @@ public final class MutationPlan {
                     .forEach(type -> slots.add(new Slot(type, payload.required(type, "@AssertLegal fields"),
                                                        false, Access.READ_ONLY, null, true, false, null)));
         }
+        joinReceivers(slots);
         List<EntityMetadata.HandlerMethod> immutableHandlers = List.copyOf(handlers);
         return new TargetPlan(
                 payload, null, List.copyOf(slots), List.copyOf(deferred), List.copyOf(ancestors),
                 List.copyOf(handlerMethods),
                 ancestors.stream().noneMatch(ancestor -> ancestor.dependency().access().writes())
                         ? null : memoize(() -> ancestorSelectionRoots(payload, immutableHandlers, slots, ancestors)));
+    }
+
+    /**
+     * Gives the receivers with the same ID that are types of one Model a type in common. That is the type that has all
+     * applies, as a Model of another type cannot be changed. Rules and interceptors only run for the types that have them.
+     */
+    private static void joinReceivers(List<Slot> slots) {
+        for (Slot slot : slots) {
+            if (!slot.receiver) { continue; }
+            Class<?> widest = EntityMetadata.widestModelType(slot.requestedType);
+            if (widest == slot.requestedType && Modifier.isFinal(widest.getModifiers())) { continue; }
+            slot.join(slots.stream().filter(other -> other.receiver && other.access.writes()
+                                                     && other.property.equals(slot.property)
+                                                     && EntityMetadata.widestModelType(other.requestedType) == widest)
+                              .<Class<?>>map(other -> other.requestedType)
+                              .reduce(EntityMetadata::commonModelType).orElse(widest));
+        }
     }
 
     private static List<Slot> ancestorSelectionRoots(
@@ -1565,8 +1657,12 @@ public final class MutationPlan {
                 localAncestors.add(new AncestorDependency(
                         parameter.modelType(), parameter.associationProperty(), signature,
                         !ReflectionUtils.isNullable(parameter.parameter()), Access.READ_ONLY,
-                        handler.kind() == EntityMetadata.HandlerKind.ASSERT_LEGAL));
+                        handler.kind() == EntityMetadata.HandlerKind.ASSERT_LEGAL, null));
             }
+        }
+        if (!localAncestors.isEmpty()) {
+            Class<?> subject = subject(handler, local);
+            localAncestors.replaceAll(dependency -> dependency.of(subject));
         }
         if (handler.kind() == EntityMetadata.HandlerKind.APPLY) {
             if (handler.dynamicApplyResult()) {
@@ -2301,13 +2397,18 @@ public final class MutationPlan {
         }
     }
 
-    /** Dependency and its planned access, resolved through temporal parent relations. */
+    /**
+     * Dependency and its planned access, resolved through temporal parent relations.
+     *
+     * @param subject the type of the Model without which the handler does not run, or {@code null} if that is unknown.
+     *                If it is missing, that is reported instead of its unknown ancestors.
+     */
     public record AncestorDependency(
             Class<?> modelType, String association, String handler, boolean required, Access access,
-            boolean assertion) {
+            boolean assertion, Class<?> subject) {
         /** Creates a required read-only ancestor dependency for navigation or handler injection. */
         public AncestorDependency(Class<?> modelType, String association, String handler) {
-            this(modelType, association, handler, true, Access.READ_ONLY, false);
+            this(modelType, association, handler, true, Access.READ_ONLY, false, null);
         }
 
         public AncestorDependency {
@@ -2316,8 +2417,14 @@ public final class MutationPlan {
             Objects.requireNonNull(access, "access");
         }
 
+        private AncestorDependency of(Class<?> subject) {
+            // A handler of the ancestor itself does not depend on another Model.
+            return subject == null || EntityMetadata.compatibleTypes(modelType, subject) ? this
+                    : new AncestorDependency(modelType, association, handler, required, access, assertion, subject);
+        }
+
         private AncestorDependency write() {
-            return new AncestorDependency(modelType, association, handler, required, Access.READ_WRITE, assertion);
+            return new AncestorDependency(modelType, association, handler, required, Access.READ_WRITE, assertion, subject);
         }
     }
 
@@ -2449,8 +2556,8 @@ public final class MutationPlan {
 
     private static final class Slot {
         private final Class<?> requestedType;
-        private final Class<?> modelType;
-        private final EntityMetadata metadata;
+        private Class<?> modelType;
+        private EntityMetadata metadata;
         private final Property property;
         private final boolean collection;
         private final EntityMetadata.HandlerMethod handler;
@@ -2470,18 +2577,22 @@ public final class MutationPlan {
                 boolean apply,
                 EntityMetadata.ModelParameter parameter) {
             this.requestedType = requestedType;
-            this.modelType = collection || property.missing() ? requestedType
-                    : property.modelType().filter(requestedType::isAssignableFrom)
-                            .filter(type -> EntityMetadata.of(type).isModel()).orElse(requestedType);
-            this.metadata = EntityMetadata.of(modelType);
             this.property = property;
             this.collection = collection;
+            join(requestedType);
             this.access = access;
             this.handler = handler;
             this.signature = handler == null ? null : HandlerSignatures.of(handler.executable());
             this.receiver = receiver;
             this.apply = apply;
             this.parameter = parameter;
+        }
+
+        /** Selects a Model of the given type, or of the type that the ID itself has. */
+        private void join(Class<?> type) {
+            modelType = collection || property.missing() ? type : property.modelType().filter(type::isAssignableFrom)
+                    .filter(idType -> EntityMetadata.of(idType).isModel()).orElse(type);
+            metadata = EntityMetadata.of(modelType);
         }
 
         private boolean associated() { return parameter != null && parameter.associationProperty() != null; }

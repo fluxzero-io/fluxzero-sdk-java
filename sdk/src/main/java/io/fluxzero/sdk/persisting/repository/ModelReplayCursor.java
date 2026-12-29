@@ -3174,15 +3174,19 @@ final class ModelReplayCursor {
                     continue;
                 }
                 Map<String, Object> staged = stagedValues;
-                if (staged != null && dependency.assertion() && dependency.association() == null
-                    && roots.stream().noneMatch(root -> staged.containsKey(root)
+                Predicate<String> exists = root -> staged.containsKey(root)
                         ? staged.get(root) != null : heads.get(root) != null && !heads.get(root).isDeleted()
                                 && resolution.models().stream().noneMatch(target -> target.modelId().equals(root)
-                                        && aliasOfOtherModel(target, root, heads.get(root))))) {
+                                        && aliasOfOtherModel(target, root, heads.get(root)));
+                if (staged != null && (dependency.assertion() && dependency.association() == null
+                                       && roots.stream().noneMatch(exists)
+                                       || dependency.subject() != null && resolution.models().stream().anyMatch(
+                        target -> EntityMetadata.compatibleTypes(target.modelType(), dependency.subject())
+                                  && !exists.test(target.modelId())))) {
                     // No Model exists to hang the ancestor from: an ID that is only an alias of another Model type
-                    // is as absent as an unused one. The assertion is left without this dependency and
-                    // is skipped, so the apply reports its own missing Model. Applies and interceptors keep the
-                    // error, as does an explicit qualifier that matches nothing: it names a property or path.
+                    // is as absent as an unused one. The handler is left without this dependency and is skipped, so
+                    // that the missing Model is reported. Other handlers keep the error, as does an explicit qualifier
+                    // of an assertion that matches nothing: it names a property or path.
                     continue;
                 }
                 throw new IllegalStateException(

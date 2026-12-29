@@ -247,7 +247,7 @@ public final class ModelReducer {
             for (EmbeddedModelPlan plan : embedded) {
                 if (ModelPipeline.ExplicitModelTarget.excludes(message, plan.rootType())) { continue; }
                 Entity<?> root = context.resolve(plan.rootType(), null);
-                if (root == null || root.isEmpty()) { continue; }
+                if (root == null || root.isEmpty() || !concerns(plan, root)) { continue; }
                 HandlerInvoker candidate = memberInterceptor(root, message,
                         memberInterceptors.getOrDefault(plan.rootType(), List.of()), plan.lateDependencies(), context, loader, 0);
                 if (candidate != null) {
@@ -274,6 +274,14 @@ public final class ModelReducer {
                 ? new RetainedInput(selected.getMethod(), annotation.input().resolve(), -1, null) : null);
     }
 
+    /** Whether this is the plan for the members of the stored type, instead of for another type of the same Model. */
+    private boolean concerns(EmbeddedModelPlan plan, Entity<?> root) {
+        if (embedded.size() == 1 || root.isEmpty()) { return true; }
+        Object value = root.get();
+        return plan.rootType().isInstance(value) && embedded.stream().noneMatch(other -> other != plan
+                && plan.rootType().isAssignableFrom(other.rootType()) && other.rootType().isInstance(value));
+    }
+
     private HandlerInvoker memberInterceptor(Entity<?> owner, DeserializingMessage message,
                                               List<MutationPlan.CompiledHandler> interceptors, boolean dynamic,
                                               CommitAttempt context, DependencyLoader loader, int depth) {
@@ -282,7 +290,7 @@ public final class ModelReducer {
             var memberMessage = new EmbeddedModelPlan.MemberMessage(message, member);
             List<MutationPlan.CompiledHandler> candidates = !dynamic ? interceptors : compiler.memberInterceptors(member.type());
             CommitAttempt loaded = dynamic && !candidates.isEmpty()
-                    ? memberContext(member, memberMessage, context, EntityMetadata.HandlerKind.INTERCEPT_APPLY, loader)
+                    ? memberContext(member, memberMessage, context, EntityMetadata.HandlerKind.INTERCEPT_APPLY, loader, null)
                     : context;
             loaded.attachTo(memberMessage);
             for (MutationPlan.CompiledHandler interceptor : candidates) {
@@ -641,7 +649,7 @@ public final class ModelReducer {
                         continue;
                     }
                     Entity<?> root = context.resolve(plan.rootType(), null);
-                    if (root == null) { continue; }
+                    if (root == null || !concerns(plan, root)) { continue; }
                     if (root.isEmpty()) {
                         Entity<?> original = before.entity(root.id().toString());
                         if (original != null && original.isPresent()) { continue; } // Payload deleted the root.
@@ -649,6 +657,7 @@ public final class ModelReducer {
                         continue;
                     }
                     List<HandlerInvoker> invoked = new ArrayList<>();
+                    List<IncompatibleApply> mismatches = new ArrayList<>();
                     ApplyReads reads = newReads();
                     boolean automatic = plan.dynamic() && message.getContext(ModelPipeline.AutomaticExecution.class).isPresent();
                     ImmutableEntity<?> after = ApplyReads.note(reads, context.graphReadOwner(), () -> !plan.lateDependencies()
@@ -663,7 +672,7 @@ public final class ModelReducer {
                     },
                             (member, operation) -> {
                                 CommitAttempt loaded = memberContext(member, message, context,
-                                        EntityMetadata.HandlerKind.APPLY, loader);
+                                        EntityMetadata.HandlerKind.APPLY, loader, mismatches);
                                 Set<String> prior = loaded.collectReads(applyReads);
                                 try {
                                     loaded.attachTo(message);
@@ -673,7 +682,10 @@ public final class ModelReducer {
                                     context.attachTo(message);
                                 }
                             }));
-                    if (invoked.isEmpty()) { continue; }
+                    if (invoked.isEmpty()) {
+                        if (!Entity.isLoading()) { mismatches.forEach(IncompatibleApply::reject); }
+                        continue;
+                    }
                     MutationPlan.EffectOverrides effects = MutationPlan.EffectOverrides.of(null);
                     boolean repeatable = true;
                     for (HandlerInvoker invoker : invoked) {
@@ -690,7 +702,8 @@ public final class ModelReducer {
     }
 
     private CommitAttempt memberContext(Entity<?> member, DeserializingMessage message, CommitAttempt context,
-                                         EntityMetadata.HandlerKind kind, DependencyLoader loader) {
+                                         EntityMetadata.HandlerKind kind, DependencyLoader loader,
+                                         List<IncompatibleApply> mismatches) {
         CommitAttempt result = context;
         MutationPlan.AssertionScope scope = new MutationPlan.AssertionScope(message, null);
         if (member.isPresent()) {
@@ -705,6 +718,13 @@ public final class ModelReducer {
             ApplyReads.noteOther();
             result = loader.load(message, scope, EntityMetadata.modelParameters(method.executable()), result)
                     .withAliasSelections(context);
+            if (mismatches != null) {
+                MutationPlan.ApplyCompatibility compatibility = MutationPlan.ApplyCompatibility.of(method);
+                Entity<?> missing = missingModel(compatibility, result);
+                if (missing != null) {
+                    mismatches.add(new IncompatibleApply(missing.id().toString(), false, compatibility.check()));
+                }
+            }
         }
         return result;
     }
@@ -768,12 +788,11 @@ public final class ModelReducer {
             Set<GraphMutation> graphChanges = null;
             for (int resultIndex = 0; resultIndex < values.size(); resultIndex++) {
                 if (values.get(resultIndex) instanceof Graph<?> graph) {
-                    // Graphs derived from the same changed Graph share its earlier changes, which apply once.
                     if (graphChanges == null) {
                         graphChanges = Collections.newSetFromMap(new IdentityHashMap<>());
                     }
-                    for (GraphMutation change : MutationPlan.applyResults(handler, graph, resultIndex)) {
-                        if (graphChanges.add(change)) {
+                    for (GraphMutation returned : MutationPlan.applyResults(handler, graph, resultIndex)) {
+                        for (GraphMutation change : returned.remaining(graphChanges).toList()) {
                             results = addApplyResult(results, graphResult(compiledHandler, change, context, reads));
                         }
                     }
@@ -799,21 +818,25 @@ public final class ModelReducer {
             Entity<?> target = context.resolve(handler.receiverModelType(), null);
             if (target != null && target.isEmpty()) {
                 incompatible = target;
+            } else if (target != null && !handler.receiverModelType().isInstance(target.get())
+                       && compiled.compatibilityMatcher().canHandle(message)) {
+                return new IncompatibleApply(target.id().toString(), true, true, target.get().getClass());
             }
         }
-        if (incompatible == null) {
-            for (EntityMetadata.ModelParameter parameter : compatibility.required()) {
-                Entity<?> target = context.resolve(parameter.modelType(), parameter.associationProperty());
-                if (target != null && target.isEmpty()) {
-                    incompatible = target;
-                    break;
-                }
-            }
-        }
+        if (incompatible == null) { incompatible = missingModel(compatibility, context); }
         if (incompatible == null || !compiled.compatibilityMatcher().canHandle(message)) {
             return null;
         }
         return new IncompatibleApply(incompatible.id().toString(), false, compatibility.check());
+    }
+
+    /** Returns the first Model that an apply needs and that does not exist. */
+    private static Entity<?> missingModel(MutationPlan.ApplyCompatibility compatibility, CommitAttempt context) {
+        for (EntityMetadata.ModelParameter parameter : compatibility.required()) {
+            Entity<?> target = context.resolve(parameter.modelType(), parameter.associationProperty());
+            if (target != null && target.isEmpty()) { return target; }
+        }
+        return null;
     }
 
     private static IncompatibleApply factoryConflict(MutationPlan.CompiledHandler handler,
@@ -829,8 +852,12 @@ public final class ModelReducer {
                 ? new IncompatibleApply(target.id().toString(), true, handler.compatibility().check()) : null;
     }
 
-    private record IncompatibleApply(String modelId, boolean exists, boolean check) {
+    /** An apply that did not fit the stored state. {@code otherType} is set if that is of a type without the apply. */
+    private record IncompatibleApply(String modelId, boolean exists, boolean check, Class<?> otherType) {
+        IncompatibleApply(String modelId, boolean exists, boolean check) { this(modelId, exists, check, null); }
+
         void reject() {
+            if (otherType != null) { throw ModelErrors.idUsedByOtherModel(modelId, otherType.getSimpleName()); }
             if (check && getBooleanProperty("fluxzero.assert.apply-compatibility", true)) {
                 throw mapProperty("fluxzero.assert.apply-compatibility.exception." + (exists ? "already-exists" : "not-found"),
                                   message -> exists ? new IllegalCommandException(message)
@@ -920,7 +947,7 @@ public final class ModelReducer {
             IdentityHashMap<Object, Boolean> visited = new IdentityHashMap<>();
             for (EmbeddedModelPlan plan : embedded) {
                 Entity<?> root = context.resolve(plan.rootType(), null);
-                if (root != null && root.isPresent()) {
+                if (root != null && root.isPresent() && concerns(plan, root)) {
                     assertMembers(root, message, context, after, loader, visited, 0);
                 }
             }
@@ -1024,7 +1051,8 @@ public final class ModelReducer {
                     continue;
                 }
                 Entity<?> entity = field.receiverModelType() == null ? null : context.resolve(field.receiverModelType(), null);
-                receiver = field.receiverModelType() == null ? message.getPayload() : entity == null ? null : entity.get();
+                receiver = field.receiverModelType() == null ? message.getPayload()
+                        : entity == null || !field.receiverModelType().isInstance(entity.get()) ? null : entity.get();
                 result = receiver == null ? null : field.property().read(receiver);
             }
             if (result != null) {
@@ -1169,15 +1197,10 @@ public final class ModelReducer {
 
     /** Whether the update changes Models, but none of the given type. */
     boolean onlyChangesOthersThan(Class<?> modelType) {
-        return !applyMethods().isEmpty() && appliesTo(modelType) == 0;
-    }
-
-    /** The number of applies that can change a Model of the given type, including those of its members. */
-    long appliesTo(Class<?> modelType) {
-        return applyMethods().stream().filter(apply -> MutationPlan.acceptsExplicitTarget(apply, modelType)).count()
-               + embedded.stream().filter(plan -> EntityMetadata.compatibleTypes(plan.rootType(), modelType))
-                       .flatMap(plan -> plan.methods().stream())
-                       .filter(method -> method.kind() == EntityMetadata.HandlerKind.APPLY).count();
+        return !applyMethods().isEmpty()
+               && applyMethods().stream().noneMatch(apply -> MutationPlan.acceptsExplicitTarget(apply, modelType))
+               && embedded.stream().noneMatch(plan -> plan.writes()
+                       && EntityMetadata.compatibleTypes(plan.rootType(), modelType));
     }
 
     /** Whether every Model that the update can change has one of the given types. */
@@ -1202,10 +1225,9 @@ public final class ModelReducer {
         }
         if (handler.receiverModelType() != null) {
             Entity<?> receiver = context.resolve(handler.receiverModelType(), null);
-            if (receiver == null || receiver.get() == null) {
-                return MissingTarget.INSTANCE;
-            }
-            return receiver.get();
+            Object value = receiver == null ? null : receiver.get();
+            // A Model of another subtype does not have this method.
+            return handler.receiverModelType().isInstance(value) ? value : MissingTarget.INSTANCE;
         }
         Object payload = message.getPayload();
         if (executable.getDeclaringClass().isInstance(payload)) {
@@ -2110,7 +2132,6 @@ public final class ModelReducer {
             InterceptionPhase completedPhase, boolean asserted, SubstepResolver resolver) {
         List<?> outputs = asStream(output).toList();
         List<PendingSubstep> substeps = new ArrayList<>();
-        // Graphs derived from the same changed Graph share its earlier changes, which apply once.
         Set<GraphMutation> graphChanges = Collections.newSetFromMap(new IdentityHashMap<>());
         for (int i = 0; i < outputs.size(); i++) {
             Object value = outputs.get(i);
@@ -2120,8 +2141,14 @@ public final class ModelReducer {
                     i == 0 && value != null
                     && value.getClass().equals(source.getPayloadClass()),
                     completedPhase, asserted && i == 0, resolver);
-            added.stream().filter(substep -> substep.stagedChange() == null || graphChanges.add(substep.stagedChange()))
-                    .forEach(substeps::add);
+            for (PendingSubstep substep : added) {
+                if (substep.stagedChange() == null) {
+                    substeps.add(substep);
+                } else {
+                    substep.stagedChange().remaining(graphChanges).forEach(change -> substeps.add(
+                            new PendingSubstep(substep.message(), change, substep.interceptionPhase())));
+                }
+            }
         }
         substeps.reversed().forEach(pending::addFirst);
     }
@@ -2208,9 +2235,10 @@ public final class ModelReducer {
         List<CascadeCall> calls = null;
         for (MutationPlan.ResolvedModel target : context.targets()) {
             if (!assertOnly && !target.access().writes()) { continue; }
-            MutationPlan.CascadePlan plan = compiler.cascadePlan(target.modelType());
+            Class<?> type = context.storedType(target);
+            MutationPlan.CascadePlan plan = compiler.cascadePlan(type);
             if (plan.empty()) { continue; }
-            boolean ancestors = assertOnly || reducer.canValidateAncestorsBeforeApply(target);
+            boolean ancestors = assertOnly || reducer.canValidateAncestorsBeforeApply(type);
             if (!plan.matches(message, ancestors)) { continue; }
             attempt.protectAssertionReads();
             if (checks == null) {
@@ -2222,7 +2250,7 @@ public final class ModelReducer {
             }
             Map<String, CascadeOwner> owners = new LinkedHashMap<>();
             Entity<?> value = context.entity(target.modelId());
-            checks.collect(target.modelId(), target.modelType(), value == null ? null : value.get(), plan,
+            checks.collect(target.modelId(), type, value == null ? null : value.get(), plan,
                     message, ancestors, owners, new LinkedHashSet<>(), 0);
             for (CascadeOwner owner : owners.values()) {
                 for (MutationPlan.Assertion assertion : owner.plan().assertions()) {
@@ -2276,7 +2304,7 @@ public final class ModelReducer {
         private void runAll() { runFrom(Integer.MIN_VALUE); }
     }
 
-    private boolean canValidateAncestorsBeforeApply(MutationPlan.ResolvedModel target) {
+    private boolean canValidateAncestorsBeforeApply(Class<?> modelType) {
         // Result-bound targets and payload/Model composition decide only after apply whether an exemption is effective.
         // Defer inherited checks for these candidates; the journal validates their actual policy and before-state.
         // In particular, never infer a result's identity with the null-result (deletion) resolver.
@@ -2284,7 +2312,8 @@ public final class ModelReducer {
             if (handler.method().kind() == EntityMetadata.HandlerKind.APPLY
                 && handler.effect().ancestorValidation() == AncestorValidation.DISABLED
                 && (handler.method().dynamicApplyResult()
-                    || handler.method().targetModelTypes().contains(target.modelType()))) { return false; }
+                    || handler.method().targetModelTypes().stream().anyMatch(
+                            type -> EntityMetadata.compatibleTypes(type, modelType)))) { return false; }
         }
         return true;
     }

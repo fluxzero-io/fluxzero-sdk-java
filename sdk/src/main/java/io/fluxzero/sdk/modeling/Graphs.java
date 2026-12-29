@@ -1641,7 +1641,7 @@ final class GraphState {
         Long expectedStateIndex = entity instanceof ModelRoot<?> root ? root.stateIndex() : readStateIndex;
         GraphMutation addition = new GraphMutation(
                 modelId, entity.type(), expectedStateIndex, readStateIndex, previous.isEmpty(), entity.get(), replay);
-        if (entity instanceof ImmutableModelRoot<T> root && !Objects.equals(entity.get(), previous.get())) {
+        if (entity instanceof ImmutableModelRoot<T> root && ModelValue.changed(previous.get(), entity.get())) {
             // Successive changes are stored as one.
             updated.put(modelId, entity = root.withPrevious(
                     changes.containsKey(modelId) && previous instanceof ImmutableModelRoot<T> changed

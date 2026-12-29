@@ -1517,12 +1517,12 @@ public class DefaultTracking implements Tracking {
             Registration preparation = h.prepareAsyncInvocation();
             if (preparation == null) {
                 return handleAsync(
-                        message, () -> doHandle(message, h, handler, config),
+                        message, handler, () -> doHandle(message, h, handler, config),
                         h.requiresBatchSegmentOrder(), config);
             }
             try {
                 return handleAsync(
-                        message, () -> {
+                        message, handler, () -> {
                             try {
                                 return doHandle(message, h, handler, config);
                             } finally {
@@ -1543,7 +1543,7 @@ public class DefaultTracking implements Tracking {
                             Handler<DeserializingMessage> handler, ConsumerConfiguration config) {
         if (shouldHandleOnWorker(message, config)) {
             return handleAsync(
-                    message, () -> doHandle(message, h, handler, config), true, config);
+                    message, handler, () -> doHandle(message, h, handler, config), true, config);
         }
         return doHandle(message, h, handler, config);
     }
@@ -1553,7 +1553,8 @@ public class DefaultTracking implements Tracking {
     }
 
     private <T> CompletableFuture<T> handleAsync(
-            DeserializingMessage message, Supplier<T> task, boolean retainSegmentOrder, ConsumerConfiguration config) {
+            DeserializingMessage message, Handler<DeserializingMessage> handler, Supplier<T> task,
+            boolean retainSegmentOrder, ConsumerConfiguration config) {
         Supplier<T> contextAwareTask = message.captureContext().wrap(task);
         SegmentedBatchHandlerQueue queue = batchHandlerQueue.get();
         CompletableFuture<T> invocation = queue == null || !retainSegmentOrder
@@ -1564,8 +1565,13 @@ public class DefaultTracking implements Tracking {
         // An incomplete streaming body needs subsequent batches to arrive before its handler can finish.
         boolean needsLaterBatch = needsMoreChunks(message)
                                   || (queue != null && retainSegmentOrder && queue.needsLaterBatch());
-        return config.awaitOutgoingWrites() && !needsLaterBatch
-                ? AsyncCompletionScope.register(invocation) : invocation;
+        if (config.awaitOutgoingWrites() && !needsLaterBatch) {
+            // The error handler already declined a failure of the handler: stop at this message, without asking it again.
+            AsyncCompletionScope.register(invocation.exceptionally(failure -> {
+                throw unhandledFailure(handler, message, failure);
+            }));
+        }
+        return invocation;
     }
 
     private static boolean needsMoreChunks(DeserializingMessage message) {
@@ -1718,9 +1724,15 @@ public class DefaultTracking implements Tracking {
 
     protected CompletionStage<Void> reportResult(Object result, HandlerDescriptor h, DeserializingMessage message,
                                                  ConsumerConfiguration config) {
+        return reportResult(result, h, message, config, null);
+    }
+
+    /** Reports a result, possibly on another thread than that of the tracker, which is then stopped by {@code stop}. */
+    private CompletionStage<Void> reportResult(Object result, HandlerDescriptor h, DeserializingMessage message,
+                                               ConsumerConfiguration config, Registration stop) {
         if (result instanceof CompletionStage<?> s) {
             CompletableFuture<Void> completion = config.awaitAsyncResults() ? new CompletableFuture<>() : null;
-            Registration unawaitedFailure = completion == null ? unawaitedFailureStop(h, message) : null;
+            Registration unawaitedFailure = completion != null ? null : stop != null ? stop : unawaitedFailureStop(h, message);
             CompletableFuture<?> resultFuture = s.toCompletableFuture();
             outstandingRequests.add(resultFuture);
             var context = message.captureContext();
@@ -1729,7 +1741,7 @@ public class DefaultTracking implements Tracking {
                 try {
                     publication = reportResult(
                             Optional.<Object>ofNullable(e).orElse(r),
-                            h, message, config);
+                            h, message, config, unawaitedFailure);
                 } catch (Throwable t) {
                     finishAsyncResult(
                             resultFuture, completion, unawaitedFailure, h, message, e, t);
@@ -1765,7 +1777,7 @@ public class DefaultTracking implements Tracking {
                 }
             }
             CompletableFuture<Void> completion = config.awaitAsyncResults() ? new CompletableFuture<>() : null;
-            Registration unawaitedFailure = completion == null ? unawaitedFailureStop(h, message) : null;
+            Registration unawaitedFailure = completion != null ? null : stop != null ? stop : unawaitedFailureStop(h, message);
             Object response = result;
             var context = message.captureContext();
             postHandlerCompletion.whenComplete(context.wrap((ignored, error) -> {
@@ -1814,7 +1826,7 @@ public class DefaultTracking implements Tracking {
             } else if (completion != null) {
                 // The error handler already declined a handler failure: stop at this message like stopTracker does.
                 completion.completeExceptionally(resultFailure == null ? publicationFailure
-                                                         : unhandledResultFailure(h, message, resultFailure));
+                                                         : unhandledFailure(h.getMethod(), message, resultFailure));
             } else {
                 // Nothing awaits this result. An awaited failure stops its tracker through the batch instead.
                 unawaitedFailure.cancel();
@@ -1846,12 +1858,11 @@ public class DefaultTracking implements Tracking {
         return DefaultTracker.currentTracker();
     }
 
-    private static BatchProcessingException unhandledResultFailure(
-            HandlerDescriptor h, DeserializingMessage message, Throwable resultFailure) {
-        Throwable cause = unwrapException(resultFailure);
+    private static BatchProcessingException unhandledFailure(Object handler, DeserializingMessage message, Throwable failure) {
+        Throwable cause = unwrapException(failure);
         return cause instanceof BatchProcessingException batchFailure ? batchFailure
                 : new BatchProcessingException(
-                        format("Handler %s failed to handle a %s", h.getMethod(), message), cause, message.getIndex());
+                        format("Handler %s failed to handle a %s", handler, message), cause, message.getIndex());
     }
 
     private CompletionStage<Void> sendResult(Object result, HandlerDescriptor h, DeserializingMessage message,

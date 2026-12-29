@@ -1457,6 +1457,13 @@ public final class CommitAttempt {
         return null;
     }
 
+    /** Returns the type of the Model that is stored for this target, or the type of the target if there is none. */
+    Class<?> storedType(MutationPlan.ResolvedModel target) {
+        Entity<?> entity = Modifier.isFinal(target.modelType().getModifiers()) ? null : entities.get(target.modelId());
+        Object value = entity == null ? null : entity.get();
+        return target.modelType().isInstance(value) ? value.getClass() : target.modelType();
+    }
+
     /**
      * Returns the loaded entity for the Model identifier, or null if absent, and records the identifier when read
      * collection is active.

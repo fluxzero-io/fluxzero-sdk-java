@@ -212,7 +212,7 @@ public record Change(
                         overrides.publication(), overrides.strategy(),
                         overrides.conflict());
         EntityMetadata.TransitionDecision decision = settings.decide(
-                cascadedDeletion || settings.forceModified() || !Objects.equals(before, after),
+                cascadedDeletion || settings.forceModified() || ModelValue.changed(before, after),
                 cascadedDeletion, true);
         return new Change(
                 modelId, declaredType,

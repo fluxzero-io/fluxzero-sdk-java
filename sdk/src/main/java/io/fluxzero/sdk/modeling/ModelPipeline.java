@@ -54,7 +54,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -66,6 +66,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -103,6 +104,7 @@ final class ModelPipeline {
     private final Serializer serializer;
     private final MutationPlan.Compiler compiler;
     private final BiFunction<Class<?>, Class<?>, MutationPlan> definitions;
+    private final Consumer<Collection<Class<?>>> subtypes;
     private final java.util.function.BooleanSupplier localHandlingEnabled;
     private final ModelCommitAdmission commitAdmission = new ModelCommitAdmission();
     private volatile Validator payloadValidator;
@@ -121,6 +123,7 @@ final class ModelPipeline {
             GraphProjectionCompletion graphProjectionCompletion,
             MutationPlan.Compiler compiler,
             BiFunction<Class<?>, Class<?>, MutationPlan> definitions,
+            Consumer<Collection<Class<?>>> subtypes,
             java.util.function.BooleanSupplier localHandlingEnabled,
             Supplier<List<Class<?>>> contextualDeadlineTypes,
             Supplier<List<Class<?>>> knownModelTypes,
@@ -138,6 +141,7 @@ final class ModelPipeline {
         this.maxConflictRetries = maxConflictRetries;
         this.compiler = Objects.requireNonNull(compiler, "compiler");
         this.definitions = Objects.requireNonNull(definitions, "definitions");
+        this.subtypes = Objects.requireNonNull(subtypes, "subtypes");
         this.localHandlingEnabled = Objects.requireNonNull(localHandlingEnabled, "localHandlingEnabled");
         this.awaitAfterHandlerCommitsBeforeResults =
                 io.fluxzero.sdk.configuration.ApplicationProperties.getBooleanProperty(
@@ -1716,15 +1720,10 @@ final class ModelPipeline {
 
     /**
      * The Model that a Graph selects, instead of the Models of that type that the update itself names. Without an ID the
-     * update selects its own Models, while the type of the Graph counts as registered. The model type is then that of
-     * the Model that was found, or before that of the Model whose update added this one.
+     * update selects its own Models, while the type of the Graph counts as registered.
      */
-    record ExplicitModelTarget(String modelId, Class<?> modelType, Set<String> replaced, Class<?> graphType) {
-        ExplicitModelTarget(String modelId, Class<?> modelType) { this(modelId, modelType, Set.of(), modelType); }
-
-        ExplicitModelTarget withModelType(Class<?> modelType) {
-            return new ExplicitModelTarget(modelId, modelType, replaced, graphType);
-        }
+    record ExplicitModelTarget(String modelId, Class<?> modelType, Set<String> replaced) {
+        ExplicitModelTarget(String modelId, Class<?> modelType) { this(modelId, modelType, Set.of()); }
 
         /** Returns the target of an update that was made through a Graph, or null. */
         static ExplicitModelTarget of(DeserializingMessage message) {
@@ -1773,7 +1772,7 @@ final class ModelPipeline {
             }
             boolean sameModel = replaced.containsAll(definition.targets().named(added.getPayload(), type));
             added.putContext(ExplicitModelTarget.class,
-                             new ExplicitModelTarget(sameModel ? target.modelId() : null, type, replaced, type));
+                             new ExplicitModelTarget(sameModel ? target.modelId() : null, type, replaced));
         }
 
         @Override
@@ -1877,38 +1876,29 @@ final class ModelPipeline {
                 DeserializingMessage substep,
                 Long requestedStateIndex,
                 Map<String, Entity<?>> staged) {
-            ExplicitModelTarget added = substep.getContext(ExplicitModelTarget.class)
-                    .filter(target -> target.modelId() == null).orElse(null);
-            if (added == null) { return resolveSubstep(substep, requestedStateIndex, staged); }
-            Class<?> payloadType = substep.getPayloadClass();
-            Class<?> widest = searchType(substep, added);
-            substep.putContext(ExplicitModelTarget.class, added.withModelType(widest));
-            ModelReducer.ResolvedSubstep resolved = resolveSubstep(substep, requestedStateIndex, staged);
-            List<Class<?>> stored = resolved.context().targets().stream().filter(target -> target.access().writes())
-                    .map(target -> staged.getOrDefault(target.modelId(), resolved.context().entity(target.modelId())))
-                    .filter(entity -> entity != null && entity.isPresent()).<Class<?>>map(entity -> entity.get().getClass())
-                    .filter(widest::isAssignableFrom).distinct().toList();
-            // It is changed with the methods of its own type.
-            Class<?> type = stored.size() == 1 ? stored.getFirst() : !stored.isEmpty() ? widest
-                    : Stream.of(widest, added.modelType(), added.graphType())
-                            .max(Comparator.comparingLong(known -> applies(payloadType, known))).orElseThrow();
-            if (type == widest) { return resolved; }
-            substep.putContext(ExplicitModelTarget.class, added.withModelType(type));
-            return resolveSubstep(substep, resolved.context().readStateIndex(), staged);
+            ModelReducer.ResolvedSubstep resolved = resolveOnce(substep, requestedStateIndex, staged);
+            // The methods of a subtype that was not known take part as well.
+            return learnedSubtypes(substep, resolved)
+                    ? resolveOnce(substep, resolved.context().readStateIndex(), staged) : resolved;
         }
 
-        /** The widest type with an apply for an added update. Its Model can be of any subtype of that. */
-        private Class<?> searchType(DeserializingMessage update, ExplicitModelTarget added) {
-            return Stream.of(added.modelType(), added.graphType())
-                    .flatMap(type -> EntityMetadata.modelTypes(type).reversed().stream())
-                    .filter(type -> applies(update.getPayloadClass(), type) > 0).findFirst().orElse(added.modelType());
+        /** Whether a Model was found with a type that the evaluation of this update did not know yet. */
+        private boolean learnedSubtypes(DeserializingMessage message, ModelReducer.ResolvedSubstep resolved) {
+            List<Class<?>> found = null;
+            for (MutationPlan.ResolvedModel target : resolved.context().targets()) {
+                if (Modifier.isFinal(target.modelType().getModifiers())) { continue; }
+                Entity<?> entity = resolved.context().entity(target.modelId());
+                Object value = entity == null ? null : entity.get();
+                if (value != null && !definitionFor(message).typesOf(target.modelType()).contains(value.getClass())) {
+                    if (found == null) { found = new ArrayList<>(); }
+                    found.add(value.getClass());
+                }
+            }
+            if (found != null) { subtypes.accept(found); }
+            return found != null;
         }
 
-        private long applies(Class<?> payloadType, Class<?> type) {
-            return definitions.apply(payloadType, type).reducer().appliesTo(type);
-        }
-
-        private ModelReducer.ResolvedSubstep resolveSubstep(
+        private ModelReducer.ResolvedSubstep resolveOnce(
                 DeserializingMessage substep,
                 Long requestedStateIndex,
                 Map<String, Entity<?>> staged) {
@@ -1958,8 +1948,7 @@ final class ModelPipeline {
             if (boundary == null && !applyOnly && !requiresStorageBoundary) {
                 for (MutationPlan.ResolvedModel target : resolution.models()) {
                     if ((assertionsOnly || target.access().writes())
-                        && (parentConstraints.requiresStorageBoundary(target.modelType())
-                            || definition.reducer().requiresCascadeStorageBoundary(substep, target.modelType(), assertionsOnly))) {
+                        && requiresStorageBoundary(definition, substep, target.modelType(), assertionsOnly)) {
                         // A child cache cursor does not prove that a later-read ancestor is still current.
                         // Standalone assertions have no commit conflict check to repair a stale successful result.
                         requiresStorageBoundary = true;
@@ -1969,8 +1958,7 @@ final class ModelPipeline {
             }
             if (boundary == null && !applyOnly && !requiresStorageBoundary) {
                 for (MutationPlan.DeferredWriteTarget target : resolution.deferredWrites()) {
-                    if (parentConstraints.requiresStorageBoundary(target.modelType())
-                        || definition.reducer().requiresCascadeStorageBoundary(substep, target.modelType(), assertionsOnly)) {
+                    if (requiresStorageBoundary(definition, substep, target.modelType(), assertionsOnly)) {
                         // Result-bound writes can have only read-only inputs until Apply selects the actual target.
                         requiresStorageBoundary = true;
                         break;
@@ -1986,13 +1974,20 @@ final class ModelPipeline {
                 MutationPlan.Resolution resolution, DeserializingMessage message, ExplicitModelTarget checked) {
             return checked == null || resolution.models().stream().anyMatch(m -> m.modelId().equals(checked.modelId()))
                    || resolution.ancestorDependencies().isEmpty()
-                      && !compiler.cascadePlan(checked.modelType()).matches(message, true) ? resolution
+                      && definitionFor(message).typesOf(checked.modelType()).stream().noneMatch(
+                              type -> compiler.cascadePlan(type).matches(message, true)) ? resolution
                     : resolution.with(new MutationPlan.ResolvedModel(
                             checked.modelId(), checked.modelType(), MutationPlan.Access.READ_ONLY, List.of()));
         }
 
         @Override
         public ModelReducer.ResolvedSubstep resolveAssertion(
+                DeserializingMessage message, CommitAttempt context, Map<String, Entity<?>> values) {
+            ModelReducer.ResolvedSubstep resolved = resolveAssertionOnce(message, context, values);
+            return learnedSubtypes(message, resolved) ? resolveAssertionOnce(message, context, values) : resolved;
+        }
+
+        private ModelReducer.ResolvedSubstep resolveAssertionOnce(
                 DeserializingMessage message, CommitAttempt context, Map<String, Entity<?>> values) {
             MutationPlan definition = definitionFor(message);
             if (definition.reducer().requiresStorageBoundary()) { context.ensureReadBoundary(); }
@@ -2210,10 +2205,7 @@ final class ModelPipeline {
                 if (ExplicitModelTarget.of(message) != null) {
                     continue;
                 }
-                MutationPlan definition = message.getContext(ExplicitModelTarget.class)
-                        .map(added -> definitions.apply(message.getPayloadClass(), searchType(message, added)))
-                        .orElseGet(() -> definitionFor(message));
-                MutationPlan.Resolution resolution = definition.targets().resolve(message, null, applyOnly);
+                MutationPlan.Resolution resolution = definitionFor(message).targets().resolve(message, null, applyOnly);
                 if (resolution.hasAncestorDependencies() || !resolution.aliasTargets().isEmpty()) {
                     continue;
                 }
@@ -2452,6 +2444,15 @@ final class ModelPipeline {
         return completion.join();
     }
 
+    private boolean requiresStorageBoundary(MutationPlan definition, DeserializingMessage message, Class<?> targetType,
+                                            boolean assertOnly) {
+        for (Class<?> type : definition.typesOf(targetType)) {
+            if (parentConstraints.requiresStorageBoundary(type)
+                || definition.reducer().requiresCascadeStorageBoundary(message, type, assertOnly)) { return true; }
+        }
+        return false;
+    }
+
     private PrefetchSlot prefetch(DeserializingMessage message) {
         if (EagerReadBoundary.storage(message)) { return null; }
         MutationPlan definition = definitionFor(message.getPayloadClass());
@@ -2461,11 +2462,12 @@ final class ModelPipeline {
         }
         MutationPlan.ResolvedModel target = targets.resolveSingle(message);
         if (target == null) { return null; }
-        if (target.access().writes()
-            && definition.reducer().requiresCascadeStorageBoundary(message, target.modelType(), false)) { return null; }
+        if (target.access().writes() && definition.typesOf(target.modelType()).stream().anyMatch(
+                type -> definition.reducer().requiresCascadeStorageBoundary(message, type, false))) { return null; }
         EntityMetadata metadata = EntityMetadata.validate(target.modelType());
         var configuration = metadata.rootConfiguration().orElseThrow();
-        boolean deferBoundary = target.access().writes() && parentConstraints.requiresStorageBoundary(target.modelType());
+        boolean deferBoundary = target.access().writes() && definition.typesOf(target.modelType()).stream()
+                .anyMatch(parentConstraints::requiresStorageBoundary);
         if (deferBoundary && (!metadata.constrainedParentReferences().isEmpty()
                              || !Modifier.isFinal(target.modelType().getModifiers()) || metadata.hasAliases()
                              || !definition.reducer().permitsDeferredBoundary()

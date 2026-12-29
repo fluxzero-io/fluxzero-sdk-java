@@ -144,6 +144,48 @@ class ThrowingErrorHandlerTest {
                 });
     }
 
+    /** A handler can fail on another thread than that of its tracker. That has the same result, and does not take longer. */
+    @ParameterizedTest(name = "Model commit={0}, awaitAsyncResults={1}")
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void failureOnAWorkerThreadStopsOnlyItsOwnConsumerAndConsultsErrorHandlerOnce(
+            boolean modelCommit, boolean awaitAsyncResults) {
+        Count.indices.clear();
+        Queue<String> errors = new ConcurrentLinkedQueue<>();
+        Queue<String> healthy = new ConcurrentLinkedQueue<>();
+        Object failingHandler = new Object() {
+            @HandleCommand
+            void handle(FinishBatch command) { throw new MockException(); }
+        };
+        Object healthyHandler = new Object() {
+            @HandleCommand
+            void handle(Relay command) { healthy.add(command.count().counterId()); }
+        };
+        TestFixture.createAsync(DefaultFluxzero.builder()
+                        .addConsumerConfiguration(ConsumerConfiguration.builder().name("healthy")
+                                .handlerFilter(handler -> handler == healthyHandler).build(), MessageType.COMMAND)
+                        .addConsumerConfiguration(ConsumerConfiguration.builder().name("failing")
+                                .handlingMode(ConsumerHandlingMode.ASYNC).awaitAsyncResults(awaitAsyncResults)
+                                .errorHandler((error, errorMessage, retryFunction) -> {
+                                    errors.add(errorMessage);
+                                    throw new IllegalStateException(error);
+                                }).build(), MessageType.COMMAND), Counter.class, failingHandler, healthyHandler)
+                .spy()
+                .whenExecuting(fc -> {
+                    fc.commandGateway().sendAndForget(
+                            Guarantee.STORED, modelCommit ? new Count("bad", true) : new FinishBatch()).join();
+                    verify(fc.client().getTrackingClient(MessageType.COMMAND), timeout(1000))
+                            .disconnectTracker(eq("failing"), any(), anyBoolean(), any());
+                    fc.commandGateway().sendAndForget(
+                            Guarantee.STORED, new Relay(new Count("next", false))).join();
+                })
+                .expectThat(fc -> {
+                    assertEquals(List.of("next"), List.copyOf(healthy));
+                    assertEquals(1, errors.size(), errors.toString());
+                    verify(fc.client().getTrackingClient(MessageType.COMMAND), never())
+                            .storePosition(eq("failing"), any(), anyLong());
+                });
+    }
+
     @Test
     void errorHandlerDecidesWhereTrackingContinuesAfterAFailedModelCommit() {
         Count.indices.clear();

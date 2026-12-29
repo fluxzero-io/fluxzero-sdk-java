@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package io.fluxzero.sdk.persisting.repository;
+package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.reflection.ReflectionUtils;
@@ -41,47 +41,57 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 
 /**
- * Compares a value with its copy after serialization. Types of the application are compared by their fields: their own
- * {@code equals} can be absent, or ignore a field that was lost.
+ * Compares two values of a Model. Types of the application are compared by their fields: their own {@code equals} can be
+ * absent, or ignore a field, for example because only the ID counts.
  */
-final class RestoredValue {
+public final class ModelValue {
 
-    static boolean same(Object value, Object restored) {
-        return same(value, restored, new HashSet<>());
+    /** Whether an update changed a value. A transient field is not stored, so it can only hold what follows from others. */
+    public static boolean changed(Object before, Object after) {
+        return before != after && (!Objects.equals(before, after) || !new ModelValue(false).same(before, after));
     }
 
-    private static boolean same(Object value, Object restored, Set<Pair> compared) {
+    /** Whether nothing of a value is lost in the copy that is read back after it is serialized. */
+    public static boolean restored(Object value, Object copy) { return new ModelValue(true).same(value, copy); }
+
+    private final boolean transientFields;
+    private final Set<Pair> compared = new HashSet<>();
+
+    private ModelValue(boolean transientFields) { this.transientFields = transientFields; }
+
+    private boolean same(Object value, Object restored) {
         if (value == restored) { return true; }
         if (value == null || restored == null) { return false; }
         if (value instanceof Collection<?> a && restored instanceof Collection<?> b) {
             return a.size() == b.size() && (a instanceof Set<?> && !(a instanceof SortedSet<?>)
-                    ? sameContent(a, b, compared) : sameElements(a, b, compared)) && sameOwnFields(a, b, compared);
+                    ? sameContent(a, b) : sameElements(a, b)) && sameOwnFields(a, b);
         }
         if (value instanceof Map<?, ?> a && restored instanceof Map<?, ?> b) {
             return a.size() == b.size() && (a instanceof SortedMap<?, ?>
-                    ? sameElements(a.keySet(), b.keySet(), compared) : sameContent(a.keySet(), b.keySet(), compared))
-                   && sameValues(a, b, compared) && sameOwnFields(a, b, compared);
+                    ? sameElements(a.keySet(), b.keySet()) : sameContent(a.keySet(), b.keySet()))
+                   && sameValues(a, b) && sameOwnFields(a, b);
         }
         if (value instanceof Optional<?> a && restored instanceof Optional<?> b) {
-            return same(a.orElse(null), b.orElse(null), compared);
+            return same(a.orElse(null), b.orElse(null));
         }
         if (value instanceof Map.Entry<?, ?> a && restored instanceof Map.Entry<?, ?> b) {
-            return same(a.getKey(), b.getKey(), compared) && same(a.getValue(), b.getValue(), compared);
+            return same(a.getKey(), b.getKey()) && same(a.getValue(), b.getValue());
         }
         if (value instanceof AtomicReference<?> a && restored instanceof AtomicReference<?> b) {
-            return same(a.get(), b.get(), compared);
+            return same(a.get(), b.get());
         }
         Class<?> type = value.getClass();
         if (type.isArray()) {
             return type == restored.getClass() && (type.getComponentType().isPrimitive()
                     ? Objects.deepEquals(value, restored)
-                    : same(Arrays.asList((Object[]) value), Arrays.asList((Object[]) restored), compared));
+                    : same(Arrays.asList((Object[]) value), Arrays.asList((Object[]) restored)));
         }
         if (value instanceof AtomicInteger || value instanceof AtomicLong || value instanceof AtomicBoolean) {
             return type == restored.getClass() && value.toString().equals(restored.toString());
         }
         if (value instanceof Enum<?> || value instanceof Metadata || !ofApplication(type)) { return value.equals(restored); }
-        return type == restored.getClass() && sameFields(value, restored, field -> !field.getName().startsWith("$"), compared);
+        return type == restored.getClass() && sameFields(value, restored, field -> !field.getName().startsWith("$")
+                && (transientFields || !Modifier.isTransient(field.getModifiers())));
     }
 
     /**
@@ -89,68 +99,70 @@ final class RestoredValue {
      * from the other fields, unless it was changed later.
      */
     @SneakyThrows
-    private static boolean sameField(Field field, Object value, Object restored, Set<Pair> compared) {
+    private boolean sameField(Field field, Object value, Object restored) {
         Object a = ReflectionUtils.getValue(field, value), b = ReflectionUtils.getValue(field, restored);
         if (field.getType().getName().equals("kotlin.Lazy")) {
             Method content = field.getType().getMethod("getValue");
             return !(boolean) field.getType().getMethod("isInitialized").invoke(a)
-                   || sameContent(content.invoke(a), content.invoke(b), compared);
+                   || sameContent(content.invoke(a), content.invoke(b));
         }
-        return same(a, b, compared) || b instanceof AtomicReference<?> unused && unused.get() == null
+        return same(a, b) || (isUnused(a) || isUnused(b))
                 && same(ReflectionUtils.readProperty(field.getName(), value),
-                        ReflectionUtils.readProperty(field.getName(), restored), compared);
+                        ReflectionUtils.readProperty(field.getName(), restored));
     }
+
+    private static boolean isUnused(Object value) { return value instanceof AtomicReference<?> lazy && lazy.get() == null; }
 
     /** A type of a library, such as a regular expression, can have no {@code equals}. Then its text tells the difference. */
     @SneakyThrows
-    private static boolean sameContent(Object a, Object b, Set<Pair> compared) {
-        return same(a, b, compared) || a != null && b != null && a.getClass() == b.getClass()
+    private boolean sameContent(Object a, Object b) {
+        return same(a, b) || a != null && b != null && a.getClass() == b.getClass()
                 && (!ofApplication(a.getClass()) || ofKotlin(a.getClass()))
                 && a.getClass().getMethod("equals", Object.class).getDeclaringClass() == Object.class
                 && a.toString().equals(b.toString());
     }
 
     /** The application can add fields to a collection. Libraries keep its content in transient fields, except Kotlin. */
-    private static boolean sameOwnFields(Object value, Object restored, Set<Pair> compared) {
+    private boolean sameOwnFields(Object value, Object restored) {
         return !ofApplication(value.getClass()) || sameFields(
                 value, restored, field -> ofApplication(field.getDeclaringClass())
                                           && !Modifier.isTransient(field.getModifiers())
-                                          && !ofKotlin(field.getDeclaringClass()), compared);
+                                          && !ofKotlin(field.getDeclaringClass()));
     }
 
-    private static boolean sameFields(Object value, Object restored, Predicate<Field> filter, Set<Pair> compared) {
+    private boolean sameFields(Object value, Object restored, Predicate<Field> filter) {
         if (!compared.add(new Pair(value, restored))) { return true; }
         for (Field field : ReflectionUtils.getTypeMetadata(value.getClass()).fields()) {
             if (Modifier.isStatic(field.getModifiers()) || !filter.test(field)) { continue; }
             if (!field.getDeclaringClass().isInstance(restored)) { return false; }
-            if (!sameField(field, value, restored, compared)) { return false; }
+            if (!sameField(field, value, restored)) { return false; }
         }
         return true;
     }
 
-    private static boolean sameElements(Collection<?> value, Collection<?> restored, Set<Pair> compared) {
+    private boolean sameElements(Collection<?> value, Collection<?> restored) {
         Iterator<?> other = restored.iterator();
         for (Object element : value) {
-            if (!other.hasNext() || !same(element, other.next(), compared)) { return false; }
+            if (!other.hasNext() || !same(element, other.next())) { return false; }
         }
         return true;
     }
 
     /** Ignores the order, unless elements cannot be found because they have no {@code equals}. */
-    private static boolean sameContent(Collection<?> value, Collection<?> restored, Set<Pair> compared) {
+    private boolean sameContent(Collection<?> value, Collection<?> restored) {
         Map<Object, Object> others = new HashMap<>();
         restored.forEach(element -> others.put(element, element));
         for (Object element : value) {
-            if (!others.containsKey(element)) { return sameElements(value, restored, compared); }
-            if (!same(element, others.get(element), compared)) { return false; }
+            if (!others.containsKey(element)) { return sameElements(value, restored); }
+            if (!same(element, others.get(element))) { return false; }
         }
         return true;
     }
 
-    private static boolean sameValues(Map<?, ?> value, Map<?, ?> restored, Set<Pair> compared) {
+    private boolean sameValues(Map<?, ?> value, Map<?, ?> restored) {
         for (Map.Entry<?, ?> entry : value.entrySet()) {
-            if (!restored.containsKey(entry.getKey())) { return sameElements(value.values(), restored.values(), compared); }
-            if (!same(entry.getValue(), restored.get(entry.getKey()), compared)) { return false; }
+            if (!restored.containsKey(entry.getKey())) { return sameElements(value.values(), restored.values()); }
+            if (!same(entry.getValue(), restored.get(entry.getKey()))) { return false; }
         }
         return true;
     }
@@ -173,6 +185,4 @@ final class RestoredValue {
             return 31 * System.identityHashCode(value) + System.identityHashCode(restored);
         }
     }
-
-    private RestoredValue() {}
 }

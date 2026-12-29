@@ -155,6 +155,33 @@ public final class EntityMetadata {
         return types.stream().filter(candidate -> candidate == type || of(candidate).isModel()).toList();
     }
 
+    /**
+     * Returns the widest type of the Model that the given type is or belongs to, such as the sealed interface of its
+     * records. A supertype without an ID of its own is not a type of the same Model.
+     */
+    static Class<?> widestModelType(Class<?> type) {
+        EntityMetadata metadata = of(type);
+        Class<?> result = metadata.widestModelType;
+        if (result == null) {
+            result = type;
+            for (Class<?> candidate : modelTypes(type)) {
+                if (candidate.isAssignableFrom(result) && of(candidate).entityIdName() != null) { result = candidate; }
+            }
+            metadata.widestModelType = result;
+        }
+        return result;
+    }
+
+    /** Returns the narrowest type of which both are a subtype. They must have the same {@link #widestModelType}. */
+    static Class<?> commonModelType(Class<?> left, Class<?> right) {
+        if (left.isAssignableFrom(right)) { return left; }
+        Class<?> result = widestModelType(left);
+        for (Class<?> candidate : modelTypes(left)) {
+            if (candidate.isAssignableFrom(right) && result.isAssignableFrom(candidate)) { result = candidate; }
+        }
+        return result;
+    }
+
     /** Returns whether two declared model types can describe the same runtime value. */
     public static boolean compatibleTypes(Class<?> left, Class<?> right) {
         return left.isAssignableFrom(right) || right.isAssignableFrom(left);
@@ -170,6 +197,8 @@ public final class EntityMetadata {
                 type, metadata.typeAnnotation(Model.class),
                 metadata.typeAnnotation(Aggregate.class)));
     }
+
+    private volatile Class<?> widestModelType;
 
     private EntityMetadata(Class<?> type) {
         this.type = type;

@@ -131,7 +131,7 @@ public final class ModelCommitHandlerRegistry implements HandlerRegistry, Handle
                 repository, eventStoreClient, serializer, snapshotSerializer,
                 documentSerializer, eventDispatchInterceptor, source,
                 conflictPolicy, conflictResolver, maxConflictRetries,
-                graphProjectionCompletion, compiler, definitions::get,
+                graphProjectionCompletion, compiler, definitions::get, definitions::learn,
                 () -> localHandlingEnabled, definitions::contextualDeadlineTypes,
                 definitions::knownModelTypes, definitions::knownModelTypeCount);
         this.decoratedHandler = automaticHandler(handlerDecorator, null);

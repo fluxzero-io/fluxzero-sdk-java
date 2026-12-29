@@ -316,10 +316,13 @@ public class AnnotatedEntityHolder {
                     MemberInvoker invoker = field.map(DefaultMemberInvoker::asInvoker).orElse(null);
                     Function<Object, Object> ownerCloner = computeOwnerCloner(ownerType, serializer);
                     return (o, h) -> {
-                        if (warningIssued.get()) {
+                        // Events that were stored before stay readable.
+                        boolean refuse = ofModel && !Entity.isLoading();
+                        if (warningIssued.get() && !refuse) {
                             return o;
                         }
                         if (invoker == null) {
+                            if (refuse) { throw notUpdatable(location, ownerType, propertyName, null); }
                             if (warningIssued.compareAndSet(false, true)) {
                                 log.warn("No update function found for @Member {}. {}",
                                          location, updateFunctionAdvice(ownerType, propertyName, ofModel));
@@ -329,6 +332,7 @@ public class AnnotatedEntityHolder {
                                 o = ownerCloner.apply(o);
                                 invoker.invoke(o, h);
                             } catch (Exception e) {
+                                if (refuse) { throw notUpdatable(location, ownerType, propertyName, e); }
                                 if (warningIssued.compareAndSet(false, true)) {
                                     log.warn("Not able to update @Member {}. {}", location,
                                              updateFunctionAdvice(ownerType, propertyName, ofModel), e);
@@ -481,6 +485,12 @@ public class AnnotatedEntityHolder {
         }
     }
 
+
+    private static IllegalStateException notUpdatable(
+            AccessibleObject location, Class<?> ownerType, String propertyName, Exception cause) {
+        return new IllegalStateException("Not able to update @Member %s of %s. %s".formatted(
+                location, ownerType.getSimpleName(), updateFunctionAdvice(ownerType, propertyName, true)), cause);
+    }
 
     private static String updateFunctionAdvice(Class<?> ownerType, String propertyName, boolean ofModel) {
         if (ownerType.isRecord()) {
