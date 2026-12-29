@@ -74,6 +74,7 @@ import io.fluxzero.sdk.modeling.ModelState;
 import io.fluxzero.sdk.modeling.ModelCommitConflictException;
 import io.fluxzero.sdk.modeling.GraphProjectionCompletion;
 import io.fluxzero.sdk.modeling.Id;
+import io.fluxzero.sdk.modeling.ImmutableEntity;
 import io.fluxzero.sdk.modeling.ImmutableModelRoot;
 import io.fluxzero.sdk.modeling.ImmutableRoot;
 import io.fluxzero.sdk.modeling.CommitAttempt;
@@ -1626,6 +1627,12 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         return replayCursor.modelType(head.getModelType(), modelId);
     }
 
+    /** Lets a value that was staged without them use the entity helper and serializer of this repository. */
+    public <T> Entity<T> usable(Entity<T> entity) {
+        return entity instanceof ImmutableEntity<T> immutable && immutable.entityHelper() == null
+                ? immutable.toBuilder().entityHelper(entityHelper).serializer(serializer).build() : entity;
+    }
+
     private Entity<Object> emptyUntyped(String modelId) {
         return ImmutableModelRoot.initial(
                 modelId, Object.class, null, null, entityHelper, serializer);
@@ -1726,6 +1733,15 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
             return overlayPendingContext(context);
         }
         context = loadContext(resolution, boundary, Map.of(), true);
+        pin(handlerBoundary, context.readStateIndex());
+        return context;
+    }
+
+    /** Loads the parameters of a handler method like {@link #loadContext}, where these values replace stored ones. */
+    public CommitAttempt loadContext(MutationPlan.Resolution resolution, Map<String, Object> stagedValues) {
+        if (stagedValues.isEmpty()) { return loadContext(resolution); }
+        PinnedBoundary handlerBoundary = handlerBoundary();
+        CommitAttempt context = loadContext(resolution, boundary(handlerBoundary), stagedValues, true);
         pin(handlerBoundary, context.readStateIndex());
         return context;
     }

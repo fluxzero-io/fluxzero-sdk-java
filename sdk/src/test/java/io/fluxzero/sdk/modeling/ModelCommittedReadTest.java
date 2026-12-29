@@ -44,6 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
@@ -219,6 +220,23 @@ class ModelCommittedReadTest {
         fixture.whenCommand(new LinkByDocumentInApply("first", "document")).expectSuccessfulResult();
         fixture.givenCommands(new PutDocument("document", 4));
         fixture.whenCommand(new LinkByDocumentCheck("first", "document", 4)).expectSuccessfulResult();
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aDeletionCascadesToAJustCommittedDocument(boolean async) throws Exception {
+        holdCacheAfterFirst(async);
+        fixture.givenCommands(new PutMemo("memo", "first", 1));
+        // Moves the cached boundary past the version of the document that is replaced next.
+        fixture.givenCommands(new Link("first"));
+        fixture.givenCommands(new PutMemo("memo", "first", 2));
+        fixture.whenExecuting(fc -> Fluxzero.assertLegal(new DeleteCard("first"))).expectSuccessfulResult();
+        fixture.whenCommand(new DeleteCard("first")).expectSuccessfulResult().expectEvents(DeleteCard.class);
+        fixture.getFluxzero().apply(fc -> {
+            fc.cache().clear();
+            assertNull(Fluxzero.loadModel("first", Card.class).get());
+            assertNull(Fluxzero.loadModel("memo", Memo.class).get());
+            return null;
+        });
     }
 
     /** A document has no earlier state: the read at the cached boundary fails, and a rule can hide that failure. */
@@ -421,6 +439,17 @@ class ModelCommittedReadTest {
 
     @Model(persistence = ModelPersistence.DOCUMENT)
     record Document(@EntityId String documentId, int version) {}
+
+    @Model(persistence = ModelPersistence.DOCUMENT)
+    record Memo(@EntityId String memoId, @Parent(Card.class) String cardId, int version) {}
+
+    record PutMemo(String memoId, String cardId, int version) {
+        @Apply Memo apply(@Nullable Memo current) { return new Memo(memoId, cardId, version); }
+    }
+
+    record DeleteCard(String cardId) {
+        @Apply Card apply(Card card) { return null; }
+    }
 
     record PutDocument(String documentId, int version) {
         @Apply Document apply(@Nullable Document current) { return new Document(documentId, version); }

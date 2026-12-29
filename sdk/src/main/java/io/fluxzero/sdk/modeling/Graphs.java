@@ -317,7 +317,12 @@ public final class Graphs {
         GraphView<?> view = (GraphView<?>) graph;
         Entity<?> entity = view.node().data().entity(view.node());
         CommitAttempt.graphValueRead(view);
-        return castEntity(entity);
+        return castEntity(usable(entity, repository));
+    }
+
+    /** A value that another part of the active operation staged has to get the means to apply updates. */
+    static <T> Entity<T> usable(Entity<T> entity, ModelRepository repository) {
+        return repository instanceof DefaultModelRepository standard ? standard.usable(entity) : entity;
     }
 
     @SuppressWarnings("unchecked")
@@ -352,7 +357,7 @@ public final class Graphs {
             Entity<T> entity = castEntity(values.get(id));
             GraphView<?> graph = (GraphView<?>) lazy(entity, context, repository);
             CommitAttempt.graphValueRead(graph);
-            return entity;
+            return usable(entity, repository);
         }).toList();
     }
 
@@ -401,6 +406,7 @@ public final class Graphs {
                 context.mutationContext() || CommitAttempt.currentReplayContext(repository) != null ? context.graphReadBoundary()
                         : handlerBoundary(context.readStateIndex()), Map.of());
         if (context.mutationContext()) { state.valueHistory(false); }
+        state.withoutLoaded(context.previewed());
         return withReadProof(context.trackGraph(state.root(), repository),
                              context.injectedAliasReadProof(entity.id().toString()));
     }
@@ -973,6 +979,8 @@ final class GraphState {
     private boolean applyResult;
     /** The Models that update, delete and apply changed in this view only; without a value for a deleted Model. */
     private Map<String, Entity<?>> localValues = Map.of();
+    /** What those Models were before their first change in this view; null if this view did not load that. */
+    private Map<String, Entity<?>> loadedValues = Map.of();
     private ModelBatchScope.Snapshot initialSnapshot;
     final Map<String, Entity<?>> knownModels;
     final List<ModelGraphEdge> edges;
@@ -1412,7 +1420,7 @@ final class GraphState {
         return List.copyOf(result.values());
     }
 
-    <T> Graph<T> replace(Entity<T> entity, boolean initiallyAbsent, UnaryOperator<Entity<?>> replay) {
+    <T> Graph<T> replace(Entity<T> entity, Entity<T> previous, UnaryOperator<Entity<?>> replay) {
         LinkedHashMap<String, Entity<?>> updated = new LinkedHashMap<>(navigation == null ? knownModels : navigation.staged);
         String modelId = entity.id().toString();
         updated.put(modelId, entity);
@@ -1423,27 +1431,46 @@ final class GraphState {
         // Keep that absence proof distinct from the snapshot used to resolve the commit.
         Long expectedStateIndex = entity instanceof ModelRoot<?> root ? root.stateIndex() : readStateIndex;
         GraphMutation addition = new GraphMutation(
-                modelId, entity.type(), expectedStateIndex, readStateIndex, initiallyAbsent, entity.get(), replay);
+                modelId, entity.type(), expectedStateIndex, readStateIndex, previous.isEmpty(), entity.get(), replay);
         changes.merge(modelId, addition, GraphMutation::then);
         return inheritSnapshot(GraphState.entity(entity, stateIndex(), repository, updated, historical,
                                                  exactBoundary || navigation != null, boundary(), changes))
-                .withLocalValue(entity).root();
+                .withLocalValue(entity, previous).root();
     }
 
-    <T> Graph<T> replaceUnstaged(Entity<T> entity, boolean fromApply) {
+    /** The previous entity is given for the result of apply(), and null for another replacement. */
+    <T> Graph<T> replaceUnstaged(Entity<T> entity, Entity<T> applied) {
         LinkedHashMap<String, Entity<?>> updated = new LinkedHashMap<>(navigation == null ? knownModels : navigation.staged);
         updated.put(entity.id().toString(), entity);
         GraphState result = inheritSnapshot(GraphState.entity(entity, stateIndex(), repository, updated, historical,
                                                               exactBoundary || navigation != null, boundary(), Map.of()));
-        if (fromApply) { result.withLocalValue(entity).applyResult = true; }
+        if (applied != null) { result.withLocalValue(entity, applied).applyResult = true; }
         return result.root();
     }
 
-    private GraphState withLocalValue(Entity<?> entity) {
+    private GraphState withLocalValue(Entity<?> entity, Entity<?> previous) {
         Map<String, Entity<?>> values = new LinkedHashMap<>(localValues);
         values.put(entity.id().toString(), entity);
         localValues = Collections.unmodifiableMap(values);
+        Map<String, Entity<?>> loaded = new LinkedHashMap<>(loadedValues);
+        if (!loaded.containsKey(entity.id().toString())) { loaded.put(entity.id().toString(), previous); }
+        loadedValues = Collections.unmodifiableMap(loaded);
         return this;
+    }
+
+    /** Marks values that were changed in the Graph or Model from which this view was made. */
+    GraphState withoutLoaded(Set<String> modelIds) {
+        if (!modelIds.isEmpty()) {
+            Map<String, Entity<?>> loaded = new LinkedHashMap<>();
+            modelIds.forEach(id -> loaded.put(id, null));
+            loadedValues = Collections.unmodifiableMap(loaded);
+        }
+        return this;
+    }
+
+    /** The revision behind a value of this view: the value itself, unless it was only changed in memory. */
+    Entity<?> loaded(NodeData data) {
+        return loadedValues.containsKey(data.id()) ? loadedValues.get(data.id()) : data.entity();
     }
 
     Map<String, Entity<?>> localValues() { return localValues; }
@@ -1451,6 +1478,7 @@ final class GraphState {
     private GraphState inheritSnapshot(GraphState derived) {
         derived.applyResult = applyResult;
         derived.localValues = localValues;
+        derived.loadedValues = loadedValues;
         return derived.valueHistory(navigation == null ? historicalValues : navigation.historicalValues)
                 .retainIdentity(identityRead)
                 .batchSnapshot(navigation == null ? initialSnapshot : navigation.stagedSnapshot);
@@ -3051,11 +3079,12 @@ final class GraphView<T> implements Graph<T> {
                     graphOperation.apply((Graph<T>) node.data().durable()))), aliasProof);
         }
         if (staged) { CommitAttempt.graphChangeRead(this); }
-        Entity<T> current = (Entity<T>) raw;
-        Entity<T> next = entityOperation.apply(current);
+        Entity<T> current = Graphs.usable((Entity<T>) raw, state.repository());
+        Entity<T> next = staged ? entityOperation.apply(current)
+                : inThisGraph(current, () -> entityOperation.apply(current));
         Graph<T> result = staged
-                ? state.replace(next, current.isEmpty(), entity -> entityOperation.apply((Entity<T>) entity))
-                : state.replaceUnstaged(next, true);
+                ? state.replace(next, current, entity -> entityOperation.apply((Entity<T>) entity))
+                : state.replaceUnstaged(next, current);
         return Graphs.withReadProof(Graphs.cast(context.decorate(result)), aliasProof);
     }
 
@@ -3068,7 +3097,7 @@ final class GraphView<T> implements Graph<T> {
         }
         Entity<?> entity = node.data().entity(node);
         Graph<T> result = entity == null ? Graphs.cast(node.data().durable().commit())
-                : state.replaceUnstaged(castEntity(entity).commit(), false);
+                : state.replaceUnstaged(castEntity(entity).commit(), null);
         return Graphs.cast(context.decorate(result));
     }
 
@@ -3091,6 +3120,11 @@ final class GraphView<T> implements Graph<T> {
             entity.assertLegal(update);
         }
         return this;
+    }
+
+    private <R> R inThisGraph(Entity<?> entity, Supplier<R> operation) {
+        return entity.root() instanceof ModelRoot
+                ? ModelPreview.withGraph(state.repository(), state.localValues(), operation) : operation.get();
     }
 
     /** Whether this is a Model of the current application, in the namespace to which that application commits. */
@@ -3125,7 +3159,7 @@ final class GraphView<T> implements Graph<T> {
         } else {
             result = state.replaceUnstaged(metadata == null
                                                    ? entity.assertAndApply(update)
-                                                   : entity.assertAndApply(update, metadata), false);
+                                                   : entity.assertAndApply(update, metadata), null);
         }
         return Graphs.cast(context.decorate(result));
     }

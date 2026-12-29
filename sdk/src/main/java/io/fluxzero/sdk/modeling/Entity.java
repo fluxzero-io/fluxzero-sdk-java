@@ -781,6 +781,10 @@ public interface Entity<T> {
     /**
      * Verifies that the provided update is legal given the current state of the aggregate. If so, the entity is
      * returned; otherwise, it throws an appropriate exception.
+     * <p>
+     * For an independent {@link Model} this only runs rules on the value of this entity. Rules that have a Model as
+     * parameter are normally skipped without an error. Use {@link io.fluxzero.sdk.Fluxzero#assertLegal(Object)} to check
+     * what a commit would check.
      *
      * @param update the update to be validated for compliance with the required rules
      * @param <E>    the type of exception expected if the update is not legal

@@ -2402,6 +2402,12 @@ public final class ModelReducer {
             throw new UnsupportedOperationException("Cascading validation requires Model reads");
         }
 
+        /** Loads the Models at the boundary of an active evaluation, where the supplied values replace stored ones. */
+        default CommitAttempt resolveModels(MutationPlan.Resolution resolution, long boundary,
+                                            Map<String, Object> values) {
+            throw new UnsupportedOperationException("Applying an update in memory requires Model reads");
+        }
+
         ResolvedSubstep resolve(
                 DeserializingMessage message,
                 Long readStateIndex,

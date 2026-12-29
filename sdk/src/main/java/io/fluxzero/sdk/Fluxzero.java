@@ -599,7 +599,8 @@ public interface Fluxzero extends AutoCloseable {
      * and of parents that an apply exempts with
      * {@link io.fluxzero.sdk.persisting.eventsourcing.Apply#ancestorValidation()}. In the other direction, a model
      * that an apply returns in a collection or as a dynamically typed value without having read it is not looked up:
-     * if it exists already, only the commit fails, with a conflict.
+     * if it exists already, only the commit fails, with a conflict. An {@link io.fluxzero.sdk.modeling.Alias alias}
+     * that belongs to another model is not detected either: only the commit refuses it.
      * <p>
      * A check inside an active model operation sees the staged changes of that operation and leaves them as they are.
      * It does not check parent constraints, deadlines, or the rules of models that a deletion would also delete.
