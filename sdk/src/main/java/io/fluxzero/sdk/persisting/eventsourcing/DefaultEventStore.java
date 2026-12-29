@@ -26,6 +26,7 @@ import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.common.serialization.UnknownTypeStrategy;
 import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.modeling.ApplyReads;
+import io.fluxzero.sdk.modeling.CommitAttempt;
 import io.fluxzero.sdk.modeling.EventPublicationStrategy;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
@@ -79,6 +80,7 @@ public class DefaultEventStore extends AbstractNamespaced<EventStore> implements
 
     @Override
     public CompletableFuture<Void> storeEvents(Object aggregateId, List<?> events, EventPublicationStrategy strategy) {
+        CommitAttempt.beforeEffect();
         CompletableFuture<Void> result;
         List<DeserializingMessage> messages = new ArrayList<>(events.size());
         try {
@@ -131,6 +133,7 @@ public class DefaultEventStore extends AbstractNamespaced<EventStore> implements
                         localHandlerRegistry.handle(LocalHandlerRegistry.markStored(message))
                                 .ifPresent(f -> f.getNow(null));
                     } catch (Throwable e) {
+                        CommitAttempt.stopIfRepeated(e);
                         log.error("Failed to locally handle event {}. Continuing..",
                                   message.getPayloadClass().getSimpleName(), ObjectUtils.unwrapException(e));
                     }

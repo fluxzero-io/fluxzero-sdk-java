@@ -194,12 +194,25 @@ public final class CommitAttempt {
     int preparationRetries() { return preparationRetries; }
     void preparationRetries(int count) { preparationRetries = count; }
 
+    /** Internal signal: nothing was stored, and the evaluation on this thread has to be repeated. */
+    private abstract static class RepeatSignal extends RuntimeException {
+        /** An evaluation that sends something can also get the signal of another commit, from the handler of that. */
+        private final transient CommitAttempt evaluation = activeEvaluation();
+
+        RepeatSignal(String message, boolean stackTrace) { super(message, null, stackTrace, stackTrace); }
+    }
+
+    private static CommitAttempt activeEvaluation() {
+        CommitAttempt context = graphInvocation.get();
+        return context == null ? null : context.graphReadOwner;
+    }
+
     /** Internal signal: no commit was submitted, but a Model used during evaluation has changed. */
-    public static final class ReadBoundaryConflict extends RuntimeException {
+    public static final class ReadBoundaryConflict extends RepeatSignal {
         private final ModelCommitConflict conflict;
 
         public ReadBoundaryConflict(String modelId, long stateIndex) {
-            super("Model identity '%s' changed before its transaction snapshot was established".formatted(modelId));
+            super("Model identity '%s' changed before its transaction snapshot was established".formatted(modelId), true);
             conflict = new ModelCommitConflict(modelId, stateIndex, -1L);
         }
 
@@ -885,25 +898,17 @@ public final class CommitAttempt {
                 ? null : updates;
     }
 
-    private volatile boolean startedCommits;
-    private volatile boolean hasSideEffects;
-
-    /** Whether a rule or interceptor stored Models separately. Such a commit would seem to be one that was missed. */
-    boolean startedCommits() { return startedCommits; }
-
-    /** Whether evaluating this update again would repeat something that a rule or interceptor stored or sent. */
-    boolean hasSideEffects() { return hasSideEffects; }
-
-    static void noteCommit() {
+    /**
+     * Must be called before the current thread stores or sends anything by itself, because an evaluation that is
+     * repeated would do that again. If the thread is evaluating an update, this stops that evaluation unless its state
+     * is the current one and all earlier commits of its segment had ended when it started. It is then repeated.
+     */
+    public static void beforeEffect() {
         CommitAttempt context = graphInvocation.get();
-        if (context != null && context.graphReadOwner != null) { context.graphReadOwner.startedCommits = true; }
-        noteSideEffect();
-    }
-
-    /** Tells the active evaluation, if any, that the current thread stores or sends something separately. */
-    public static void noteSideEffect() {
-        CommitAttempt context = graphInvocation.get();
-        if (context != null && context.graphReadOwner != null) { context.graphReadOwner.hasSideEffects = true; }
+        if (context != null && context.graphReadOwner != null && context.graphReadOwner.readResolver != null) {
+            ModelBatchScope.beforeEffect();
+            context.graphReadOwner.readResolver.confirmState();
+        }
     }
 
     /**
@@ -969,13 +974,32 @@ public final class CommitAttempt {
     }
 
     /**
-     * Internal signal: an update started another one while the evaluation reads at the boundary of a cached Model. The
-     * other Model may have changed since, so the evaluation is repeated at the current boundary of the storage.
+     * Must be called if a local handler failed and the caller would only log that. If the handler could not store
+     * something because the evaluation that it is a part of has to be repeated, nothing failed: this then stops that
+     * evaluation.
      */
-    static final class StaleNestedUpdate extends RuntimeException {
-        StaleNestedUpdate() {
-            super("A nested Model update requires a current read boundary", null, false, false);
+    @lombok.SneakyThrows
+    public static void stopIfRepeated(Throwable failure) {
+        Throwable signal = repeatSignal(failure);
+        if (signal != null) { throw signal; }
+    }
+
+    /** Whether this only tells that the current evaluation is repeated, possibly wrapped by what it passed through. */
+    public static boolean isRepeated(Throwable failure) { return repeatSignal(failure) != null; }
+
+    private static Throwable repeatSignal(Throwable failure) {
+        CommitAttempt evaluation = activeEvaluation();
+        if (evaluation == null) { return null; }
+        // The limit guards against causes that refer to each other.
+        for (int depth = 0; failure != null && depth < 20; depth++, failure = failure.getCause()) {
+            if (failure instanceof RepeatSignal signal && signal.evaluation == evaluation) { return failure; }
         }
+        return null;
+    }
+
+    /** Internal signal: the evaluation may have missed a commit, so it is repeated on the current state. */
+    static final class StaleState extends RepeatSignal {
+        StaleState() { super("Something was committed after the state on which an update is evaluated", false); }
     }
 
     /** A changed Graph was loaded at another revision of its Model than the one on which the commit is based. */

@@ -25,7 +25,9 @@ import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import io.fluxzero.sdk.tracking.ConsumerHandlingMode;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
+import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
+import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import jakarta.annotation.Nullable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -38,6 +40,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
@@ -46,6 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /**
  * Messages that arrive in one batch have the same results as messages that each arrive once the previous one is stored:
  * for every sequence of three steps that change or read a parent and its child, in every way that an application can.
+ * Some of them have a rule that stores or publishes something itself, which has to happen once as well.
  */
 class ModelBatchMatrixTest {
     private static final Map<String, Function<String, Object>> STEPS = new LinkedHashMap<>();
@@ -67,6 +72,14 @@ class ModelBatchMatrixTest {
         STEPS.put("HANDLER_DELETE_GRAPH", id -> new InHandler(id, "delete"));
         STEPS.put("HANDLER_STAGE", id -> new InHandler(id, "stage"));
         STEPS.put("READ", id -> new InHandler(id, "read"));
+        STEPS.put("ADD_LOGGED", AddLogged::new);
+        STEPS.put("PUT_PART_LOGGED", PutPartLogged::new);
+        STEPS.put("PUT_PART_IF_LOGGED", PutPartIfLogged::new);
+        STEPS.put("PUT_PART_PUBLISHED", PutPartPublished::new);
+        STEPS.put("ADD_IF_NOT_FULL_LOGGED", AddIfNotFullLogged::new);
+        STEPS.put("PUT_PART_PUBLISHED_AND_LOGGED", PutPartPublishedAndLogged::new);
+        STEPS.put("PUT_PART_NOTED", PutPartNoted::new);
+        STEPS.put("HANDLER_PUBLISH_NOTE", PublishNote::new);
     }
 
     private record Scenario(String id, List<String> steps) {
@@ -79,9 +92,9 @@ class ModelBatchMatrixTest {
 
     /**
      * Every combination of a policy and a mode gets its own part of the sequences, in which all pairs of successive steps
-     * occur. With 1 instead of 10, each of them gets all sequences.
+     * occur. With 1 instead of 24, each of them gets all sequences.
      */
-    private static final int PARTS = 10;
+    private static final int PARTS = 24;
     private static final List<Scenario> SCENARIOS = scenarios();
 
     private static List<Scenario> scenarios() {
@@ -116,14 +129,24 @@ class ModelBatchMatrixTest {
     /** Returns the results of the steps of every scenario, followed by what is stored in the end. */
     private static List<List<Object>> run(List<Scenario> scenarios, ModelCommitPolicy policy, ConsumerHandlingMode mode, boolean together) {
         List<List<Object>> results = new ArrayList<>();
+        Map<String, List<Integer>> published = new ConcurrentHashMap<>();
         TestFixture.createAsync(DefaultFluxzero.builder().configureDefaultConsumer(
                         MessageType.COMMAND, consumer -> consumer.toBuilder().handlingMode(mode).build()), new RemoteStorage())
                 .ignoringErrors()
                 .withProperty(ModelCommitPolicy.PROPERTY, policy.name())
                 .withProperty(ConsumerConfiguration.UNCONFIGURED_HANDLER_CONSUMER_MODE_PROPERTY,
                               ConsumerConfiguration.DEFAULT_APP_CONSUMER_MODE)
+                .registerHandlers(new Object() {
+                    @LocalHandler
+                    @HandleEvent
+                    void handle(Published event) {
+                        published.computeIfAbsent(event.boxId(), id -> new CopyOnWriteArrayList<>()).add(event.number());
+                    }
+                })
                 .registerHandlers(new Handler(), CreateBox.class, AddToBox.class, CloseBox.class, DeleteBox.class, TakeName.class,
-                                  CountParts.class, PutPart.class, MovePart.class, DeletePart.class, CopyToPart.class, ChangeBoth.class)
+                                  CountParts.class, PutPart.class, MovePart.class, DeletePart.class, CopyToPart.class, ChangeBoth.class,
+                                  AddLogged.class, PutPartLogged.class, PutPartIfLogged.class, PutPartPublished.class,
+                                  AddIfNotFullLogged.class, PutPartPublishedAndLogged.class, PutPartNoted.class)
                 .whenExecuting(fc -> {
                     send(List.of(new CreateBox("taken"), new CreateBox("other"))).forEach(CompletableFuture::join);
                     send(List.of(new TakeName("taken"))).forEach(CompletableFuture::join);
@@ -150,6 +173,8 @@ class ModelBatchMatrixTest {
                         outcomes.subList(3 * i, 3 * i + 3).forEach(outcome -> result.add(outcome.join()));
                         result.add(describe(Fluxzero.loadCurrentGraph(id, Box.class)));
                         result.add(String.valueOf(Fluxzero.loadCurrentGraph(id + "part", Part.class).get()));
+                        result.add(String.valueOf(Fluxzero.loadModel(id + "log", Log.class).get()));
+                        result.add(published.getOrDefault(id, List.of()));
                         results.add(result);
                     }
                 })
@@ -204,7 +229,21 @@ class ModelBatchMatrixTest {
 
     @Model record Part(@EntityId String partId, @Parent(Box.class) String boxId, int number) {}
 
+    @Model record Log(@EntityId String logId, List<String> lines) {}
+
     interface PartChange {}
+
+    record AddLine(String logId, String line) {
+        @Apply Log apply(@Nullable Log log) {
+            return new Log(logId, log == null ? List.of(line) : Stream.concat(log.lines().stream(), Stream.of(line)).toList());
+        }
+    }
+    record Published(String boxId, int number) {}
+
+    private static int number(String boxId) {
+        Box box = Fluxzero.loadModel(boxId, Box.class).get();
+        return box == null ? -100 : box.number();
+    }
 
     record CreateBox(@RoutingKey String boxId) { @Apply Box apply() { return new Box(boxId, 1, null); } }
     record AddToBox(@RoutingKey String boxId) { @Apply Box apply(@Nullable Box box) { return box == null ? new Box(boxId, 100, null) : box.with(box.number() + 10); } }
@@ -239,9 +278,77 @@ class ModelBatchMatrixTest {
         public String partId() { return boxId + "part"; }
     }
 
+    /** Its rule stores a line before it decides. */
+    record AddLogged(@RoutingKey String boxId) {
+        @AssertLegal void check(@Nullable Box box) {
+            Fluxzero.assertAndApply(new AddLine(boxId + "log", "add to " + (box == null ? null : box.number())));
+            if (box != null && box.number() > 100) { throw new IllegalCommandException("Box is full"); }
+        }
+        @Apply Box apply(Box box) { return box.with(box.number() + 3); }
+    }
+    /** Its rule stores a line before it reads the box. */
+    record PutPartLogged(@RoutingKey String boxId) {
+        @AssertLegal void check() {
+            Fluxzero.assertAndApply(new AddLine(boxId + "log", "put"));
+            if (number(boxId) < 0) { throw new IllegalCommandException("No open box"); }
+        }
+        @Apply Part apply(@Nullable Part part) { return new Part(partId(), boxId, number(boxId)); }
+        public String partId() { return boxId + "part"; }
+    }
+    record PutPartIfLogged(@RoutingKey String boxId) {
+        @AssertLegal void check() { if (lines() == 0) { throw new IllegalCommandException("Nothing logged"); } }
+        @Apply Part apply(@Nullable Part part) { return new Part(partId(), boxId, 5000 + lines()); }
+        public String partId() { return boxId + "part"; }
+        private int lines() {
+            Log log = Fluxzero.loadModel(boxId + "log", Log.class).get();
+            return log == null ? 0 : log.lines().size();
+        }
+    }
+    record PutPartPublished(@RoutingKey String boxId) {
+        @AssertLegal void check() { Fluxzero.publishEvent(new Published(boxId, number(boxId))); }
+        @Apply Part apply(@Nullable Part part) { return new Part(partId(), boxId, part == null ? 7 : part.number() + 7); }
+        public String partId() { return boxId + "part"; }
+    }
+
+    /** Its rule only stores a line if it accepts the command. */
+    record AddIfNotFullLogged(@RoutingKey String boxId) {
+        @AssertLegal void check(@Nullable Box box) {
+            if (box == null || box.number() > 10) { throw new IllegalCommandException("No box with room"); }
+            Fluxzero.assertAndApply(new AddLine(boxId + "log", "room in " + box.number()));
+        }
+        @Apply Box apply(Box box) { return box.with(box.number() + 5); }
+    }
+    /** Its rule only reads the box after it has published something. */
+    record PutPartPublishedAndLogged(@RoutingKey String boxId) {
+        @AssertLegal void check() {
+            Fluxzero.publishEvent(new Published(boxId, 0));
+            Fluxzero.assertAndApply(new AddLine(boxId + "log", "box has " + number(boxId)));
+        }
+        @Apply Part apply(@Nullable Part part) { return new Part(partId(), boxId, part == null ? 9 : part.number() + 9); }
+        public String partId() { return boxId + "part"; }
+    }
+
+    /** Its rule stores a document. */
+    record PutPartNoted(@RoutingKey String boxId) {
+        @AssertLegal void check() {
+            Fluxzero.index(new Note(number(boxId)), boxId, "notes").join();
+        }
+        @Apply Part apply(@Nullable Part part) { return new Part(partId(), boxId, part == null ? 11 : part.number() + 11); }
+        public String partId() { return boxId + "part"; }
+    }
+    record Note(int number) {}
+
     record InHandler(@RoutingKey String boxId, String action) {}
+    record PublishNote(@RoutingKey String boxId) {}
 
     static class Handler {
+        /** Uses no Model at all. */
+        @HandleCommand
+        void handle(PublishNote command) {
+            int number = Fluxzero.<Note>getDocument(command.boxId(), "notes").map(Note::number).orElse(-200);
+            Fluxzero.publishEvent(new Published(command.boxId(), number));
+        }
+
         @HandleCommand
         Object handle(InHandler command) {
             Graph<Box> box = Fluxzero.loadModel(command.boxId(), Box.class);

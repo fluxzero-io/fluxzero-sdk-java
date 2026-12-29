@@ -133,6 +133,19 @@ class ModelCreateWithoutReadTest {
         assertNull(item(app, "never-there"));
     }
 
+    /** Whether the Model really does not exist is settled before a rule stores something, which then happens once. */
+    @Test
+    void aRuleStoresNothingBeforeItIsKnownThatTheModelExists() throws Exception {
+        start();
+        commit(app, new CreateItem("count", 0));
+        commit(otherInstance, new CreateItem("taken", 1));
+        client.awaitTrackersAtHead();
+        assertThrows(RuntimeException.class, () -> commit(app, new CreateCountedItem("taken", "count")));
+        assertEquals(new Item("count", 1), item(app, "count"));
+        commit(app, new CreateCountedItem("free", "count"));
+        assertEquals(new Item("count", 2), item(app, "count"));
+    }
+
     private static Item item(Fluxzero application, String itemId) {
         return application.apply(fc -> Fluxzero.loadModel(itemId, Item.class).get());
     }
@@ -269,6 +282,18 @@ class ModelCreateWithoutReadTest {
 
     record CreateItem(String itemId, int value) {
         @Apply Item apply() { return new Item(itemId, value); }
+    }
+
+    record RaiseItem(String itemId) {
+        @Apply Item apply(Item item) { return new Item(itemId, item.value() + 1); }
+    }
+
+    record CreateCountedItem(String itemId, String countId) {
+        @AssertLegal void check() {
+            Fluxzero.assertAndApply(new RaiseItem(countId));
+            Fluxzero.loadModel("absent", Item.class).get();
+        }
+        @Apply Item create() { return new Item(itemId, 1); }
     }
 
     record CreateGroup(String groupId) {

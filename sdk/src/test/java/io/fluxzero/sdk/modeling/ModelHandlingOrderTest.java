@@ -20,8 +20,16 @@ import io.fluxzero.common.api.HasMetadata;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.api.modeling.CommitModels;
+import io.fluxzero.common.api.modeling.GetModelEventsResult;
+import io.fluxzero.common.api.modeling.TrackModelUpdates;
+import io.fluxzero.common.api.modeling.ModelConflictPolicy;
+import io.fluxzero.common.api.modeling.ModelDeletionCascade;
+import io.fluxzero.common.api.search.bulkupdate.DeleteDocument;
+import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
+import io.fluxzero.sdk.configuration.FluxzeroBuilder;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
@@ -33,30 +41,44 @@ import io.fluxzero.sdk.tracking.ConsumerHandlingMode;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
+import io.fluxzero.sdk.tracking.handling.HandleQuery;
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
+import io.fluxzero.sdk.tracking.handling.Request;
 import jakarta.annotation.Nullable;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -76,9 +98,14 @@ class ModelHandlingOrderTest {
     }
 
     private static TestFixture fixture(ModelCommitPolicy policy, ConsumerHandlingMode mode, boolean awaitOutgoingWrites) {
-        return TestFixture.createAsync(DefaultFluxzero.builder().configureDefaultConsumer(MessageType.COMMAND,
+        return fixture(policy, mode, awaitOutgoingWrites, new RemoteStorage(), DefaultFluxzero.builder());
+    }
+
+    private static TestFixture fixture(ModelCommitPolicy policy, ConsumerHandlingMode mode, boolean awaitOutgoingWrites,
+                                       RemoteStorage storage, FluxzeroBuilder builder) {
+        return TestFixture.createAsync(builder.configureDefaultConsumer(MessageType.COMMAND,
                         consumer -> consumer.toBuilder().handlingMode(mode).awaitOutgoingWrites(awaitOutgoingWrites).build()),
-                                       new RemoteStorage())
+                                       storage)
                 .withProperty(ModelCommitPolicy.PROPERTY, policy.name())
                 .withProperty(ConsumerConfiguration.UNCONFIGURED_HANDLER_CONSUMER_MODE_PROPERTY,
                               ConsumerConfiguration.DEFAULT_APP_CONSUMER_MODE)
@@ -90,6 +117,20 @@ class ModelHandlingOrderTest {
 
     /** Answers a commit after a moment, as a Runtime does, so that later commands are handled before that. */
     private static class RemoteStorage extends LocalClient {
+        /** Completes when the events of a Model were read. */
+        private volatile CompletableFuture<Void> eventsRead = new CompletableFuture<>();
+        /** Called before a commit is stored. The result of that commit is announced after what this returns. */
+        private volatile Function<CommitModels, CompletableFuture<Void>> onCommit =
+                commit -> CompletableFuture.completedFuture(null);
+        /** Called when an evaluation asks whether it missed a commit. */
+        private volatile Runnable onMissedCommitCheck = () -> {};
+        /** Called before anything is read that is identified by this text. */
+        private volatile Consumer<String> onRead = request -> {};
+        /** Called once a commit is stored, before its result is announced. */
+        private volatile Runnable onStored = () -> {};
+        /** Announces the results of commits. */
+        private volatile Executor announcer = Runnable::run;
+
         RemoteStorage() { super(null); }
 
         @Override
@@ -98,11 +139,19 @@ class ModelHandlingOrderTest {
             return (EventStoreClient) Proxy.newProxyInstance(
                     getClass().getClassLoader(), new Class<?>[]{EventStoreClient.class}, (proxy, method, arguments) -> {
                         if (arguments != null && arguments[0] instanceof CommitModels commit) {
-                            return CompletableFuture.supplyAsync(() -> storage.commitModels(commit), LATER)
-                                    .thenCompose(Function.identity());
+                            return CompletableFuture.supplyAsync(() -> {
+                                CompletableFuture<Void> announced = onCommit.apply(commit);
+                                return storage.commitModels(commit).whenComplete((result, failure) -> onStored.run()).thenCombineAsync(announced, (result, ignored) -> result, announcer);
+                            }, LATER).thenCompose(Function.identity());
                         }
+                        if (arguments != null && arguments[0] instanceof TrackModelUpdates updates && updates.getMaxWaitMillis() == 0) {
+                            onMissedCommitCheck.run();
+                        }
+                        onRead.accept(Arrays.toString(arguments));
                         try {
-                            return method.invoke(storage, arguments);
+                            Object result = method.invoke(storage, arguments);
+                            if (result instanceof GetModelEventsResult) { eventsRead.complete(null); }
+                            return result;
                         } catch (InvocationTargetException e) {
                             throw e.getCause();
                         }
@@ -262,6 +311,420 @@ class ModelHandlingOrderTest {
                 .whenExecuting(fc -> sendTogether(new Append("other", "a"), new AppendAfter("log", "b")))
                 .expectNoErrors()
                 .expectThat(fc -> assertEquals(List.of("b"), Fluxzero.loadModel("log", Log.class).get().lines()));
+    }
+
+    /**
+     * On a worker, a command can read its Model before the handler of the previous message has returned. Meanwhile,
+     * another application or a command with another routing key changes that Model.
+     */
+    @ParameterizedTest @MethodSource("changesBeforeTheirTurn")
+    void aCommandSeesWhatChangesBeforeItsTurn(boolean ownChange, Object earlier, Object change, Object command, int number) {
+        RemoteStorage storage = new RemoteStorage();
+        Fluxzero other = DefaultFluxzero.builder().disableShutdownHook().build(storage);
+        CompletableFuture<Void> stored = new CompletableFuture<>();
+        fixture(ModelCommitPolicy.SYNC_AFTER_HANDLER, ConsumerHandlingMode.ASYNC, true, storage, DefaultFluxzero.builder()
+                .addPropertySource(new SimplePropertySource(Map.of("fluxzero.model.aliasTargets", "true"))))
+                .registerHandlers(Raise.class, RaiseWithoutRetry.class, RaiseFrom.class, Install.class, RaiseByCode.class,
+                                  RaiseByCodeWithoutRetry.class, RaiseReported.class, RaiseRecorded.class,
+                                  RaiseReportedWithoutRetry.class, new Object() {
+                    @HandleCommand
+                    void handle(WithoutHandler command) {
+                        if (command.logId().equals("other")) { storage.eventsRead.join(); }
+                        else if (ownChange) { stored.join(); }
+                        else {
+                            storage.eventsRead.join();
+                            CompletableFuture.runAsync(() -> other.execute(fc -> Fluxzero.assertAndApply(change))).join();
+                        }
+                    }
+
+                    @HandleEvent
+                    void handle(Object event) { if (event.equals(change)) { stored.complete(null); } }
+                })
+                .givenCommands(earlier)
+                .given(fc -> Effect.prepare("found1"))
+                .given(fc -> storage.eventsRead = new CompletableFuture<>())
+                .whenExecuting(fc -> {
+                    if (ownChange) { sendTogether(new WithoutHandler("other"), change, new WithoutHandler("key"), command); }
+                    else { sendTogether(new WithoutHandler("key"), command); }
+                })
+                .expectNoErrors()
+                .expectNoEventsLike("Raised from 1")
+                .expectNoEventsLike("found1")
+                .expectNoMetricsLike("found1")
+                .expectThat(fc -> Effect.assertNone("found1"))
+                .expectThat(fc -> assertEquals(number, Fluxzero.loadModel("meter", Meter.class).get().number()));
+    }
+
+    static Stream<Arguments> changesBeforeTheirTurn() {
+        Raise first = new Raise("first", "meter"), raise = new Raise("other", "meter");
+        Install installed = new Install("other", "meter", "code", 5);
+        List<Arguments> changes = Stream.of(false, true).flatMap(ownChange -> Stream.of(
+                Arguments.of(ownChange, first, raise, new Raise("key", "meter"), 3),
+                Arguments.of(ownChange, first, raise, new RaiseWithoutRetry("key", "meter"), 3),
+                Arguments.of(ownChange, first, raise, new RaiseFrom("key", "meter", 2), 3),
+                Arguments.of(ownChange, first, raise, new RaiseReported("key", "meter", 2), 3),
+                Arguments.of(ownChange, first, raise, new RaiseReportedWithoutRetry("key", "meter"), 3),
+                Arguments.of(ownChange, new Install("other", "spare", "none", 1), installed, new RaiseByCode("key", "code"), 6),
+                Arguments.of(ownChange, new Install("other", "meter", "code", 1), installed,
+                             new RaiseByCodeWithoutRetry("key", "code"), 6))).toList();
+        return Stream.concat(changes.stream(), Arrays.stream(Effect.values()).map(
+                effect -> Arguments.of(false, first, raise, new RaiseRecorded("key", "meter", 2, effect), 3)));
+    }
+
+    /** The second command reads what the first one has not stored yet, so its rule sends nothing before that. */
+    @ParameterizedTest @EnumSource(ConsumerHandlingMode.class)
+    void aRuleSendsNothingMoreAfterAnotherApplicationChangedItsModel(ConsumerHandlingMode mode) {
+        RemoteStorage storage = new RemoteStorage();
+        Fluxzero other = DefaultFluxzero.builder().disableShutdownHook().build(storage);
+        AtomicInteger sent = new AtomicInteger();
+        fixture(ModelCommitPolicy.SYNC_AFTER_BATCH, mode, true, storage, DefaultFluxzero.builder())
+                .registerHandlers(Raise.class, PutRegion.class, RaiseByRegion.class, new Object() {
+                    @HandleCommand
+                    void handle(WithoutHandler command) {
+                        if (mode == ConsumerHandlingMode.ASYNC) { storage.eventsRead.join(); }
+                        CompletableFuture.runAsync(() -> other.execute(
+                                fc -> Fluxzero.assertAndApply(new Raise("other", "meter")))).join();
+                    }
+
+                    @HandleEvent
+                    void handle(String event) { sent.incrementAndGet(); }
+                })
+                .givenCommands(new Raise("key", "meter"))
+                .given(fc -> storage.eventsRead = new CompletableFuture<>())
+                .whenExecuting(fc -> sendTogether(new WithoutHandler("north"), new PutRegion("north", 3),
+                                                  new RaiseByRegion("north", "meter")))
+                .expectNoErrors()
+                .expectThat(fc -> assertEquals(5, Fluxzero.loadModel("meter", Meter.class).get().number()))
+                .expectThat(fc -> assertEquals(1, sent.get()));
+    }
+
+    /**
+     * Another application changes the Meter, after which the rule stores and sends something itself for the first time.
+     * The Region that the command before it has not stored yet, is only known then. One thread announces all results.
+     */
+    @ParameterizedTest @MethodSource("policiesAndModes")
+    void aRuleFirstStoresSomethingWhenItsCommitIsRetried(ModelCommitPolicy policy, ConsumerHandlingMode mode) {
+        RemoteStorage storage = new RemoteStorage();
+        Fluxzero other = DefaultFluxzero.builder().disableShutdownHook().build(storage);
+        ExecutorService announcer = Executors.newSingleThreadExecutor();
+        AtomicInteger published = new AtomicInteger();
+        RaiseInRegion.retried = new CompletableFuture<>();
+        // With any other policy, the second command is only handled after the first one is stored.
+        CompletableFuture<Void> regionAnnounced = policy == ModelCommitPolicy.ASYNC_AFTER_BATCH
+                || policy == ModelCommitPolicy.ASYNC_AFTER_HANDLER_AWAIT_AFTER_BATCH
+                ? RaiseInRegion.retried : CompletableFuture.completedFuture(null);
+        AtomicBoolean changed = new AtomicBoolean();
+        try {
+            fixture(policy, mode, true, storage, DefaultFluxzero.builder())
+                    .registerHandlers(Raise.class, PutRegion.class, RaiseInRegion.class, new Object() {
+                        @HandleEvent
+                        void handle(String event) { published.incrementAndGet(); }
+                    })
+                    .givenCommands(new Raise("key", "meter"))
+                    .whenExecuting(fc -> {
+                        storage.onCommit = commit -> {
+                            String modelId = commit.getSubsteps().getFirst().getTargets().getFirst().getModelId();
+                            if (modelId.equals("meter") && changed.compareAndSet(false, true)) {
+                                CompletableFuture.runAsync(() -> other.execute(
+                                        o -> Fluxzero.assertAndApply(new Raise("other", "meter")))).join();
+                            }
+                            return modelId.equals("north") ? regionAnnounced : CompletableFuture.completedFuture(null);
+                        };
+                        storage.announcer = announcer;
+                        sendTogether(new PutRegion("north", 3), new RaiseInRegion("north", "meter"));
+                    })
+                    .expectNoErrors()
+                    .expectThat(fc -> assertEquals(3, Fluxzero.loadModel("meter", Meter.class).get().number()))
+                    .expectThat(fc -> assertEquals(1, Fluxzero.loadModel("count", Meter.class).get().number()))
+                    .expectThat(fc -> assertEquals(1, published.get()));
+        } finally {
+            other.close();
+            announcer.shutdownNow();
+        }
+    }
+
+    /** The rule waits for the first command while its own is handled, so that the change is stored with that. */
+    @ParameterizedTest @MethodSource("policiesAndModes")
+    void aRuleChangesAnAggregateAfterAnEarlierCommand(ModelCommitPolicy policy, ConsumerHandlingMode mode) {
+        fixture(policy, mode).registerHandlers(AppendCounted.class)
+                .whenExecuting(fc -> sendTogether(new Append("log", "a"), new AppendCounted("log", "count")))
+                .expectNoErrors()
+                .expectThat(fc -> assertEquals(1, Fluxzero.loadAggregate("count", Count.class).get().number()));
+    }
+
+    /**
+     * The document store wraps the signal that the rule has to wait. The commit that it waits for ends while the
+     * evaluation finds out what it missed, so that this repeats itself. It no longer depends on that commit after that.
+     */
+    @ParameterizedTest @EnumSource(ConsumerHandlingMode.class)
+    void aRuleSendsOnceIfTheEarlierCommandEndsMeanwhile(ConsumerHandlingMode mode) {
+        RemoteStorage storage = new RemoteStorage();
+        CompletableFuture<Void> stored = new CompletableFuture<>(), announced = new CompletableFuture<>();
+        AtomicInteger sent = new AtomicInteger();
+        AppendNoted.earlierStored = stored;
+        fixture(ModelCommitPolicy.ASYNC_AFTER_HANDLER_AWAIT_AFTER_BATCH, mode, true, storage, DefaultFluxzero.builder())
+                .registerHandlers(AppendNoted.class, new Object() {
+                    @LocalHandler
+                    @HandleEvent
+                    void handle(String event) { sent.incrementAndGet(); }
+                })
+                .givenCommands(new Create("log"))
+                .whenExecuting(fc -> {
+                    storage.onCommit = commit -> {
+                        stored.complete(null);
+                        return announced;
+                    };
+                    storage.onMissedCommitCheck = () -> announced.complete(null);
+                    sendTogether(new Append("log", "a"), new AppendNoted("log"));
+                })
+                .expectNoErrors()
+                .expectThat(fc -> assertEquals(1, sent.get()));
+    }
+
+    /**
+     * The commit of the ordinary handler is stored before the last command reads ahead, and announced after that. The
+     * commands with another key, which are stored in order after the batch, do not hide that it had not ended.
+     */
+    @Test
+    void aRuleSendsOnceAfterAnOrdinaryHandlerWithTheSameKey() {
+        RemoteStorage storage = new RemoteStorage();
+        CompletableFuture<Void> handled = new CompletableFuture<>(), othersEvaluated = new CompletableFuture<>();
+        CompletableFuture<Void> stored = new CompletableFuture<>();
+        AtomicInteger sent = new AtomicInteger();
+        CreateAfter.handled = handled;
+        CreateAfter.lastEvaluated = othersEvaluated;
+        fixture(ModelCommitPolicy.SYNC_AFTER_BATCH, ConsumerHandlingMode.ASYNC, true, storage, DefaultFluxzero.builder())
+                .registerHandlers(Raise.class, CreateAfter.class, CountLinesInMeter.class, new Object() {
+                    @HandleCommand
+                    void handle(CopyInHandler command) {
+                        Fluxzero.assertAndApply(new Append(command.logId(), "from handler"));
+                        handled.complete(null);
+                        othersEvaluated.join();
+                    }
+
+                    @LocalHandler
+                    @HandleEvent
+                    void handle(String event) { sent.incrementAndGet(); }
+                })
+                .givenCommands(new Create("log"), new Raise("log", "meter"))
+                .given(fc -> storage.eventsRead = new CompletableFuture<>())
+                .whenExecuting(fc -> {
+                    AtomicBoolean firstCommit = new AtomicBoolean(true), firstRead = new AtomicBoolean(true);
+                    storage.onCommit = commit -> firstCommit.getAndSet(false)
+                            ? storage.eventsRead : CompletableFuture.completedFuture(null);
+                    storage.onStored = () -> stored.complete(null);
+                    storage.onRead = request -> {
+                        if (request.contains("meter") && firstRead.getAndSet(false)) { stored.join(); }
+                    };
+                    sendTogether(new CopyInHandler("log"), new CreateAfter("other", "first", false),
+                                 new CreateAfter("other", "last", true), new CountLinesInMeter("log", "meter"));
+                })
+                .expectNoErrors()
+                .expectThat(fc -> assertEquals(1, sent.get()));
+    }
+
+    /** That the handler of the event lost a race with another application does not repeat the rule that sent the event. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aRuleIsNotRepeatedIfALocalHandlerCannotStore(boolean wrapped) {
+        RemoteStorage storage = new RemoteStorage();
+        Fluxzero other = DefaultFluxzero.builder().disableShutdownHook().build(storage);
+        List<Throwable> failures = new CopyOnWriteArrayList<>();
+        AtomicInteger changes = new AtomicInteger(1);
+        RaiseAfterOther.other = AppendIfRaised.other = () -> CompletableFuture.runAsync(() -> other.execute(
+                fc -> Fluxzero.assertAndApply(new Install("other", "meter", "code", changes.incrementAndGet())))).join();
+        try {
+            fixture(ModelCommitPolicy.SYNC_AFTER_HANDLER, ConsumerHandlingMode.SYNC, true, storage,
+                    DefaultFluxzero.builder().addPropertySource(new SimplePropertySource(
+                            Map.of(ApplicationProperties.MODEL_ALIAS_TARGETS_PROPERTY, "true"))).configureModelConflictHandling(
+                            ModelConflictPolicy.RETRY, DefaultModelConflictResolver.INSTANCE, 0))
+                    .ignoringErrors()
+                    .registerHandlers(Install.class, AppendPublished.class, AppendIfRaised.class, new Object() {
+                        @LocalHandler
+                        @HandleEvent
+                        void handle(String event) {
+                            try {
+                                Fluxzero.assertAndApply(wrapped ? new AppendIfRaised("seen", "code") : new RaiseAfterOther("seen", "code"));
+                            } catch (Throwable failure) {
+                                failures.add(failure);
+                                throw failure;
+                            }
+                        }
+                    })
+                    .givenCommands(new Create("log"), new Create("seen"), new Install("key", "meter", "code", 1))
+                    .whenCommand(new AppendPublished("log"))
+                    .expectSuccessfulResult()
+                    .expectThat(fc -> assertEquals(List.of(wrapped ? IllegalStateException.class : ModelCommitConflictException.class),
+                                                   failures.stream().map(Throwable::getClass).toList()));
+        } finally {
+            other.close();
+        }
+    }
+
+    /** What the handlers of the query do is a part of the evaluation, which first waits for the earlier command. */
+    @ParameterizedTest @MethodSource("policiesAndModes")
+    void aRuleAsksSomethingThatAHandlerRecords(ModelCommitPolicy policy, ConsumerHandlingMode mode) {
+        List<String> recorded = new CopyOnWriteArrayList<>();
+        fixture(policy, mode)
+                .registerHandlers(AppendAnswer.class, new Object() {
+                    @LocalHandler
+                    @HandleQuery(passive = true)
+                    void audit(CountLines query) {
+                        Fluxzero.index(query, query.logId(), "audit").join();
+                        recorded.add("audit");
+                    }
+                }, new Object() {
+                    @LocalHandler
+                    @HandleQuery
+                    int answer(CountLines query) {
+                        Fluxzero.index(query, query.logId(), "answers").join();
+                        recorded.add("answer");
+                        return Fluxzero.loadModel(query.logId(), Log.class).get().lines().size();
+                    }
+                })
+                .givenCommands(new Create("log"))
+                .whenExecuting(fc -> sendTogether(new Append("log", "a"), new AppendAnswer("log")))
+                .expectNoErrors()
+                .expectThat(fc -> assertEquals(List.of("answer", "audit"), recorded.stream().sorted().toList()));
+    }
+
+    /** The second handler finishes although the first change, which it reads, is of another key and still being stored. */
+    @Test
+    void ordinaryHandlersWithOtherKeysDoNotWaitForEachOther() {
+        RemoteStorage storage = new RemoteStorage();
+        CompletableFuture<Void> firstCommitted = new CompletableFuture<>(), secondHandled = new CompletableFuture<>();
+        fixture(ModelCommitPolicy.SYNC_AFTER_HANDLER, ConsumerHandlingMode.ASYNC, true, storage, DefaultFluxzero.builder())
+                .registerHandlers(new Object() {
+                    @HandleCommand
+                    void handle(CopyInHandler command) {
+                        firstCommitted.join();
+                        Fluxzero.assertAndApply(new CopyLines("log", command.logId()));
+                        secondHandled.complete(null);
+                    }
+                })
+                .givenCommands(new Create("log"), new Create("copy"))
+                .whenExecuting(fc -> {
+                    storage.onCommit = commit -> {
+                        if (!commit.getSubsteps().getFirst().getTargets().getFirst().getModelId().equals("log")) {
+                            return CompletableFuture.completedFuture(null);
+                        }
+                        firstCommitted.complete(null);
+                        return secondHandled;
+                    };
+                    sendTogether(new AppendInHandler("log", "b"), new CopyInHandler("copy"));
+                })
+                .expectNoErrors();
+    }
+
+    /** What a rule stores by itself is stored once, before what later commands change, also if the rule refuses. */
+    @ParameterizedTest @MethodSource("policiesAndModes")
+    void aRuleStoresSomethingItselfBetweenOtherCommands(ModelCommitPolicy policy, ConsumerHandlingMode mode) {
+        fixture(policy, mode).ignoringErrors().registerHandlers(AppendAudited.class, AppendToBoth.class, new Object() {
+                    @LocalHandler
+                    @HandleEvent
+                    void handle(Append event) { Fluxzero.loadModel(event.logId(), Log.class).get(); }
+                })
+                .givenCommands(new Create("log"), new Create("audit"))
+                .whenApplying(fc -> List.of(
+                        outcomes(new Append("log", "a"), new AppendAudited("log", "b", false),
+                                 new AppendAudited("log", "c", true), new AppendToBoth("log", "d"),
+                                 new AppendAudited("log", "e", false)),
+                        Fluxzero.loadModel("log", Log.class).get().lines(),
+                        Fluxzero.loadModel("audit", Log.class).get().lines()))
+                .expectResult(List.of(List.of(true, true, false, true, true), List.of("a", "b", "d", "e"),
+                                      List.of("b after 1", "c after 2", "d", "e after 3")));
+    }
+
+    static Stream<Arguments> commandsAfterARuleThatStores() {
+        List<Object> commands = List.of(
+                new AppendIfAudited("log", "other", false), new AppendIfAudited("log", "other", true),
+                new AppendIfNoted("log", "other"), new AppendToAudit("log", "other"), new AppendAndPublish("log", "other"));
+        return policiesAndModes().flatMap(arguments -> commands.stream().map(
+                command -> Arguments.of(arguments.get()[0], arguments.get()[1], command)));
+    }
+
+    /** The last command does not change the same Model, but depends on what the rule of the second one stores. */
+    @ParameterizedTest @MethodSource("commandsAfterARuleThatStores")
+    void aLaterCommandSeesWhatARuleStoredItself(ModelCommitPolicy policy, ConsumerHandlingMode mode, Object command) {
+        AtomicInteger published = new AtomicInteger();
+        fixture(policy, mode).registerHandlers(AppendAudited.class, command.getClass(), new Object() {
+                    @HandleEvent
+                    void handle(String event) { published.incrementAndGet(); }
+                })
+                .givenCommands(new Create("log"), new Create("audit"), new Create("other"))
+                .whenExecuting(fc -> sendTogether(new Append("log", "a"), new AppendAudited("log", "b", false), command))
+                .expectNoErrors()
+                .expectThat(fc -> assertEquals(List.of("later"), Fluxzero.loadModel(
+                        command instanceof AppendToAudit ? "last" : "other", Log.class).get().lines()))
+                .expectThat(fc -> assertEquals(command instanceof AppendAndPublish ? 1 : 0, published.get()));
+    }
+
+    /** The rule only finds out that it uses the first command after it has stored something. */
+    @ParameterizedTest @MethodSource("policiesAndModes")
+    void aRuleStoresOnceIfItReadsAnEarlierChangeAfterThat(ModelCommitPolicy policy, ConsumerHandlingMode mode) {
+        fixture(policy, mode).registerHandlers(AuditAndRead.class)
+                .givenCommands(new Create("log"), new Create("audit"), new Create("other"))
+                .whenExecuting(fc -> sendTogether(new Append("log", "a"), new AuditAndRead("log", "other")))
+                .expectNoErrors()
+                .expectThat(fc -> assertEquals(List.of("read"), Fluxzero.loadModel("audit", Log.class).get().lines()))
+                .expectThat(fc -> assertEquals(List.of("1 lines"), Fluxzero.loadModel("other", Log.class).get().lines()));
+    }
+
+    /** The earlier command changes another Model, but the rule could still have used that. */
+    @ParameterizedTest @MethodSource("policiesAndModes")
+    void aRuleSendsOnceIfItStoresSomethingAfterThat(ModelCommitPolicy policy, ConsumerHandlingMode mode) {
+        AtomicInteger published = new AtomicInteger();
+        fixture(policy, mode).registerHandlers(PublishAndAudit.class, new Object() {
+                    @HandleEvent
+                    void handle(String event) { published.incrementAndGet(); }
+                })
+                .givenCommands(new Create("log"), new Create("audit"), new Create("other"))
+                .whenExecuting(fc -> sendTogether(new Append("log", "a"), new PublishAndAudit("log", "other")))
+                .expectNoErrors()
+                .expectThat(fc -> assertEquals(List.of("x"), Fluxzero.loadModel("audit", Log.class).get().lines()))
+                .expectThat(fc -> assertEquals(1, published.get()));
+    }
+
+    /** The second command is only accepted once the storage has refused the first one, and stores a line then. */
+    @ParameterizedTest @MethodSource("policiesAndModes")
+    void aLaterCommandSeesWhatARuleOnlyStoredInTheEnd(ModelCommitPolicy policy, ConsumerHandlingMode mode) {
+        fixture(policy, mode).ignoringErrors().registerHandlers(RegisterAudited.class, AppendIfAudited.class)
+                .givenCommands(new Register("key", "a1", "taken"), new Create("audit"), new Create("other"))
+                .whenApplying(fc -> outcomes(new Register("log", "acc", "taken"), new RegisterAudited("log", "acc"),
+                                             new AppendIfAudited("log", "other", false)))
+                .expectResult(List.of(false, true, true))
+                .expectThat(fc -> assertEquals(1, Fluxzero.loadModel("audit", Log.class).get().lines().size()))
+                .expectThat(fc -> assertEquals(List.of("later"), Fluxzero.loadModel("other", Log.class).get().lines()));
+    }
+
+    /** What the rule of one update stores cannot wait for the other ones, which wait for that update. */
+    @ParameterizedTest @MethodSource("policiesAndModes")
+    void aHandlerStartsUpdatesOfWhichARuleStoresSomething(ModelCommitPolicy policy, ConsumerHandlingMode mode) {
+        fixture(policy, mode).registerHandlers(AppendAudited.class, new Object() {
+                    @HandleCommand
+                    void handle(AppendTwice command) {
+                        Fluxzero.assertAndApplyAllAsync(List.of(new AppendAudited("log", command.line(), false),
+                                                                new AppendAudited("other", command.line(), false),
+                                                                new Append("audit", command.line()))).join();
+                    }
+                })
+                .givenCommands(new Create("log"), new Create("audit"), new Create("other"))
+                .whenExecuting(fc -> sendTogether(IntStream.range(0, 20).boxed().flatMap(i -> Stream.of(
+                        new Append("log", "x"), new AppendTwice("log", "y"))).toArray()))
+                .expectNoErrors()
+                .expectThat(fc -> assertEquals(40, Fluxzero.loadModel("log", Log.class).get().lines().size()))
+                .expectThat(fc -> assertEquals(60, Fluxzero.loadModel("audit", Log.class).get().lines().size()));
+    }
+
+    /** The command names only the sensor, whose region changes when its site moves. */
+    @ParameterizedTest @MethodSource("policiesAndModes")
+    void aRuleSeesTheAncestorsAfterAnEarlierMove(ModelCommitPolicy policy, ConsumerHandlingMode mode) {
+        fixture(policy, mode)
+                .registerHandlers(PutRegion.class, PutSite.class, PutSensor.class, Measure.class)
+                .givenCommands(new PutRegion("north", 1), new PutRegion("south", 2), new PutSite("key", "site", "north"),
+                               new PutSensor("sensor", "site"))
+                .whenExecuting(fc -> sendTogether(new PutSite("key", "site", "south"), new Measure("key", "sensor", 2)))
+                .expectNoErrors()
+                .expectThat(fc -> assertEquals(2, Fluxzero.loadModel("sensor", Sensor.class).get().number()));
     }
 
     /** A document has no earlier versions, so the one that the deletion read is gone once the first command is stored. */
@@ -575,6 +1038,286 @@ class ModelHandlingOrderTest {
         }
     }
 
+    @Model(cached = false)
+    record Meter(@EntityId String meterId, @Alias String code, int number) {
+        Meter raise() { return new Meter(meterId, code, number + 1); }
+    }
+
+    record Install(@RoutingKey String key, String meterId, String code, int number) {
+        @Apply
+        Meter apply(@Nullable Meter meter) { return new Meter(meterId, code, number); }
+    }
+
+    record Raise(@RoutingKey String key, String meterId) {
+        @Apply
+        Meter apply(@Nullable Meter meter) { return meter == null ? new Meter(meterId, null, 1) : meter.raise(); }
+    }
+
+    record RaiseWithoutRetry(@RoutingKey String key, String meterId) {
+        @Apply(conflictPolicy = ModelConflictPolicy.FAIL)
+        Meter apply(Meter meter) { return meter.raise(); }
+    }
+
+    record RaiseFrom(@RoutingKey String key, String meterId, int number) {
+        @AssertLegal
+        void check(Meter meter) { if (meter.number() != number) { throw new IllegalCommandException("It is " + meter.number()); } }
+
+        @Apply
+        Meter apply(Meter meter) { return meter.raise(); }
+    }
+
+    record RaiseByCode(@RoutingKey String key, String code) {
+        @Apply
+        Meter apply(Meter meter) { return meter.raise(); }
+    }
+
+    record RaiseByCodeWithoutRetry(@RoutingKey String key, String code) {
+        @Apply(conflictPolicy = ModelConflictPolicy.FAIL)
+        Meter apply(Meter meter) { return meter.raise(); }
+    }
+
+    /** Sends something before it turns out that there is nothing to change. */
+    record RaiseReported(@RoutingKey String key, String meterId, int number) {
+        @InterceptApply
+        Object intercept(Meter meter) {
+            Fluxzero.publishEvent("Raised from " + meter.number());
+            return meter.number() == number ? this : null;
+        }
+
+        @Apply
+        Meter apply(Meter meter) { return meter.raise(); }
+    }
+
+    /** Changes something else before it is refused. */
+    record RaiseRecorded(@RoutingKey String key, String meterId, int number, Effect effect) {
+        @AssertLegal
+        void check(Meter meter) {
+            effect.change.accept("found" + meter.number());
+            if (meter.number() != number) { throw new IllegalCommandException("It is " + meter.number()); }
+        }
+
+        @Apply
+        Meter apply(Meter meter) { return meter.raise(); }
+    }
+
+    /** Everything that a rule can store, send or remove by itself. */
+    enum Effect {
+        COMMIT(id -> Fluxzero.assertAndApply(new Install(id, id, id, 1))),
+        COMMIT_ASYNC(id -> Fluxzero.assertAndApplyAsync(new Install(id, id, id, 1)).join()),
+        COMMIT_ALL_ASYNC(id -> Fluxzero.assertAndApplyAllAsync(List.of(new Install(id, id, id, 1))).join()),
+        DELETE_MODEL(id -> Fluxzero.get().modelRepository().deleteModel("kept" + id, ModelDeletionCascade.NONE).join()),
+        PUBLISH(Fluxzero::publishEvent),
+        RESPOND(id -> Fluxzero.get().resultGateway().respond(id, "someone", 1).join()),
+        SCHEDULE(id -> Fluxzero.schedule(id, id, Duration.ofDays(1))),
+        CANCEL_SCHEDULE(id -> Fluxzero.cancelSchedule("kept" + id)),
+        INDEX(id -> Fluxzero.index(id, id, "notes").join()),
+        INDEX_ALL(id -> Fluxzero.get().documentStore().index(List.of(id), "notes", value -> value).join()),
+        BULK_UPDATE(id -> Fluxzero.get().documentStore().bulkUpdate(List.of(new DeleteDocument("kept" + id, "notes"))).join()),
+        DELETE_DOCUMENT(id -> Fluxzero.deleteDocument("kept" + id, "notes").join()),
+        MOVE_DOCUMENT(id -> Fluxzero.get().documentStore().moveDocument("kept" + id, "notes", "moved").join()),
+        DELETE_FOUND(id -> Fluxzero.search("notes").match("kept" + id).delete()),
+        STORE_VALUE(id -> Fluxzero.get().keyValueStore().store(id, id).join()),
+        STORE_VALUE_IF_ABSENT(id -> Fluxzero.get().keyValueStore().storeIfAbsent(id, id).join()),
+        DELETE_VALUE(id -> Fluxzero.get().keyValueStore().delete("kept" + id).join()),
+        STORE_EVENT(id -> Fluxzero.get().eventStore().storeEvents(id, List.of(id)).join());
+
+        private final Consumer<String> change;
+
+        Effect(Consumer<String> change) { this.change = change; }
+
+        /** Stores what each effect can remove. */
+        static void prepare(String id) {
+            Fluxzero.assertAndApply(new Install("kept" + id, "kept" + id, "kept" + id, 1));
+            Fluxzero.schedule("kept" + id, "kept" + id, Duration.ofDays(1));
+            Fluxzero.index("kept" + id, "kept" + id, "notes").join();
+            Fluxzero.get().keyValueStore().store("kept" + id, "kept" + id).join();
+        }
+
+        static void assertNone(String id) {
+            assertFalse(Fluxzero.loadModel(id, Meter.class).isPresent());
+            assertTrue(Fluxzero.loadModel("kept" + id, Meter.class).isPresent());
+            assertTrue(Fluxzero.get().messageScheduler().getSchedule(id).isEmpty());
+            assertTrue(Fluxzero.get().messageScheduler().getSchedule("kept" + id).isPresent());
+            assertFalse(Fluxzero.hasDocument(id, "notes"));
+            assertTrue(Fluxzero.hasDocument("kept" + id, "notes"));
+            assertNull(Fluxzero.get().keyValueStore().get(id));
+            assertNotNull(Fluxzero.get().keyValueStore().get("kept" + id));
+            assertEquals(0, Fluxzero.get().eventStore().getEvents(id).count());
+            assertTrue(Fluxzero.get().client().getTrackingClient(MessageType.RESULT).readFromIndex(0, 1000).stream()
+                               .noneMatch(result -> new String(result.getData().getValue()).contains(id)));
+        }
+    }
+
+    record RaiseByRegion(@RoutingKey String regionId, String meterId) {
+        @AssertLegal
+        void check(Meter meter, Region region) { Fluxzero.publishEvent("Raised by " + region.number()); }
+
+        @Apply
+        Meter apply(Meter meter, Region region) { return new Meter(meterId, null, meter.number() + region.number()); }
+    }
+
+    record RaiseInRegion(@RoutingKey String regionId, String meterId) {
+        static volatile CompletableFuture<Void> retried;
+
+        @AssertLegal
+        void check(Meter meter) {
+            if (meter.number() < 2) { return; }
+            retried.complete(null);
+            Fluxzero.publishEvent("later");
+            Fluxzero.assertAndApply(new Raise("count", "count"));
+            if (Fluxzero.loadModel(regionId, Region.class).isEmpty()) { throw new IllegalCommandException("No region"); }
+        }
+
+        @Apply
+        Meter apply(Meter meter) { return meter.raise(); }
+    }
+
+    @Aggregate(commitPolicy = AggregateCommitPolicy.SYNC_AFTER_HANDLER)
+    record Count(@EntityId String countId, int number) {}
+
+    record Increase(String countId) {
+        @Apply
+        Count create() { return new Count(countId, 1); }
+
+        @Apply
+        Count apply(Count count) { return new Count(countId, count.number() + 1); }
+    }
+
+    record AppendCounted(@RoutingKey String logId, String countId) {
+        @AssertLegal
+        void check(Log log) { Fluxzero.loadAggregate(countId, Count.class).apply(new Increase(countId)); }
+
+        @Apply
+        Log apply(Log log) { return new Log(logId, log.lines()); }
+    }
+
+    record AppendNoted(@RoutingKey String logId) {
+        static volatile CompletableFuture<Void> earlierStored;
+
+        @AssertLegal
+        void check(Log log) {
+            earlierStored.join();
+            Fluxzero.loadModel("absent", Log.class).get();
+            Fluxzero.index(this, logId, "notes").join();
+            Fluxzero.publishEvent("noted");
+        }
+
+        @Apply
+        Log apply(Log log) { return log.with("noted"); }
+    }
+
+    record CreateAfter(@RoutingKey String key, String logId, boolean last) {
+        static volatile CompletableFuture<Void> handled, lastEvaluated;
+
+        @AssertLegal
+        void check() {
+            handled.join();
+            if (last) { lastEvaluated.complete(null); }
+        }
+
+        @Apply
+        Log apply() { return new Log(logId, List.of()); }
+    }
+
+    record CountLinesInMeter(@RoutingKey String logId, String meterId) {
+        @AssertLegal
+        void check(Meter meter) { Fluxzero.publishEvent("counting"); }
+
+        @Apply
+        Meter apply(Meter meter) { return new Meter(meterId, null, Fluxzero.loadModel(logId, Log.class).get().lines().size()); }
+    }
+
+    record AppendPublished(@RoutingKey String logId) {
+        @AssertLegal
+        void check(Log log) { Fluxzero.publishEvent("published"); }
+
+        @Apply
+        Log apply(Log log) { return log.with("published"); }
+    }
+
+    /** Another application changes the Meter while this looks for it by its code. */
+    record RaiseAfterOther(@RoutingKey String logId, String code) {
+        static volatile Runnable other;
+
+        @InterceptApply
+        List<Object> intercept(Log log) {
+            other.run();
+            return List.of(new Append(logId, "seen"), new RaiseByCode(logId, code));
+        }
+    }
+
+    /** Another application changes the Meter while this looks for it by its code, which is reported as something else. */
+    record AppendIfRaised(@RoutingKey String logId, String code) {
+        static volatile Runnable other;
+
+        @AssertLegal
+        void check(Log log) {
+            other.run();
+            try {
+                Fluxzero.assertLegal(new RaiseByCode(logId, code));
+            } catch (RuntimeException failure) {
+                throw new IllegalStateException("Cannot raise", failure);
+            }
+        }
+
+        @Apply
+        Log apply(Log log) { return log.with("raised"); }
+    }
+
+    record CountLines(String logId) implements Request<Integer> {}
+
+    record AppendAnswer(@RoutingKey String logId) {
+        @AssertLegal
+        void check(Log log) { Fluxzero.queryAndWait(new CountLines(logId)); }
+
+        @Apply
+        Log apply(Log log) { return log.with("answer"); }
+    }
+
+    record CopyInHandler(@RoutingKey String logId) {}
+
+    record RaiseReportedWithoutRetry(@RoutingKey String key, String meterId) {
+        @AssertLegal
+        void check(Meter meter) { Fluxzero.publishEvent("Raised from " + meter.number()); }
+
+        @Apply(conflictPolicy = ModelConflictPolicy.FAIL)
+        Meter apply(Meter meter) { return meter.raise(); }
+    }
+
+    @Model(cached = false)
+    record Region(@EntityId String regionId, int number) {}
+
+    @Model(cached = false)
+    record Site(@EntityId String siteId, @Parent(Region.class) String regionId) {}
+
+    @Model(cached = false)
+    record Sensor(@EntityId String sensorId, @Parent(Site.class) String siteId, int number) {}
+
+    record PutRegion(@RoutingKey String regionId, int number) {
+        @Apply
+        Region apply() { return new Region(regionId, number); }
+    }
+
+    record PutSite(@RoutingKey String key, String siteId, String regionId) {
+        @Apply
+        Site apply(@Nullable Site site) { return new Site(siteId, regionId); }
+    }
+
+    record PutSensor(@RoutingKey String sensorId, String siteId) {
+        @Apply
+        Sensor apply() { return new Sensor(sensorId, siteId, 0); }
+    }
+
+    record Measure(@RoutingKey String key, String sensorId, int number) {
+        @AssertLegal
+        void check(Sensor sensor, Region region) {
+            if (region.number() != number) { throw new IllegalCommandException("It is " + region.number()); }
+        }
+
+        @Apply
+        Sensor apply(Sensor sensor, Region region) { return new Sensor(sensorId, sensor.siteId(), region.number()); }
+    }
+
     /** Deletes a note once an earlier change of it is stored. */
     record DeleteAfter(@RoutingKey String noteId) {
         @AssertLegal
@@ -590,6 +1333,77 @@ class ModelHandlingOrderTest {
     record Append(@RoutingKey String logId, String line) {
         @Apply
         Log apply(@Nullable Log log) { return (log == null ? new Log(logId, List.of()) : log).with(line); }
+    }
+
+    record AppendAudited(@RoutingKey String logId, String line, boolean refuse) {
+        @AssertLegal
+        void check(Log log) {
+            Fluxzero.assertAndApply(new Append("audit", line + " after " + log.lines().size()));
+            Fluxzero.index(line, line, "notes").join();
+            if (refuse) { throw new IllegalCommandException("Refused"); }
+        }
+
+        @Apply
+        Log apply(Log log) { return log.with(line); }
+    }
+
+    record AppendIfAudited(@RoutingKey String key, String logId, boolean orSkip) {
+        @AssertLegal
+        void check() {
+            if (!orSkip && !isAudited()) { throw new IllegalCommandException("Not audited"); }
+        }
+
+        @InterceptApply
+        Object skip() { return isAudited() ? this : null; }
+
+        @Apply
+        Log apply(Log log) { return log.with("later"); }
+
+        private static boolean isAudited() { return !Fluxzero.loadModel("audit", Log.class).get().lines().isEmpty(); }
+    }
+
+    record AppendIfNoted(@RoutingKey String key, String logId) {
+        @AssertLegal
+        void check() {
+            if (!Fluxzero.hasDocument("b", "notes")) { throw new IllegalCommandException("Not noted"); }
+        }
+
+        @Apply
+        Log apply(Log log) { return log.with("later"); }
+    }
+
+    record AppendToAudit(@RoutingKey String key, String other) {
+        @InterceptApply
+        List<Object> appends() { return List.of(new AppendWithoutRetry("audit"), new Append("last", "later")); }
+    }
+
+    record AppendWithoutRetry(String logId) {
+        @Apply(conflictPolicy = ModelConflictPolicy.FAIL)
+        Log apply(Log log) { return log.with("later"); }
+    }
+
+    record AppendAndPublish(@RoutingKey String key, String logId) {
+        @AssertLegal
+        void check() { Fluxzero.publishEvent("later"); }
+
+        @Apply
+        Log apply(Log log) { return log.with("later"); }
+    }
+
+    record AuditAndRead(@RoutingKey String key, String logId) {
+        @AssertLegal
+        void check() {
+            Fluxzero.assertAndApply(new Append("audit", "read"));
+            Fluxzero.loadModel(key, Log.class).get();
+        }
+
+        @Apply
+        Log apply(Log log) { return log.with(Fluxzero.loadModel(key, Log.class).get().lines().size() + " lines"); }
+    }
+
+    record AppendToBoth(@RoutingKey String logId, String line) {
+        @InterceptApply
+        List<Append> appends() { return List.of(new Append(logId, line), new Append("audit", line)); }
     }
 
     record AddPart(@RoutingKey String logId, String partId) {
@@ -777,6 +1591,25 @@ class ModelHandlingOrderTest {
     record GetEmail(@RoutingKey String key, String accountId) {}
 
     record Forward(@RoutingKey String logId, String line) {}
+
+    record PublishAndAudit(@RoutingKey String key, String logId) {
+        @AssertLegal
+        void check() {
+            Fluxzero.publishEvent("sent");
+            Fluxzero.assertAndApply(new Append("audit", "x"));
+        }
+        @Apply Log apply(Log log) { return log.with("later"); }
+    }
+    record RegisterAudited(@RoutingKey String key, String accountId) {
+        @AssertLegal
+        void check(@Nullable Account account) {
+            if (account != null) { throw new IllegalCommandException("Account exists"); }
+            Fluxzero.assertAndApply(new Append("audit", "x"));
+        }
+        @Apply Account apply(@Nullable Account account) { return new Account(accountId, accountId + "free"); }
+    }
+
+    record AppendTwice(@RoutingKey String logId, String line) {}
 
     record WithoutHandler(@RoutingKey String logId) {}
 

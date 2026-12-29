@@ -614,6 +614,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
     private CompletableFuture<ModelDeletionResult>
             executeDeletion(
                     DeleteModel request) {
+        CommitAttempt.beforeEffect();
         var events = client.getEventStoreClient();
         if (request.isDropProtectedData() && !events.supportsProtectedValueErasure()) {
             return CompletableFuture.failedFuture(
@@ -1915,8 +1916,7 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
      */
     public CommitAttempt assumeAbsentContext(MutationPlan.ResolvedModel target) {
         Long observed = modelCacheTracker == null ? null : modelCacheTracker.observedBoundary();
-        if (observed == null || refutedAbsence.contains(target.modelId())
-            || modelCache.get(target.modelId()) != null
+        if (observed == null || !mayAssumeAbsent(target.modelId())
             // Only a pending value of this Model matters; asking for it orders this commit after its producer.
             || ModelBatchScope.currentValue(messageBatchNamespace(), target.modelId(), modelDefinitionCompiler)
                != null) {
@@ -1924,6 +1924,11 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
         }
         // This instance's own commits may be ahead of what its tracker has examined.
         return replayCursor.assumedAbsentContext(target, Math.max(observed, latestLocalCommit.get()));
+    }
+
+    /** Internal check whether nothing that this instance observed contradicts that this Model does not exist. */
+    public boolean mayAssumeAbsent(String modelId) {
+        return modelCacheTracker != null && !refutedAbsence.contains(modelId) && modelCache.get(modelId) == null;
     }
 
     /**

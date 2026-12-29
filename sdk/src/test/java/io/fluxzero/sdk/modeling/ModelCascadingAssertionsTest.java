@@ -123,18 +123,18 @@ class ModelCascadingAssertionsTest {
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void rulesSeeEveryRevisionOfAChild(boolean async) {
         fixture(async).givenCommands(new PutMemo("memo", "a", 0), new PutMemo("memo", "a", 1), new PutMemo("other", "b", 0))
-                .given(fc -> seenLines.clear())
+                .given(ModelCascadingAssertionsTest::watchLines)
                 .whenCommand(new PutMemo("memo", "a", 2)).expectSuccessfulResult()
                 .expectThat(fc -> assertEquals(Set.of("a before [1, 0]", "a after [2, 1, 0]"), Set.copyOf(seenLines)))
                 .andThen().whenExecuting(fc -> assertEquals(2, Fluxzero.loadModel("memo", Memo.class).stageChanges()
                         .assertAndApply(new UpdateMemos(List.of(new PutMemo("memo", "a", 3)), "none", new PutMemo("memo", "a", 3)))
                         .previous().get().version(), "an equal value is not a revision"))
                 .expectNoErrors()
-                .andThen().given(fc -> seenLines.clear())
+                .andThen().given(ModelCascadingAssertionsTest::watchLines)
                 .whenCommand(new UpdateMemos(List.of(new PutMemo("memo", "a", 2)), "none", new PutMemo("other", "b", 1))).expectSuccessfulResult()
                 .expectThat(fc -> assertEquals(Set.of("a before [2, 1, 0]", "b before [2, 1, 0]",
                                                        "b after [2, 1, 0]"), Set.copyOf(seenLines)))
-                .andThen().given(fc -> seenLines.clear())
+                .andThen().given(ModelCascadingAssertionsTest::watchLines)
                 .whenCommand(new UpdateMemos(List.of(new PutMemo("memo", "b", 3), new PutMemo("memo", "a", 4)),
                                              "a", new PutMemo("other", "b", 2))).expectSuccessfulResult()
                 .expectThat(fc -> assertEquals(Set.of(
@@ -147,9 +147,15 @@ class ModelCascadingAssertionsTest {
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void aRuleSeesThatAChildIsDeletedAlongWithItsParent(boolean async) {
         fixture(async).givenCommands(new PutPaper("paper", "folder", 1), new PutPaper("paper", "folder", 2))
-                .given(fc -> seenLines.clear())
+                .given(ModelCascadingAssertionsTest::watchLines)
                 .whenCommand(new RemoveBinder("folder", "paper")).expectSuccessfulResult()
                 .expectThat(fc -> assertEquals(List.of("[null, 2, 1]"), seenLines));
+    }
+
+    /** Without a cache that can still lag behind, no evaluation is repeated, so that every rule runs once. */
+    private static void watchLines(Fluxzero fluxzero) {
+        fluxzero.cache().clear();
+        seenLines.clear();
     }
 
     @Model(searchable = false) record Binder(@EntityId String binderId) {}

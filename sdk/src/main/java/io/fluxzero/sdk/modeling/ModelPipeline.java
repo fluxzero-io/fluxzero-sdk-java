@@ -20,6 +20,7 @@ import io.fluxzero.common.MessageType;
 import io.fluxzero.common.Registration;
 import io.fluxzero.common.api.modeling.GetModelChange;
 import io.fluxzero.common.api.modeling.GetModelChangeResult;
+import io.fluxzero.common.api.modeling.GetModelEventsResult;
 import io.fluxzero.common.api.modeling.CommitModelsResult;
 import io.fluxzero.common.api.modeling.ModelConflictPolicy;
 import io.fluxzero.common.api.modeling.ModelGraphEdge;
@@ -50,6 +51,7 @@ import io.fluxzero.sdk.publishing.dataprotection.DataProtectionInterceptor.Disca
 import io.fluxzero.sdk.tracking.handling.Invocation;
 import io.fluxzero.sdk.tracking.handling.validation.ValidationUtils;
 import io.fluxzero.sdk.tracking.handling.validation.Validator;
+import lombok.With;
 import lombok.extern.slf4j.Slf4j;
 
 import java.lang.reflect.Modifier;
@@ -378,6 +380,7 @@ final class ModelPipeline {
             return CompletableFuture.allOf(messages.stream().map(update -> joinActiveEvaluation(update, null, true))
                                                    .toArray(CompletableFuture[]::new));
         }
+        CommitAttempt.beforeEffect();
         ModelCommitBatchingClient.ModelCommitBatch transportBatch =
                 repositoryCommit.beginReadyBatch();
         ThreadLocalContext.Snapshot context = ThreadLocalContext.capture();
@@ -455,6 +458,8 @@ final class ModelPipeline {
      * to its own thread, so the payload it validated is passed on separately.
      */
     static ThreadLocalContext.Snapshot captureUpdateContext() {
+        // The other thread does not know the evaluation that starts these updates.
+        CommitAttempt.beforeEffect();
         Object payload = DeserializingMessage.hasThreadLocalContext() ? null : validatedPayload();
         Object previous = startedWithPayload.get();
         if (payload == null || payload == previous) { return ThreadLocalContext.capture(); }
@@ -532,7 +537,7 @@ final class ModelPipeline {
                 .putContext(LocalValues.class, new LocalValues(computation.values()));
         CommitAttempt parent = CommitAttempt.currentReadContext(repository);
         return parent != null ? ModelReducer.computeWithin(message, parent)
-                : evaluateInitial(new ExecutionRequest(message, null, -1, Mode.COMPUTE), new CommitAttempt(), false);
+                : evaluateInitial(new ExecutionRequest(message, null, -1, Mode.COMPUTE), new CommitAttempt(), false, false);
     }
 
     /**
@@ -588,7 +593,7 @@ final class ModelPipeline {
             ModelCommitPolicy policy,
             ModelBatchScope.CommitCoordination preparedEntry,
             ProtectedCommand protection) {
-        CommitAttempt.noteCommit();
+        CommitAttempt.beforeEffect();
         ModelBatchScope.CommitCoordination entry = preparedEntry == null
                 ? ModelBatchScope.register(this, request.message(), policy, batchLifecycle)
                 : preparedEntry;
@@ -597,9 +602,9 @@ final class ModelPipeline {
         boolean asynchronousReevaluation = !localHandlingEnabled.getAsBoolean();
         Throwable refusal = null;
         try {
-            CommitAttempt initial = context.supply(() -> ModelBatchScope.evaluate(
-                    entry, () -> followingReplacements(
-                            entry, request, attempt, () -> evaluateInitial(request, attempt, entry.batched()))));
+            CommitAttempt initial = context.supply(() -> ModelBatchScope.evaluateFirst(
+                    entry, repeated -> followingReplacements(entry, request, attempt, () -> evaluateInitial(
+                            request, attempt, repeated, entry.batched()))));
             if (initial != attempt) {
                 throw new IllegalStateException("Model evaluation replaced its commit attempt");
             }
@@ -630,7 +635,8 @@ final class ModelPipeline {
                                 () -> context.supply(() -> ModelBatchScope.evaluate(
                                         entry, () -> followingReplacements(entry, request, attempt, () -> evaluate(
                                                 request, attempt, true, entry.batched())))),
-                                entry.batched() && asynchronousReevaluation)
+                                // A rule can wait for something that the completing thread still has to announce.
+                                asynchronousReevaluation)
                         : provisionalRefusal == null ? CompletableFuture.completedFuture(attempt)
                         : CompletableFuture.failedFuture(provisionalRefusal);
                 return ready.thenCompose(context.wrap(evaluation -> {
@@ -696,18 +702,23 @@ final class ModelPipeline {
         }
     }
 
-    /** Reports the loss of a document that this update read as a conflict, once it is certain that it is final. */
+    /** Reports the loss of a document or another change of what this update read as a conflict, once that is final. */
     private Throwable preparationFailure(ExecutionRequest request, CommitAttempt attempt, Throwable failure) {
+        if (io.fluxzero.common.ObjectUtils.unwrapException(failure) instanceof CommitAttempt.ReadBoundaryConflict conflict) {
+            // An evaluation that caused this commit would take the internal signal for its own.
+            return new ModelCommitConflictException(CommitModelsResult.conflict(
+                    -1L, request.message().getMessageId(), List.of(conflict.conflict()), false));
+        }
         if (!(failure instanceof Exception exception) || !repository.readMoved(failure)) { return failure; }
         CommitAttempt initial = attempt.readResolver() instanceof CommitLoader loader ? loader.first : null;
         return repository.preparationFailure(request.message().getMessageId(),
                                              initial == null ? -1L : initial.readStateIndex(), exception);
     }
 
-    private CommitAttempt evaluateInitial(ExecutionRequest request, CommitAttempt attempt, boolean batched) {
+    private CommitAttempt evaluateInitial(ExecutionRequest request, CommitAttempt attempt, boolean repeated, boolean batched) {
         CommitAttempt original = request.message().getContext(CommitAttempt.class).orElse(null);
         try {
-            CommitAttempt result = evaluate(request, attempt, false, batched);
+            CommitAttempt result = evaluate(request, attempt, repeated, batched);
             // No more mutation reads can join after evaluation/cascade expansion. A begin-state context retained
             // by an extension must not initiate a new verification after this attempt's own write has committed.
             result.finishReadBoundary();
@@ -755,7 +766,7 @@ final class ModelPipeline {
         Throwable refusal = null;
         long latestLocalCommit = repository.latestLocalCommit();
         try {
-            CommitAttempt result = evaluateOnce(request, attempt, retry, batched);
+            CommitAttempt result = evaluateAhead(request, attempt, retry, batched);
             if (missesLocalCommit(request, result, latestLocalCommit)) {
                 restoreContext(message, original);
                 ModelBatchScope.restartEvaluation();
@@ -771,10 +782,12 @@ final class ModelPipeline {
                 case ASSERT -> message.getContext(ChangeSet.Steps.class).filter(ChangeSet.Steps::showsReads).isEmpty();
                 default -> true;
             };
-            if (requested == EagerReadBoundary.STORAGE || conflicts || missedCommit(result, null) == null) { return result; }
+            if (staleState(attempt) == null
+                && (requested == EagerReadBoundary.STORAGE || conflicts || missedCommit(result, null) == null)) { return result; }
         } catch (Throwable failure) {
-            if (requested == EagerReadBoundary.STORAGE || !(failure instanceof CommitAttempt.StaleNestedUpdate)
-                && missedCommit(attempt, failure) == null) { throw failure; }
+            // A rule can have caught or wrapped the signal of a stale state itself.
+            if (staleState(attempt) == null && (requested == EagerReadBoundary.STORAGE
+                                                || missedCommit(attempt, failure) == null)) { throw failure; }
             refusal = preparationFailure(request, attempt, failure);
         }
         // Nothing was staged or submitted: let the current state decide whether the update is refused or changes nothing.
@@ -785,11 +798,37 @@ final class ModelPipeline {
             return evaluateOnce(request, attempt, true, batched);
         } catch (CommitAttempt.StaleGraph changed) {
             // The change was made on an earlier value of its Model, so what was decided for that value stands.
-            throw refusal == null ? changed : refusal;
+            throw refusal == null || refusal instanceof CommitAttempt.StaleState ? changed : refusal;
         } finally {
             if (requested == null) { message.withoutContext(EagerReadBoundary.class); }
             else { message.putContext(EagerReadBoundary.class, requested); }
         }
+    }
+
+    /** Evaluates the update on the state that was loaded ahead or, if that turns out to have changed, on the current one. */
+    private CommitAttempt evaluateAhead(ExecutionRequest request, CommitAttempt attempt, boolean retry, boolean batched) {
+        // A retry does not use what was loaded ahead.
+        if (retry || request.ahead() == null) { return evaluateOnce(request, attempt, retry, batched); }
+        CommitAttempt original = request.message().getContext(CommitAttempt.class).orElse(null);
+        try {
+            CommitAttempt result = evaluateOnce(request, attempt, false, batched);
+            if (result.conflictPolicy(conflictPolicy) != ModelConflictPolicy.RETRY) {
+                // Any other policy decides on the state at this moment, not on an older one.
+                if (result.readResolver() instanceof CommitLoader loader
+                    && (loader.loadedAhead || loader.aliasLoadedAhead)) { loader.confirmState(); }
+            }
+            if (staleState(attempt) == null) { return result; }
+        } catch (Throwable failure) {
+            if (staleState(attempt) == null) { throw failure; }
+        }
+        restoreContext(request.message(), original);
+        ModelBatchScope.restartEvaluation();
+        return evaluateOnce(request.withAhead(null), attempt, false, batched);
+    }
+
+    /** The boundary to repeat an evaluation at that turned out to use a stale state, or else {@code null}. */
+    private static Long staleState(CommitAttempt attempt) {
+        return attempt.readResolver() instanceof CommitLoader loader ? loader.currentBoundary : null;
     }
 
     /**
@@ -799,7 +838,7 @@ final class ModelPipeline {
     private boolean missesLocalCommit(ExecutionRequest request, CommitAttempt result, long latestLocalCommit) {
         if (request.mode() != Mode.LIVE && request.mode() != Mode.AUTOMATIC
             || !(result.readResolver() instanceof CommitLoader loader) || loader.provisionalBoundary == null
-            || loader.provisionalBoundary >= latestLocalCommit || result.hasSideEffects()
+            || loader.provisionalBoundary >= latestLocalCommit
             || readsOnlyInitialState(result, loader) && !result.selectedModelsBeyond(loader.initial)
                && result.cascadeRootIds().isEmpty()) { return false; }
         ModelConflictPolicy policy = result.conflictPolicy(conflictPolicy);
@@ -835,8 +874,7 @@ final class ModelPipeline {
      * served all its further reads.
      */
     private Long missedCommit(CommitAttempt attempt, Throwable failure) {
-        // An update that changes nothing is not worth repeating what a rule stored or sent. A refusal is: it can be wrong.
-        if (attempt.startedCommits() || failure == null && attempt.hasSideEffects()) { return null; }
+        if (failure instanceof CommitAttempt.StaleState) { return null; }
         boolean nested = attempt.nestedCheckFailed();
         // A document has no earlier versions, so its loss is terminal if the storage gave the boundary to read at. A
         // boundary of the cache or of an earlier conflict can be older than the update itself; this checks that below.
@@ -853,8 +891,10 @@ final class ModelPipeline {
         reads.addAll(attempt.graphReadIds());
         // A Model that already moved past the boundary fails before its read is recorded.
         boolean selected = lostDocument || failure instanceof CommitAttempt.ReadBoundaryConflict || attempt.readMoved()
-                           || failure != null && repository.readMoved(failure) || attempt.selectedModelsBeyond(initial);
-        if (!loader.boundaryOfView && !selected && !nested && readsOnlyInitialState(attempt, loader)) { return null; }
+                           || failure != null && repository.readMoved(failure)
+                           || loader.aliasLoadedAhead || attempt.selectedModelsBeyond(loader.loadedAhead ? null : initial);
+        if (!loader.boundaryOfView && !loader.loadedAhead && !selected && !nested
+            && readsOnlyInitialState(attempt, loader)) { return null; }
         TrackModelUpdatesResult missed;
         try {
             missed = eventStoreClient.trackModelUpdates(new TrackModelUpdates(
@@ -919,8 +959,8 @@ final class ModelPipeline {
                         ? !retry || batched
                         : DeserializingMessage.getMessageBatchIndex() < 0;
                 // Only the first evaluation may speculate: its caller repairs a refuted assumption.
-                yield direct ? evaluate(attempt, request.message(), !retry)
-                        : evaluate(attempt, request.message(), null);
+                yield direct ? evaluate(attempt, request.message(), !retry, retry ? null : request.ahead())
+                        : evaluate(attempt, request.message(), null, null);
             }
         };
     }
@@ -951,7 +991,13 @@ final class ModelPipeline {
             DeserializingMessage message,
             ModelCommitBatchingClient.ModelCommitBatch transport,
             int transportSlot,
-            Mode mode) {
+            Mode mode,
+            @With LoadedAhead ahead) {
+        private ExecutionRequest(DeserializingMessage message, ModelCommitBatchingClient.ModelCommitBatch transport,
+                                 int transportSlot, Mode mode) {
+            this(message, transport, transportSlot, mode, null);
+        }
+
         private ExecutionRequest {
             // A check uses the clock of a commit, so that both reach the same answer for an older message.
             if (mode != Mode.REPLAY && mode != Mode.MIGRATE
@@ -1063,8 +1109,11 @@ final class ModelPipeline {
             commitAdmission.release(admissionSession);
             committed = CompletableFuture.failedFuture(failure);
         }
-        return committed.handle((commitResult, failure) ->
-                finishEvaluation(evaluation, effectiveConflictPolicy, failure));
+        Runnable changed = ModelBatchScope.changes(evaluation);
+        return committed.handle((commitResult, failure) -> {
+            changed.run();
+            return finishEvaluation(evaluation, effectiveConflictPolicy, failure);
+        });
     }
 
     /**
@@ -1417,22 +1466,24 @@ final class ModelPipeline {
             // The conflict only tells when the conflicting Models changed; others can have changed since.
             Long current;
             try {
-                CommitAttempt result = retry(attempt, message, retryStateIndex, readsDocument, conflict);
-                current = changesNothing(result) ? missedCommit(result, null) : null;
+                CommitAttempt result = retry(attempt, message, retryStateIndex, true, readsDocument, conflict);
+                current = staleState(attempt);
+                if (current == null && changesNothing(result)) { current = missedCommit(result, null); }
                 if (current == null) { return result; }
             } catch (Throwable failure) {
-                current = missedCommit(attempt, failure);
+                current = staleState(attempt);
+                if (current == null) { current = missedCommit(attempt, failure); }
                 if (current == null) { throw failure; }
             }
             restoreContext(message, original);
-            return retry(attempt, message, current, readsDocument, conflict);
+            return retry(attempt, message, current, false, readsDocument, conflict);
         });
     }
 
-    private CommitAttempt retry(CommitAttempt attempt, DeserializingMessage message, long stateIndex,
+    private CommitAttempt retry(CommitAttempt attempt, DeserializingMessage message, long stateIndex, boolean provisional,
                                 boolean readsDocument, CommitModelsResult conflict) {
         CommitLoader loader = new CommitLoader(stateIndex, false, false, readsDocument);
-        loader.provisionalBoundary = stateIndex;
+        if (provisional) { loader.provisionalBoundary = stateIndex; }
         return validateCascadingAssertions(expandCascadeDeletes(
                 ModelReducer.retry(attempt, message, loader, conflict), message));
     }
@@ -1454,17 +1505,18 @@ final class ModelPipeline {
     private CommitAttempt evaluate(
             CommitAttempt attempt,
             DeserializingMessage initialMessage,
-            boolean mayAssumeAbsent) {
+            boolean mayAssumeAbsent,
+            LoadedAhead ahead) {
         PrefetchSlot cached = ExplicitModelTarget.of(initialMessage) != null
                 ? null : prefetch(initialMessage);
         if (cached != null) {
             if (repository.supplyCurrentModel(
                     cached.target.modelId(), cached.target.modelType(), cached)) {
-                return evaluate(attempt, initialMessage, cached);
+                return evaluate(attempt, initialMessage, cached, null);
             }
         }
         PrefetchSlot absent = mayAssumeAbsent ? assumeAbsent(initialMessage) : null;
-        CommitAttempt evaluation = evaluate(attempt, initialMessage, absent);
+        CommitAttempt evaluation = evaluate(attempt, initialMessage, absent, absent == null ? ahead : null);
         if (absent != null && evaluation.transitions().stream().noneMatch(
                 change -> change.active() && change.after() != null && change.before() == null
                           && change.modelId().equals(absent.target.modelId()))) {
@@ -1480,6 +1532,13 @@ final class ModelPipeline {
      * it: the commit asserts the absence, and a Model that does exist returns the ordinary conflict and reload.
      */
     private PrefetchSlot assumeAbsent(DeserializingMessage message) {
+        MutationPlan.ResolvedModel target = createdModel(message);
+        CommitAttempt absent = target == null ? null : repository.assumeAbsentContext(target);
+        return absent == null ? null : new PrefetchSlot(target, absent);
+    }
+
+    /** The Model of a command that can only create it, or {@code null} if its commit does not assert the absence. */
+    private MutationPlan.ResolvedModel createdModel(DeserializingMessage message) {
         if (conflictPolicy != ModelConflictPolicy.RETRY || maxConflictRetries == 0
             || conflictResolver != DefaultModelConflictResolver.INSTANCE
             || ExplicitModelTarget.of(message) != null
@@ -1502,16 +1561,17 @@ final class ModelPipeline {
                && configuration.conflictPolicy() != ModelConflictPolicy.RETRY) {
             return null;
         }
-        CommitAttempt absent = repository.assumeAbsentContext(target);
-        return absent == null ? null : new PrefetchSlot(target, absent);
+        return target;
     }
 
     private CommitAttempt evaluate(
             CommitAttempt attempt,
             DeserializingMessage initialMessage,
-            PrefetchSlot prefetched) {
-        return evaluateWith(new CommitLoader(
-                null, false, false, false, initialMessage, prefetched), attempt, initialMessage);
+            PrefetchSlot prefetched,
+            LoadedAhead ahead) {
+        CommitLoader loader = new CommitLoader(null, false, false, false, initialMessage, prefetched);
+        loader.ahead = ahead;
+        return evaluateWith(loader, attempt, initialMessage);
     }
 
     private CommitAttempt evaluateWith(CommitLoader loader, CommitAttempt attempt, DeserializingMessage message) {
@@ -1536,7 +1596,7 @@ final class ModelPipeline {
         List<CommitAttempt.Step> steps = evaluation.steps();
         // ACCEPT reapplies at the runtime's requested boundary while holding its admission session.
         // Keep this existing apply-only path free of waits on speculative producers.
-        return ModelBatchScope.evaluate(entry,
+        return ModelBatchScope.reapply(entry,
                 () -> {
                     CommitAttempt reapplied = ModelReducer.reapplySteps(
                             new CommitAttempt(),
@@ -1556,7 +1616,7 @@ final class ModelPipeline {
         ThreadLocalContext.Snapshot context = message.captureContext();
         Supplier<CommitAttempt> evaluation = () -> context.supply(() -> ModelBatchScope.evaluate(entry, action));
         try {
-            return entry.afterDependencies(evaluation, false);
+            return entry.afterDependencies(evaluation, !localHandlingEnabled.getAsBoolean());
         } catch (Throwable failure) {
             return CompletableFuture.failedFuture(failure);
         }
@@ -1844,6 +1904,8 @@ final class ModelPipeline {
         private Long provisionalBoundary;
         /** What this loader read first, at the boundary of all its further reads. */
         private CommitAttempt first;
+        /** Set once the provisional boundary turned out not to be the current one. */
+        private volatile Long currentBoundary;
         /** Whether the cache supplied the provisional boundary, instead of an earlier conflict. */
         private boolean cachedBoundary;
         private Supplier<? extends RuntimeException> incompleteHistory;
@@ -1855,6 +1917,12 @@ final class ModelPipeline {
         private boolean durableOnly;
         private boolean permitsDeferredBoundary;
         private CommitAttempt deferredContext;
+        /** What was loaded while the message waited for its turn, to use or, before that, to fill. */
+        private LoadedAhead ahead;
+        private boolean loadingAhead;
+        /** Whether the initial state was loaded before the handlers of earlier messages had returned. */
+        private boolean loadedAhead;
+        private boolean aliasLoadedAhead;
         private final Map<String, Entity<?>> commitEntities = new LinkedHashMap<>();
         private Map<String, String> aliasResolutions = Map.of();
         private final Map<AncestorPlanKey, AncestorPlan> ancestorPlans =
@@ -1865,25 +1933,38 @@ final class ModelPipeline {
         }
 
         @Override
-        public long nestedBoundary(long readStateIndex, boolean startedCommits) {
+        public long nestedBoundary(long readStateIndex) {
             if (deferredContext != null) {
                 deferredContext.ensureReadBoundary();
                 return deferredContext.readStateIndex();
             }
-            if (cachedBoundary && !startedCommits && mayHaveMissedCommits()) {
-                throw new CommitAttempt.StaleNestedUpdate();
-            }
+            if (cachedBoundary) { requireCurrentState(); }
             return readStateIndex;
         }
 
-        private boolean mayHaveMissedCommits() {
-            try {
-                TrackModelUpdatesResult missed = eventStoreClient.trackModelUpdates(
-                        new TrackModelUpdates(provisionalBoundary, 1, 0L)).join();
-                return !missed.getUpdates().isEmpty() || missed.getLastStateIndex() < missed.getCurrentStateIndex();
-            } catch (RuntimeException unavailable) {
-                return true;
+        @Override
+        public void confirmState() {
+            // Later reads would establish this boundary, and repeat the evaluation if the initial state is not current.
+            if (deferredContext != null) { deferredContext.ensureReadBoundary(); }
+            if (provisionalBoundary == null && currentBoundary == null) { return; }
+            requireCurrentState();
+            // From here on, the state is as good as one that was loaded just now.
+            loadedAhead = aliasLoadedAhead = cachedBoundary = false;
+            provisionalBoundary = null;
+        }
+
+        private void requireCurrentState() {
+            if (currentBoundary == null) {
+                try {
+                    TrackModelUpdatesResult missed = eventStoreClient.trackModelUpdates(
+                            new TrackModelUpdates(provisionalBoundary, 1, 0L)).join();
+                    if (missed.getUpdates().isEmpty() && missed.getLastStateIndex() >= missed.getCurrentStateIndex()) { return; }
+                    currentBoundary = missed.getCurrentStateIndex();
+                } catch (RuntimeException unavailable) {
+                    currentBoundary = provisionalBoundary;
+                }
             }
+            throw new CommitAttempt.StaleState();
         }
 
         private CommitLoader(Long pinnedStateIndex) {
@@ -2085,10 +2166,7 @@ final class ModelPipeline {
             if (resolution.aliasTargets().isEmpty()) { return resolve(resolution, boundary, staged); }
             List<String> lookups = resolution.aliasTargets().stream().flatMap(target -> target.values().stream())
                     .map(MutationPlan.AliasValue::lookup).distinct().toList();
-            var response = eventStoreClient.getModelEvents(new io.fluxzero.common.api.modeling.GetModelEventsByIdentity(
-                    lookups.stream().map(id -> new io.fluxzero.common.api.modeling.ModelEventStreamRequest(id, -1L, 0))
-                            .toList(), io.fluxzero.common.api.modeling.ModelReadBoundary.current(), 0,
-                    io.fluxzero.common.api.modeling.GetModelEventsByIdentity.Selection.ALIAS));
+            var response = aliasOwners(lookups);
             if (response.getStreams().size() != lookups.size()) {
                 throw new EventSourcingException("Explicit alias lookup returned an unexpected stream count");
             }
@@ -2114,7 +2192,7 @@ final class ModelPipeline {
             Map<EntityMetadata.ModelParameter, MutationPlan.DirectReferences> references =
                     new LinkedHashMap<>(resolution.references());
             List<ModelAliasSelection> selections = new ArrayList<>();
-            ModelBatchScope.Snapshot pending = durableOnly ? ModelBatchScope.Snapshot.EMPTY
+            ModelBatchScope.Snapshot pending = !overlaysPending() ? ModelBatchScope.Snapshot.EMPTY
                     : repository.graphStagedValues(io.fluxzero.common.api.modeling.ModelReadBoundary.current());
             Map<String, Entity<?>> visible = new LinkedHashMap<>(pending.values());
             visible.putAll(staged);
@@ -2174,6 +2252,28 @@ final class ModelPipeline {
             }
             return loaded.withIdentitySelections(selections, observations);
         }
+
+        private GetModelEventsResult aliasOwners(List<String> lookups) {
+            if (!loadingAhead && ahead != null && first == null && lookups.equals(ahead.lookups)) {
+                aliasLoadedAhead = true;
+                provisionalBoundary = ahead.owners.getStateIndex();
+                ModelBatchScope.readsSince(ahead.started);
+                return ahead.owners;
+            }
+            GetModelEventsResult result = eventStoreClient.getModelEvents(
+                    new io.fluxzero.common.api.modeling.GetModelEventsByIdentity(
+                    lookups.stream().map(id -> new io.fluxzero.common.api.modeling.ModelEventStreamRequest(id, -1L, 0))
+                            .toList(), io.fluxzero.common.api.modeling.ModelReadBoundary.current(), 0,
+                    io.fluxzero.common.api.modeling.GetModelEventsByIdentity.Selection.ALIAS));
+            if (loadingAhead && first == null) {
+                ahead.lookups = lookups;
+                ahead.owners = result;
+            }
+            return result;
+        }
+
+        /** Whether changes by earlier messages of the batch are shown, which later messages can still wait for. */
+        private boolean overlaysPending() { return !durableOnly && !loadingAhead; }
 
         private CommitAttempt resolve(
                 MutationPlan.Resolution resolution, Long boundary, Map<String, Entity<?>> staged) {
@@ -2344,9 +2444,11 @@ final class ModelPipeline {
                                && !metadata.hasAliases() && metadata.parentReferences().isEmpty()
                                && (policy == ModelConflictPolicy.DEFAULT || policy == ModelConflictPolicy.RETRY);
                     });
-            CommitAttempt loaded = deferred ? repository.loadDeferredDocumentContext(resolution)
+            CommitAttempt loaded = loadedAhead(resolution, boundary, staged);
+            if (loaded == null) {
+                loaded = deferred ? repository.loadDeferredDocumentContext(resolution)
                     : boundary == null && (requiresStorageBoundary || documentOnly) && !migration
-                    ? repository.loadCurrentContext(resolution, staged, !durableOnly)
+                    ? repository.loadCurrentContext(resolution, staged, overlaysPending())
                     : advanceIncompleteDocumentBoundary
                     ? repository.loadRebaseContext(
                             resolution, boundary, staged, true, migration)
@@ -2354,7 +2456,12 @@ final class ModelPipeline {
                             ? repository.loadContext(
                                     resolution, boundary, staged, true, true)
                             : repository.loadContext(
-                                    resolution, boundary, staged, !durableOnly);
+                                    resolution, boundary, staged, overlaysPending());
+                // The cache only gets better while the message waits, but it does not hold a document next to other Models.
+                if (loadingAhead && first == null && (!loaded.cachedBoundary() || resolution.models().stream().map(
+                        target -> EntityMetadata.validate(target.modelType()).rootConfiguration().orElseThrow()
+                                .eventSourced()).distinct().count() > 1)) { ahead.loaded(resolution, loaded); }
+            }
             if (first == null) { first = loaded; }
             if (incompleteHistory == null) { incompleteHistory = loaded.incompleteHistory(); }
             if (durableOnly) { loaded.durableReadsOnly(); }
@@ -2379,6 +2486,27 @@ final class ModelPipeline {
                 combined.putAll(loaded.aliasResolutions());
                 aliasResolutions = Map.copyOf(combined);
             }
+            return loaded;
+        }
+
+        /** Uses the initial state that was loaded ahead, unless a change by this batch is missing in it. */
+        private CommitAttempt loadedAhead(
+                MutationPlan.Resolution resolution, Long boundary, Map<String, Entity<?>> staged) {
+            if (loadingAhead || ahead == null || first != null || !resolution.equals(ahead.resolution)
+                || !staged.isEmpty() || boundary != null && boundary != ahead.context.readStateIndex()) { return null; }
+            Set<String> reads = new LinkedHashSet<>(ahead.context.modelIds());
+            if (ahead.context.ancestorReads() != null) { reads.addAll(ahead.context.ancestorReads().parentCollections()); }
+            if (ModelBatchScope.changedSince(reads, ahead.started)) { return null; }
+            ModelBatchScope.readsSince(ahead.started);
+            if (resolution.hasAncestorDependencies()) {
+                var pending = repository.graphStagedValues(io.fluxzero.common.api.modeling.ModelReadBoundary.current());
+                if (!pending.values(resolution).isEmpty() || pending.values().keySet().stream().anyMatch(reads::contains)) {
+                    return null;
+                }
+            }
+            CommitAttempt loaded = repository.overlayPendingContext(ahead.context, ahead.started);
+            loadedAhead = true;
+            provisional(loaded);
             return loaded;
         }
 
@@ -2439,25 +2567,28 @@ final class ModelPipeline {
             return new HandlerInvoker.DelegatingHandlerInvoker(
                     HandlerInvoker.noOp()) {
                 private ModelBatchScope.CommitCoordination preparedEntry;
+                private volatile LoadedAhead ahead;
 
                 @Override
                 public PreparedInvocation prepareAsyncInvocation() {
                     if (!ModelBatchScope.coordinates(commitPolicy)) {
                         // The commit finishes with its handler.
                         CompletableFuture<Void> finished = new CompletableFuture<>();
-                        return new Turn(finished, () -> finished.complete(null), () -> loadAhead(message));
+                        return new Turn(finished, () -> finished.complete(null), () -> ahead = loadAhead(message));
                     }
                     preparedEntry = ModelBatchScope.register(
                             ModelPipeline.this, message, commitPolicy, batchLifecycle);
-                    return new Turn(preparedEntry.initialized, preparedEntry, () -> loadAhead(message));
+                    return new Turn(preparedEntry.initialized, preparedEntry, () -> ahead = loadAhead(message));
                 }
 
                 @Override
                 public Object invoke(
                         java.util.function.BiFunction<Object, Object, Object> resultCombiner) {
                     ModelBatchScope.CommitCoordination entry = preparedEntry;
+                    LoadedAhead loaded = ahead;
                     preparedEntry = null;
-                    return executeAutomatic(message, commitPolicy, entry);
+                    ahead = null;
+                    return executeAutomatic(message, commitPolicy, entry, loaded);
                 }
             };
         }
@@ -2472,16 +2603,53 @@ final class ModelPipeline {
         public void cancel() { commit.cancel(); }
     }
 
-    /** Caches the Model of a command that waits for its turn, so that commands are only evaluated one after another. */
-    private void loadAhead(DeserializingMessage message) {
+    /**
+     * Loads the initial state of a command that waits for its turn, so that commands are only evaluated one after
+     * another. Returns {@code null} if its evaluation will not have to load it.
+     */
+    private LoadedAhead loadAhead(DeserializingMessage message) {
         try {
-            PrefetchSlot slot = prefetch(message);
-            if (slot != null
-                && !repository.supplyCurrentModel(slot.target.modelId(), slot.target.modelType(), slot)) {
-                repository.loadContext(new MutationPlan.Resolution(List.of(slot.target), List.of()), null, Map.of(), false);
+            PrefetchSlot cached = prefetch(message);
+            if (cached != null && repository.supplyCurrentModel(
+                    cached.target.modelId(), cached.target.modelType(), cached)) { return null; }
+            if (conflictPolicy != ModelConflictPolicy.RETRY || maxConflictRetries == 0
+                || conflictResolver != DefaultModelConflictResolver.INSTANCE) {
+                // Only the cache, which is kept up to date, can hold a state until the evaluation.
+                if (cached != null) {
+                    repository.loadContext(new MutationPlan.Resolution(List.of(cached.target), List.of()), null, Map.of(), false);
+                }
+                return null;
             }
+            MutationPlan.ResolvedModel created = createdModel(message);
+            if (created != null && repository.mayAssumeAbsent(created.modelId())) { return null; }
+            CommitLoader loader = new CommitLoader(null, false, false, false, message, null);
+            loader.loadingAhead = true;
+            loader.ahead = new LoadedAhead(ModelBatchScope.startReading());
+            loader.resolve(message, null, Map.of());
+            return loader.ahead;
         } catch (Throwable ignored) {
             // The evaluation fails in the same way, and reports it.
+            return null;
+        }
+    }
+
+    /**
+     * The durable initial state of a command, read while handlers of earlier messages could still change it. It is
+     * only provisional, like a state from the cache: storage refuses a commit that is based on an older state, and
+     * another outcome only stands if no commit was missed.
+     */
+    private static final class LoadedAhead {
+        private final long started;
+        private List<String> lookups;
+        private GetModelEventsResult owners;
+        private MutationPlan.Resolution resolution;
+        private CommitAttempt context;
+
+        private LoadedAhead(long started) { this.started = started; }
+
+        private void loaded(MutationPlan.Resolution resolution, CommitAttempt context) {
+            this.resolution = resolution;
+            this.context = context;
         }
     }
 
@@ -2493,10 +2661,11 @@ final class ModelPipeline {
     private Object executeAutomatic(
             DeserializingMessage message,
             ModelCommitPolicy commitPolicy,
-            ModelBatchScope.CommitCoordination preparedEntry) {
+            ModelBatchScope.CommitCoordination preparedEntry,
+            LoadedAhead ahead) {
         message.putContext(AutomaticExecution.class, AutomaticExecution.INSTANCE);
         ExecutionRequest request = new ExecutionRequest(
-                message, null, -1, Mode.AUTOMATIC);
+                message, null, -1, Mode.AUTOMATIC, ahead);
         ModelBatchScope.CommitCoordination entry = preparedEntry == null
                 ? ModelBatchScope.register(this, message, commitPolicy, batchLifecycle) : preparedEntry;
         if (commitPolicy.awaitAfterBatch() && awaitAfterHandlerCommitsBeforeResults) {

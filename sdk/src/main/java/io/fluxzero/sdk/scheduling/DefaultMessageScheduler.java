@@ -128,7 +128,7 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
         if (Entity.isLoading()) {
             return CompletableFuture.completedFuture(null);
         }
-        CommitAttempt.noteSideEffect();
+        CommitAttempt.beforeEffect();
         Object originalPayload = message.getPayload();
         message = (Schedule) dispatchInterceptor.interceptDispatch(message, SCHEDULE, null, client.namespace());
         if (message == null) {
@@ -325,7 +325,7 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
         if (Entity.isLoading()) {
             return CompletableFuture.completedFuture(null);
         }
-        CommitAttempt.noteSideEffect();
+        CommitAttempt.beforeEffect();
         var commandMessage = schedule.withMessageId(Fluxzero.currentIdentityProvider().nextTechnicalId());
         var intercepted = deferredCommandDispatchInterceptor.interceptDispatch(
                 commandMessage, COMMAND, null, client.namespace());
@@ -389,6 +389,7 @@ public class DefaultMessageScheduler extends AbstractNamespaced<MessageScheduler
             if (Entity.isLoading()) {
                 return CompletableFuture.completedFuture(null);
             }
+            CommitAttempt.beforeEffect();
             cancelLocalDelivery(scheduleId.toString());
             if (removeInMemorySchedule(scheduleId.toString())) {
                 cancelStoredCopy(scheduleId.toString());

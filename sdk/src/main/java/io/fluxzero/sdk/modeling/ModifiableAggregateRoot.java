@@ -457,7 +457,7 @@ public class ModifiableAggregateRoot<T> extends DelegatingEntity<T> implements A
         }
         try {
             updating = true;
-            CommitAttempt.noteSideEffect();
+            CommitAttempt.beforeEffect();
             boolean firstUpdate = waitingForHandlerEnd.compareAndSet(false, true);
             if (firstUpdate) {
                 getOrCreateActiveAggregates(activeAggregateContext).putIfAbsent(id().toString(), this);

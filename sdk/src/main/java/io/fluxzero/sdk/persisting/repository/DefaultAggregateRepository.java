@@ -22,6 +22,7 @@ import io.fluxzero.common.caching.Cache;
 import io.fluxzero.common.caching.NoOpCache;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.sdk.modeling.ApplyReads;
+import io.fluxzero.sdk.modeling.CommitAttempt;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.AbstractNamespaced;
 import io.fluxzero.sdk.common.Message;
@@ -427,6 +428,7 @@ public class DefaultAggregateRepository extends AbstractNamespaced<AggregateRepo
 
     @Override
     public CompletableFuture<Void> deleteAggregate(Object aggregateId) {
+        CommitAttempt.beforeEffect();
         var type = getAggregatesFor(aggregateId).getOrDefault(aggregateId.toString(), Void.class);
         return delegates.apply(type).delete(aggregateId);
     }

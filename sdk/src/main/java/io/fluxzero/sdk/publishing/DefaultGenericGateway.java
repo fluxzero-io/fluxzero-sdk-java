@@ -192,6 +192,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
                     try {
                         localResult.get().getNow(null);
                     } catch (CompletionException e) {
+                        CommitAttempt.stopIfRepeated(e);
                         log.error("Handler failed to handle a {}",
                                   message.getPayloadClass().getSimpleName(), e.getCause());
                     }
@@ -268,6 +269,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
                         try {
                             localResult.get().getNow(null);
                         } catch (CompletionException e) {
+                            CommitAttempt.stopIfRepeated(e);
                             log.error("Handler failed to handle a {}", message.getPayloadClass().getSimpleName(), e.getCause());
                         }
                     }
@@ -462,7 +464,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
             if (!lastDispatch) {
                 lastPreparedDispatch = preparedDispatch;
             }
-            noteSideEffect();
+            beforeEffect();
             LocalExecution result = LocalExecution.handle(
                     input, messageType, topic, serializer, dispatch, localHandlerRegistry);
             if (result != null) {
@@ -698,12 +700,12 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
                 : PendingRequest.external(updateRoute(serializedMessage), timeout);
     }
 
-    private void noteSideEffect() {
-        if (messageType != MessageType.QUERY && messageType != MessageType.METRICS) { CommitAttempt.noteSideEffect(); }
+    private void beforeEffect() {
+        if (messageType != MessageType.QUERY && messageType != MessageType.METRICS) { CommitAttempt.beforeEffect(); }
     }
 
     private Message interceptDispatch(Message message) {
-        noteSideEffect();
+        beforeEffect();
         return localHandlerRegistry.supportsDeferredExternalization()
                 ? dispatchInterceptor.interceptLocalDispatch(message, messageType, topic, namespace)
                 : dispatchInterceptor.interceptDispatch(message, messageType, topic, namespace);

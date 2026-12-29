@@ -64,6 +64,7 @@ import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.configuration.spring.ConditionalOnMissingProperty;
 import io.fluxzero.sdk.configuration.spring.ConditionalOnProperty;
+import io.fluxzero.sdk.modeling.CommitAttempt;
 import io.fluxzero.sdk.modeling.Entity;
 import io.fluxzero.sdk.modeling.Id;
 import io.fluxzero.sdk.modeling.EntityMetadata;
@@ -3467,7 +3468,7 @@ public class TestFixture implements Given<TestFixture>, When {
                             && m.getMessageType() == MessageType.WEBREQUEST) {
                             testFixture.webFailure = new WebFailure(e, m);
                         }
-                        testFixture.registerError(e);
+                        if (!CommitAttempt.isRepeated(e)) { testFixture.registerError(e); }
                         throw e;
                     } finally {
                         traceScope.close(result, error);

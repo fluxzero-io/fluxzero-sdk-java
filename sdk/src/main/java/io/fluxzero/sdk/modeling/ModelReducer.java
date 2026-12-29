@@ -1845,7 +1845,7 @@ public final class ModelReducer {
                 if (current != null && !nested.isEmpty()) {
                     if (parent == null) {
                         currentPlan.startsUpdates();
-                        readStateIndex = resolver.nestedBoundary(readStateIndex, attempt.startedCommits());
+                        readStateIndex = resolver.nestedBoundary(readStateIndex);
                     } else {
                         parent.ensureReadBoundary();
                         readStateIndex = parent.readStateIndex();
@@ -2694,10 +2694,13 @@ public final class ModelReducer {
 
         /**
          * Returns the boundary at which updates that an apply started can be evaluated. Fails if other Models may have
-         * changed after the current boundary, unless a rule already started commits that a repetition would store again.
+         * changed after the current boundary, unless that was confirmed before a rule committed something separately.
          * Their reads are then checked for conflicts when the update is committed, like all others.
          */
-        default long nestedBoundary(long readStateIndex, boolean startedCommits) { return readStateIndex; }
+        default long nestedBoundary(long readStateIndex) { return readStateIndex; }
+
+        /** Fails if something was committed after the state on which this evaluation is based. */
+        default void confirmState() {}
 
         default CommitAttempt resolveValidation(String id, Class<?> type, long boundary, Map<String, Entity<?>> values) {
             throw new UnsupportedOperationException("Cascading validation requires Model reads");

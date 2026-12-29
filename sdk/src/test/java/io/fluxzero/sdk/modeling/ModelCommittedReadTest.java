@@ -25,6 +25,7 @@ import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.common.api.modeling.TrackModelUpdates;
 import io.fluxzero.common.api.modeling.TrackModelUpdatesResult;
 import io.fluxzero.common.api.modeling.ModelConflictPolicy;
+import io.fluxzero.common.api.modeling.ModelDeletionCascade;
 import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
@@ -35,14 +36,19 @@ import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.Association;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
+import io.fluxzero.sdk.tracking.handling.HandleEvent;
+import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import jakarta.annotation.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -309,17 +315,79 @@ class ModelCommittedReadTest {
         assertEquals(1, links("first"));
     }
 
-    /** Its own commit is not one that it missed, and the storage does not tell whose commit it finds. */
-    @ParameterizedTest
-    @CsvSource({"false,false,false", "false,false,true", "false,true,false",
-                "true,false,false", "true,false,true", "true,true,false"})
-    void anEvaluationThatStoredOrSentSomethingIsNotRepeated(boolean async, boolean send, boolean refuse) throws Exception {
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aRuleOfAnUpdateWithoutChangesSendsOnce(boolean async) throws Exception {
         holdCacheAfterFirst(async);
-        fixture.registerHandlers(new Linker()).givenCommands(new AddCard("second"));
+        List<Object> sent = new CopyOnWriteArrayList<>();
+        fixture.registerHandlers(new Object() {
+            @LocalHandler @HandleEvent void handle(String event) { sent.add(event); }
+        }).givenCommands(new AddCard("second"));
+        assertFalse(isRefused(new SendAndKeep("first", "second")));
+        assertEquals(List.of("checked"), sent);
+    }
+
+    static Stream<Arguments> commitsByRules() {
+        return Stream.of(false, true).flatMap(async -> Arrays.stream(LinkBy.values())
+                .map(how -> Arguments.of(async, how)));
+    }
+
+    /** What a rule commits itself, also indirectly, is not a commit that its update missed. */
+    @ParameterizedTest @MethodSource("commitsByRules")
+    void anEvaluationThatStoredSomethingIsNotRepeated(boolean async, LinkBy how) throws Exception {
+        otherInstance().execute(fc -> Stream.of("second", "third", "wrapper").forEach(
+                id -> Fluxzero.assertAndApply(new AddCard(id))));
+        holdCacheAfterFirst(async);
         checks.set(0);
-        assertEquals(refuse, isRefused(new LinkInRule("first", "second", send, refuse)));
+        assertTrue(isRefused(new LinkInRule("first", "second", how, true)));
         assertEquals(1, checks.get());
         assertEquals(1, links("second"));
+        assertFalse(isRefused(new LinkInRule("first", "second", how, false)));
+        assertFalse(isRefused(new LinkInRuleAndApply("first", "second", "third", how)));
+        assertEquals(3, links("second"));
+        assertEquals(1, links("third"));
+    }
+
+    /** A rule only commits something itself on a state that misses no other commit, so that this happens once. */
+    @ParameterizedTest @MethodSource("commitsByRules")
+    void aRuleStoresNothingOnAnOldState(boolean async, LinkBy how) throws Exception {
+        Fluxzero other = otherInstance();
+        other.execute(fc -> Stream.of("second", "wrapper").forEach(id -> Fluxzero.assertAndApply(new AddCard(id))));
+        holdCacheAfterFirst(async);
+        fixture.givenCommands(new AddCard("third"));
+        assertFalse(isRefused(new LinkAndRequire("first", "second", "third", how)));
+        assertEquals(1, links("second"));
+        other.execute(fc -> Fluxzero.assertAndApply(new Link("first")));
+        assertTrue(isRefused(new LinkAndRequire("first", "second", "absent", how)));
+        assertEquals(2, links("second"));
+        assertEquals(2, links("first"));
+    }
+
+    /** The cached parent that children protect is only compared with the storage when something else is read or stored. */
+    @ParameterizedTest @MethodSource("commitsByRules")
+    void aRuleStoresNothingOnAnOldProtectedParent(boolean async, LinkBy how) throws Exception {
+        Fluxzero other = otherInstance();
+        other.execute(fc -> Stream.of("second", "wrapper").forEach(id -> Fluxzero.assertAndApply(new AddCard(id))));
+        holdCacheAfterFirst(async);
+        fixture.givenCommands(new PutShelf("shelf", 1), new AddBook("book", "shelf"));
+        assertRefused(new RaiseShelfByCheck("shelf", 2));
+        other.execute(fc -> Fluxzero.assertAndApply(new PutShelf("shelf", 5)));
+        assertTrue(isRefused(new RaiseShelfAndRequire("shelf", "second", "absent", how)));
+        assertEquals(1, links("second"));
+    }
+
+    /** A handler that a rule calls by sending something is a part of its evaluation, which stops there if it is old. */
+    @ParameterizedTest @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void aLocalHandlerThatARuleCallsStoresNothingOnAnOldState(boolean async, boolean event) throws Exception {
+        holdCacheAfterFirst(async);
+        fixture.registerHandlers(new Object() {
+            @LocalHandler @HandleCommand void handle(LinkLater command) { Fluxzero.assertAndApply(new Link(command.cardId())); }
+            @LocalHandler @HandleEvent void on(LinkLater event) { Fluxzero.assertAndApply(new Link(event.cardId())); }
+        }).givenCommands(new AddCard("second"));
+        checks.set(0);
+        assertFalse(isRefused(new LinkByLocalHandler("first", "second", event)));
+        assertEquals(1, checks.get());
+        assertEquals(1, links("second"));
+        assertEquals(1, links("first"));
     }
 
     @ParameterizedTest @CsvSource({"false,false", "false,true", "true,false", "true,true"})
@@ -330,13 +398,22 @@ class ModelCommittedReadTest {
         assertEquals(1, links("first"));
     }
 
+    /** What the rule stores itself does not hide that it missed the commit of another Model. */
+    @ParameterizedTest @CsvSource({"false,COMMIT", "false,COMMIT_ASYNC", "false,COMMIT_ALL",
+                                   "true,COMMIT", "true,COMMIT_ASYNC", "true,COMMIT_ALL"})
+    void anUpdateOfWhichARuleStoredSomethingIsNotRefusedOnAnOldState(boolean async, LinkBy how) throws Exception {
+        holdCacheAfterFirst(async);
+        fixture.givenCommands(new AddCard("second"), new AddCard("third"));
+        assertFalse(isRefused(new LinkAndRequire("first", "second", "third", how)));
+        assertEquals(1, links("first"));
+        assertTrue(isRefused(new LinkAndRequire("first", "second", "absent", how)));
+    }
+
     @ParameterizedTest @ValueSource(booleans = {false, true})
-    void aRuleThatChangesAnAggregateIsNotRepeated(boolean async) throws Exception {
+    void aRuleChangesAnAggregateOnce(boolean async) throws Exception {
         holdCacheAfterFirst(async);
         fixture.givenCommands(new AddCard("second"));
-        checks.set(0);
         assertFalse(isRefused(new TotalInRule("first", "second")));
-        assertEquals(1, checks.get());
         int count = fixture.getFluxzero().apply(fc -> Fluxzero.loadAggregate("total", Total.class).get().count());
         assertEquals(1, count);
     }
@@ -469,19 +546,80 @@ class ModelCommittedReadTest {
         }
     }
 
-    record SendLink(String cardId) {}
-    /** Another consumer than the one that waits for it. */
-    @io.fluxzero.sdk.tracking.Consumer(name = "linker")
-    static class Linker {
-        @HandleCommand void handle(SendLink command) { Fluxzero.assertAndApply(new Link(command.cardId())); }
-    }
-
-    record LinkInRule(String cardId, String other, boolean send, boolean refuse) {
+    record SendAndKeep(String cardId, String other) {
         @AssertLegal void check(Card card) {
             checks.incrementAndGet();
             Fluxzero.loadModel(other, Card.class).get();
-            if (send) { Fluxzero.sendCommandAndWait(new SendLink(other)); } else { Fluxzero.assertAndApply(new Link(other)); }
-            if (refuse) { throw new IllegalCommandException("refused"); }
+            Fluxzero.publishEvent("checked");
+        }
+        @Apply Card apply(Card card) { return card; }
+    }
+
+    enum LinkBy {
+        COMMIT, COMMIT_ASYNC, COMMIT_ALL, INDIRECT, IN_CHECK, DELETE_FIRST;
+
+        void link(String cardId) {
+            switch (this) {
+                case COMMIT -> Fluxzero.assertAndApply(new Link(cardId));
+                case COMMIT_ASYNC -> Fluxzero.assertAndApplyAsync(new Link(cardId)).join();
+                case COMMIT_ALL -> Fluxzero.assertAndApplyAllAsync(List.of(new Link(cardId))).join();
+                case INDIRECT -> Fluxzero.assertAndApply(new LinkInRule("wrapper", cardId, COMMIT, false));
+                case IN_CHECK -> Fluxzero.assertLegal(new LinkInRule("wrapper", cardId, COMMIT, false));
+                case DELETE_FIRST -> {
+                    Fluxzero.get().modelRepository().deleteModel("wrapper", ModelDeletionCascade.NONE).join();
+                    COMMIT.link(cardId);
+                }
+            }
+        }
+    }
+
+    record LinkAndRequire(String cardId, String linked, String required, LinkBy how) {
+        @AssertLegal void check(Card card) {
+            Fluxzero.publishEvent("checked");
+            how.link(linked);
+            require(Fluxzero.loadModel(required, Card.class).isPresent());
+        }
+        @Apply Card apply(Card card) { return card.link(); }
+    }
+
+    record RaiseShelfAndRequire(String shelfId, String linked, String required, LinkBy how) {
+        @AssertLegal void check() {
+            how.link(linked);
+            require(Fluxzero.loadModel(required, Card.class).isPresent());
+        }
+        @Apply Shelf apply(Shelf shelf) { return new Shelf(shelfId, shelf.version() + 1); }
+    }
+
+    record LinkLater(String cardId) {}
+
+    record LinkByLocalHandler(String cardId, String other, boolean event) {
+        @AssertLegal void check(Card card) {
+            if (event) { Fluxzero.publishEvent(new LinkLater(other)); }
+            else { Fluxzero.sendAndForgetCommand(new LinkLater(other)); }
+            checks.incrementAndGet();
+        }
+        @Apply Card apply(Card card) { return card.link(); }
+    }
+
+    record LinkInRuleAndApply(String cardId, String inRule, String inApply, LinkBy how) {
+        @AssertLegal void check(Card card) { how.link(inRule); }
+        @Apply Card apply(Card card) {
+            Fluxzero.assertAndApply(new Link(inApply));
+            return card.link();
+        }
+    }
+
+    record LinkInRule(String cardId, String other, LinkBy how, boolean refuse) {
+        @AssertLegal void check(Card card) {
+            if (refuse) {
+                checks.incrementAndGet();
+                Fluxzero.loadModel(other, Card.class).get();
+            }
+            how.link(other);
+            if (refuse) {
+                Fluxzero.loadModel(other, Card.class).get();
+                throw new IllegalCommandException("refused");
+            }
         }
         @Apply Card apply(Card card) { return card; }
     }
@@ -497,7 +635,8 @@ class ModelCommittedReadTest {
         @Apply Card apply(Card card, @Association("other") Card other) { return card.link(); }
     }
 
-    @Aggregate record Total(@EntityId String totalId, int count) {}
+    // Stored before the result, unlike with the default policy.
+    @Aggregate(commitPolicy = AggregateCommitPolicy.SYNC_AFTER_HANDLER) record Total(@EntityId String totalId, int count) {}
     record AddTotal(String totalId) {
         @Apply Total create() { return new Total(totalId, 1); }
         @Apply Total apply(Total total) { return new Total(totalId, total.count() + 1); }
