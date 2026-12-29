@@ -24,6 +24,7 @@ import io.fluxzero.sdk.persisting.keyvalue.client.KeyValueClient;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.common.api.modeling.TrackModelUpdates;
 import io.fluxzero.common.api.modeling.TrackModelUpdatesResult;
+import io.fluxzero.common.api.modeling.ModelConflictPolicy;
 import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
@@ -73,6 +74,7 @@ class ModelCommittedReadTest {
 
     final LaggingClient client = new LaggingClient();
     Map<String, String> properties = Map.of();
+    ModelConflictPolicy conflictPolicy = ModelConflictPolicy.RETRY;
     TestFixture fixture;
 
     @AfterEach void close() { if (fixture != null) { fixture.getFluxzero().close(); } }
@@ -84,7 +86,8 @@ class ModelCommittedReadTest {
     void holdCacheAfterFirst(boolean async) throws Exception {
         // The constructor is protected: only an asynchronous fixture has a factory method that takes a client.
         fixture = new TestFixture(DefaultFluxzero.builder().replacePropertySource(
-                source -> new SimplePropertySource(properties)), fluxzero -> List.of(), client, !async) {};
+                source -> new SimplePropertySource(properties)).configureModelConflictHandling(
+                        conflictPolicy, DefaultModelConflictResolver.INSTANCE, 10), fluxzero -> List.of(), client, !async) {};
         fixture.givenCommands(new AddCard("first"));
         awaitCacheTracker();
         // The tracker only knows Models that were loaded after it started.
@@ -292,6 +295,18 @@ class ModelCommittedReadTest {
         // Commits that the result does not depend on do not cause another evaluation.
         expectChecksAndRequests(1, List.of("events", "updates"), new CopyLinks("first", "third"));
         expectChecksAndRequests(1, List.of(), new KeepLinks("first"));
+    }
+
+    /** The evaluation on its own last commit can still miss a later one by another application. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void anUpdateThatCannotBeRetriedAlsoSeesWhatAnotherInstanceChanged(boolean async) throws Exception {
+        conflictPolicy = ModelConflictPolicy.FAIL;
+        otherInstance().execute(fc -> Fluxzero.assertAndApply(new AddCard("other")));
+        holdCacheAfterFirst(async);
+        fixture.givenCommands(new AddCard("later"));
+        otherInstance().execute(fc -> Fluxzero.assertAndApply(new Link("other")));
+        fixture.whenCommand(new CopyLinks("first", "other")).expectSuccessfulResult();
+        assertEquals(1, links("first"));
     }
 
     /** Its own commit is not one that it missed, and the storage does not tell whose commit it finds. */

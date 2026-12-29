@@ -314,6 +314,19 @@ class ModelHandlingOrderTest {
                 });
     }
 
+    /** The function already reads one of the parts, which must not hide what the other earlier command added. */
+    @ParameterizedTest @MethodSource("policiesAndModes")
+    void aStagedGraphContainsTheChildrenOfEarlierCommands(ModelCommitPolicy policy, ConsumerHandlingMode mode) {
+        fixture(policy, mode).givenCommands(new Append("log", "a"), new Append("other", "b"), new AddPart("other", "p1"))
+                .whenApplying(fc -> sendTogether(new MovePart("log", "p1"), new AddPart("log", "p2"), new RemoveParts("log", "p1")).get(2))
+                .expectResult(List.of("p1", "p2"))
+                .expectThat(fc -> {
+                    Graph<Log> log = Fluxzero.loadCurrentGraph("log", Log.class);
+                    assertEquals(List.of("a", "part of log"), log.get().lines());
+                    assertEquals(List.of(), log.childModels(Part.class));
+                });
+    }
+
     @ParameterizedTest @MethodSource("policiesAndModes")
     void thePreviousValueOfAPendingChangeIsKnown(ModelCommitPolicy policy, ConsumerHandlingMode mode) {
         fixture(policy, mode).givenCommands(new Append("log", "a"))
@@ -590,6 +603,9 @@ class ModelHandlingOrderTest {
         Log apply(Graph<Log> log) { return log.get().with(log.children(Part.class).size() + " parts"); }
     }
 
+    /** Removes all parts of a log, and notes in it of which log the given part was. */
+    record RemoveParts(@RoutingKey String logId, String partId) {}
+
     record RemovePart(@RoutingKey String logId, String partId) {
         @Apply
         Part apply(Part part) { return null; }
@@ -767,6 +783,16 @@ class ModelHandlingOrderTest {
     record GetLines(@RoutingKey String logId) {}
 
     static class LogHandler {
+        @HandleCommand
+        List<String> handle(RemoveParts command) {
+            Graph<Log> log = Fluxzero.loadModel(command.logId(), Log.class).stageChanges();
+            log.update(value -> value.with("part of " + Fluxzero.loadModel(command.partId(), Part.class).get().logId()));
+            List<Graph<Part>> parts = log.children(Part.class);
+            parts.forEach(Graph::delete);
+            log.commit();
+            return parts.stream().map(part -> part.id().toString()).sorted().toList();
+        }
+
         @HandleCommand
         void handle(AppendInHandler command) {
             Fluxzero.assertAndApply(new Append(command.logId(), command.line()));

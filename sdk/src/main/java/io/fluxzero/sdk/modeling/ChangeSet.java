@@ -33,7 +33,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
@@ -134,10 +133,10 @@ final class ChangeSet {
                     ? null : evaluation.boundary();
         }
 
-        GraphMutation mutation(int index, boolean retry) {
+        GraphMutation mutation(int index) {
             Action action = evaluation.actions().get(index);
             // At another state, the function can also read other values of Models that it loads.
-            return retry || current ? action.mutation() : action.shown();
+            return current ? action.mutation() : action.shown();
         }
 
         /** Whether the action is only checked. A new check is evaluated as the update that it checks. */
@@ -208,18 +207,15 @@ final class ChangeSet {
     }
 
     /**
-     * Commits a change of the Model of a Graph. The function first runs in that commit, on the current value. If there
-     * was no such Model when the Graph was loaded, it only creates the Model.
+     * Commits a change of the Model of a Graph. The function runs in that commit, on the current value. If there was no
+     * such Model when the Graph was loaded, it only creates the Model.
      */
-    static void commitDirectly(Graph<?> graph, UnaryOperator<Entity<?>> function) {
+    static void commitDirectly(Graph<?> graph, boolean absent, UnaryOperator<Entity<?>> function) {
         requireOutsideEvaluation();
-        boolean absent = graph.get() == null;
         Message message = ModelCommitHandlerRegistry.modelMessage(graph);
-        AtomicBoolean ran = new AtomicBoolean();
         GraphMutation change = new GraphMutation(graph.id().toString(), graph.type(), null, null, absent, null, current -> {
             if (absent && current.isPresent()) { throw conflict(message.getMessageId(), current); }
-            return ran.getAndSet(true) ? function.apply(current)
-                    : CommitAttempt.firstRun(() -> function.apply(current));
+            return function.apply(current);
         });
         await(Fluxzero.get().executeModelCommit(message.withPayload(new Evaluation(
                 List.of(Action.change(message, change)), null, Map.of(), null, graph.revisionStateIndex()))));
@@ -302,6 +298,7 @@ final class ChangeSet {
     }
 
     static void requireOutsideEvaluation() {
+        CommitAttempt.requireOutsideChange();
         if (CommitAttempt.insideEvaluation()) {
             throw new IllegalStateException(
                     "Changes cannot be staged while a Model is being changed, checked or rebuilt. Let an "

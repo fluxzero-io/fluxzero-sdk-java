@@ -1322,7 +1322,9 @@ final class GraphState {
                            new Identity(root.id(), root.id().toString(), true, root.type(), false));
         }
         LinkedHashMap<String, NodeData> data = entityData(models);
-        data.putIfAbsent(root.id().toString(), NodeData.entity(root));
+        String rootId = root.id().toString();
+        // The given root can differ from the Model as it was read, which has another type if it does not exist.
+        if (models.get(rootId) != root) { data.put(rootId, NodeData.entity(root)); }
         Node rootNode = new Node(data.get(root.id().toString()), null, null, true);
         List<Node> placements = new ArrayList<>();
         placements.add(rootNode);
@@ -3458,17 +3460,20 @@ final class GraphView<T> implements Graph<T> {
         if (storesDirectly()) {
             // A value from a search result can be older than the Model that is changed.
             if (node.data().materialized()) { return current().update(update); }
-            if (node.data().entity(node) != null) { return updateDirectly(update); }
+            Entity<?> stored = node.data().entity(node);
+            if (stored != null) { return updateDirectly(stored.isEmpty(), update); }
         }
-        return operate(entity -> entity.update(update), graph -> graph.update(update), true);
+        UnaryOperator<T> change = EntityMetadata.of(type()).isModel() ? CommitAttempt.change(update) : update;
+        return operate(entity -> entity.update(change), graph -> graph.update(update), true);
     }
 
     /** Commits a change of which the function runs in that commit, which thereby guards what the function reads. */
     @SuppressWarnings("unchecked")
-    private Graph<T> updateDirectly(UnaryOperator<T> update) {
+    private Graph<T> updateDirectly(boolean absent, UnaryOperator<T> update) {
         Graphs.requireOwnNamespace(this);
         String id = id().toString();
-        ChangeSet.commitDirectly(this, current -> ((Entity<T>) current).update(update));
+        UnaryOperator<T> change = CommitAttempt.change(update);
+        ChangeSet.commitDirectly(this, absent, current -> ((Entity<T>) current).update(change));
         return stored(id, type());
     }
 
@@ -3477,6 +3482,7 @@ final class GraphView<T> implements Graph<T> {
      * of the evaluation in which it is made, or of nothing, as with an older state or a value without repository.
      */
     private boolean storesDirectly() {
+        if (!past() && node.data().type() != null && storedByApplication()) { CommitAttempt.requireOutsideChange(); }
         if (context.readContext() != null || past() || CommitAttempt.insideEvaluation()
             || node.data().type() == null
             || !(state.repository() instanceof DefaultModelRepository) && !inApplicationRepository()) {
@@ -3528,6 +3534,8 @@ final class GraphView<T> implements Graph<T> {
         }
         Graphs.requireOwnNamespace(this);
         if (node.data().materialized()) { return current().stageChanges(); }
+        // What a staged change reads is as of one moment, so earlier changes of the message batch have to be stored first.
+        ((ModelGraphResolver) state.repository()).graphStagedValues(ModelReadBoundary.current());
         return new StagedGraph<>(new ChangeSet(), this);
     }
 

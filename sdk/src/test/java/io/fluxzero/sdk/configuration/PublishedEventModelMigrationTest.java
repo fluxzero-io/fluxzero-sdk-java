@@ -227,19 +227,23 @@ class PublishedEventModelMigrationTest {
     void anEventThatCannotBeAppliedIsOnlySkippedIfItWasMigratedBefore() {
         var client = LocalClient.newInstance(null);
         var serializer = new JacksonSerializer();
+        var limit = new Message(new LegacyLimit("legacy", 1));
         try (var application = (DefaultFluxzero) DefaultFluxzero.builder().disableAutomaticTracking().build(client)) {
             application.registerHandlers(LegacyModel.class);
             client.getGatewayClient(EVENT).append(Guarantee.STORED,
-                    new Message(new LegacyIncrement("legacy", 1)).serialize(serializer),
-                    new Message(new LegacyLimit("legacy", 1)).serialize(serializer),
+                    new Message(new LegacyIncrement("legacy", 1)).serialize(serializer), limit.serialize(serializer),
                     new Message(new LegacyIncrement("legacy", 5)).serialize(serializer),
-                    new Message(new LegacyLimit("legacy", 5)).serialize(serializer)).join();
+                    new Message(new LegacyLimit("legacy", 5)).serialize(serializer),
+                    limit.serialize(serializer)).join();
             var events = serializer.deserializeMessages(
                     client.getTrackingClient(EVENT).readFromIndex(0L, 100).stream(), EVENT).toList();
             events.subList(0, 3).forEach(event -> application.migratePublishedEvent(event).join());
             application.migratePublishedEvent(events.get(1)).join();
             assertThrows(java.util.concurrent.CompletionException.class,
                          () -> application.migratePublishedEvent(events.get(3)).join());
+            // The same message was published twice, and only the first one was migrated.
+            assertThrows(java.util.concurrent.CompletionException.class,
+                         () -> application.migratePublishedEvent(events.get(4)).join());
             // The changes of a type that was added later were never stored.
             application.registerHandlers(LegacyLimitLog.class);
             assertThrows(java.util.concurrent.CompletionException.class,

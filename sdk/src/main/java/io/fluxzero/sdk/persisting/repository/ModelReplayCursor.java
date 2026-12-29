@@ -3663,8 +3663,13 @@ final class ModelReplayCursor {
                         new ModelKey(state.target.modelId(), state.target.modelType()), state.base));
                 return reconstructResolved(targets, pinned, cacheAtBoundary, probe, heads.heads(), readTokens, bases);
             }
-            ModelReplayCursor.LoadResult loaded =
-                    ModelReplayCursor.this.loadOwnedCursors(
+            if (expectedHeads != null && window.boundary().stateIndex() != null) {
+                // There was no such Model or alias at this state. By now, another application can have assigned the alias.
+                cursors.keySet().removeIf(id -> expectedHeads.get(id) == null);
+            }
+            ModelReplayCursor.LoadResult loaded = cursors.isEmpty()
+                    ? new LoadResult(window.boundary().stateIndex(), Map.of())
+                    : ModelReplayCursor.this.loadOwnedCursors(
                             cursors, window.boundary(),
                             page -> {
                                 if (expectedHeads != null) {

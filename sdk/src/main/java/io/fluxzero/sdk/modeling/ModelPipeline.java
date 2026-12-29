@@ -759,7 +759,9 @@ final class ModelPipeline {
             if (missesLocalCommit(request, result, latestLocalCommit)) {
                 restoreContext(message, original);
                 ModelBatchScope.restartEvaluation();
-                return evaluateWith(new CommitLoader(latestLocalCommit), attempt, message);
+                CommitLoader loader = new CommitLoader(latestLocalCommit);
+                loader.provisionalBoundary = latestLocalCommit;
+                result = evaluateWith(loader, attempt, message);
             }
             boolean conflicts = switch (request.mode()) {
                 // A changed Graph holds the value to store, so that a later state cannot make it change more.

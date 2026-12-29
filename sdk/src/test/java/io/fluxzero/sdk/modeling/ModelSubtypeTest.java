@@ -15,6 +15,7 @@ package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
+import io.fluxzero.sdk.tracking.handling.HandleMetrics;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.Collections;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
@@ -673,6 +674,62 @@ class ModelSubtypeTest {
                         List.of("cat Cat 1", "graph of a cat Cat 1", "graph of a dog Dog 1", "graph of Cat 1",
                                 "graph of Dog 1", "nullable cat Cat 1", "pet Cat 1", "pet Dog 1"),
                         seen.stream().sorted(String.CASE_INSENSITIVE_ORDER).toList()));
+    }
+
+    /** The type that a handler asks for is all that is known of a Model that does not exist. */
+    @ParameterizedTest
+    @CsvSource({"false, false", "false, true", "true, false", "true, true"})
+    void aGraphOfAnAbsentModelHasTheTypeThatTheHandlerAsksFor(boolean async, boolean deleted) {
+        List<Class<?>> types = new CopyOnWriteArrayList<>();
+        (async ? TestFixture.createAsync() : TestFixture.create()).registerHandlers(Pet.class, new Object() {
+            @HandleEvent void handle(Seen event, Graph<Cat> cat) { types.add(cat.type()); }
+        }, new Object() {
+            @HandleEvent void handle(Seen event, @Nullable Graph<Cat> cat) { types.add(cat.type()); }
+        }).given(fc -> { if (deleted) { Fluxzero.loadModel("pet", Pet.class).update(pet -> new Cat("pet", 0, 0, List.of(), List.of())).delete(); } })
+                .whenEvent(new Seen("pet")).expectNoErrors()
+                .expectThat(fc -> assertEquals(List.of(Cat.class, Cat.class), types));
+    }
+
+    record Seen(String petId) {}
+    @Model(searchable = false) record Shelter(@EntityId String shelterId) {}
+
+    /** Asking for another Model than the ID is of is a mistake in that handler, of which the others have no trouble. */
+    @ParameterizedTest
+    @CsvSource({"false, false", "false, true", "true, false", "true, true"})
+    void aHandlerThatAsksForAnotherModelDoesNotKeepTheOthersFromTheEvent(boolean async, boolean local) {
+        List<String> seen = new CopyOnWriteArrayList<>();
+        (async ? TestFixture.createAsync() : TestFixture.create()).registerHandlers(Pet.class, Shelter.class)
+                .registerHandlers(local ? new Object[]{new Object() {
+                    @LocalHandler @HandleEvent void handle(Seen event, Cat cat) { seen.add("cat"); }
+                }, new Object() {
+                    @LocalHandler @HandleEvent void handle(Seen event, @Nullable Cat cat) { seen.add("nullable cat"); }
+                }, new Object() {
+                    @LocalHandler @HandleEvent void handle(Seen event, Graph<Pet> pet) { seen.add("graph of " + pet.get()); }
+                }, new Object() {
+                    @LocalHandler @HandleEvent void handle(Seen event) { seen.add("event"); }
+                }} : new Object[]{new Object() {
+                    @HandleEvent void handle(Seen event, Cat cat) { seen.add("cat"); }
+                }, new Object() {
+                    @HandleEvent void handle(Seen event, @Nullable Cat cat) { seen.add("nullable cat"); }
+                }, new Object() {
+                    @HandleEvent void handle(Seen event, Graph<Pet> pet) { seen.add("graph of " + pet.get()); }
+                }, new Object() {
+                    @HandleEvent void handle(Seen event) { seen.add("event"); }
+                }}).given(fc -> Fluxzero.loadModel("shelter", Shelter.class).update(shelter -> new Shelter("shelter")))
+                .whenEvent(new Seen("shelter"))
+                .expectThat(fc -> assertEquals(List.of("event"), seen));
+    }
+
+    /** Only handlers of events and schedules are skipped. Any other must not take a Model of another type for an absent one. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void aMetricsHandlerDoesNotGetAModelOfAnotherTypeAsAbsent(boolean async) {
+        List<Object> seen = new CopyOnWriteArrayList<>();
+        (async ? TestFixture.createAsync() : TestFixture.create()).registerHandlers(Pet.class, new Object() {
+            @HandleMetrics void handle(Seen event, @Nullable Cat cat) { seen.add(cat == null ? "absent" : cat); }
+        }).givenCommands(new Adopt("dog", Dog.class, 0))
+                .whenExecuting(fc -> { Fluxzero.publishMetrics(new Seen("nobody")); Fluxzero.publishMetrics(new Seen("dog")); })
+                .expectThat(fc -> assertEquals(List.of("absent"), seen));
     }
 
     private static Object[] watchers(List<String> seen) {

@@ -167,6 +167,20 @@ class StageChangesTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
+    void aStagedCheckStoresNothing(boolean async) {
+        fixture(async).givenCommands(new CreateEs("order"))
+                .whenExecuting(fc -> {
+                    assertEquals("new", stagedChanges(EsOrder.class).assertLegal(new AppendEs("order", "a")).commit().get().name());
+                    stagedChanges(EsOrder.class).apply(new AppendEs("order", "b"))
+                            .assertLegal(new AppendIfNamed("order", "newb", "c")).commit();
+                })
+                .expectSuccessfulResult()
+                .expectOnlyEvents(new AppendEs("order", "b"))
+                .expectThat(fc -> assertEquals("newb", rebuilt(EsOrder.class, "order").name()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void anAliasThatIsFreeByNowCanBeUsed(boolean async) {
         fixture(async).givenCommands(new CreateEs("order"), new CreateLabel("first", "order", "a"),
                                      new CreateLabel("second", "order", "b"))

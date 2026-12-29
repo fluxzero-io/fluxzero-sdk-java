@@ -130,9 +130,10 @@ final class StagedGraph<T> implements Graph<T> {
     public Graph<T> update(UnaryOperator<T> update) {
         Objects.requireNonNull(update, "update");
         GraphView<T> view = view();
+        UnaryOperator<T> change = CommitAttempt.change(update);
         return add(List.of(Action.change(ModelCommitHandlerRegistry.modelMessage(view), new GraphMutation(
                 view.id().toString(), view.type(), null, null, false, null,
-                entity -> changes.evaluate(() -> ((Entity<T>) entity).update(update))))));
+                entity -> changes.evaluate(() -> ((Entity<T>) entity).update(change))))));
     }
 
     @Override

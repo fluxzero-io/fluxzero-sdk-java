@@ -235,7 +235,12 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
             }
             if (dependsOnModel(parameter, model, message, references)) {
                 // The handler would load this context anyway.
-                return binding.get().suits(parameter, model, message, references, plan);
+                try {
+                    return binding.get().suits(parameter, model, message, references, plan);
+                } catch (RuntimeException unreadable) {
+                    // This handler fails with that when it is invoked, while other handlers still get the message.
+                    return true;
+                }
             }
             return true;
         }
@@ -258,22 +263,27 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
                && modelContext(input).isEmpty();
     }
 
+    /** Whether a message has already happened, so that it cannot be refused by a handler of which the Model is unsuitable. */
+    static boolean canSkip(MessageType type) {
+        return type == MessageType.EVENT || type == MessageType.NOTIFICATION || type == MessageType.SCHEDULE;
+    }
+
     /**
-     * Whether the Model of an event, notification or schedule handler has to be loaded while matching. Such a message has
-     * already happened and cannot be refused, so its handler is skipped if a non-null Model is absent, or if the Model has
+     * Whether the Model of an event, notification or schedule handler has to be loaded while matching. The handler is
+     * skipped if a non-null Model is absent, or if the Model has
      * another type. The Graph of a Model that does not exist is empty, but without an ancestor there is no Graph. The
      * check needs the handled message as the current message so the load uses its read boundary.
      */
     private static boolean dependsOnModel(
             Parameter parameter, EntityMetadata.ModelParameter model, DeserializingMessage message,
             MutationPlan.DirectReferences references) {
-        return (message.getMessageType() == MessageType.EVENT || message.getMessageType() == MessageType.NOTIFICATION
-                || message.getMessageType() == MessageType.SCHEDULE)
+        return canSkip(message.getMessageType())
                && (references.present() && oneOfSeveralTypes(model)
                    || !(model.graphWrapped() && references.present()) && !isNullable(parameter))
                && DeserializingMessage.getCurrent() == message && !Entity.isLoading();
     }
 
+    @SuppressWarnings("unchecked")
     private static Object modelArgument(
             Parameter parameter, EntityMetadata.ModelParameter model, Object input,
             EntityMetadata.ExecutableParameters plan) {
@@ -311,6 +321,9 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
                 : context.resolve(model.modelType(), model.associationProperty());
         if (entity != null && entity.isPresent() && !model.modelType().isInstance(entity.get())) { entity = null; }
         if (model.graphWrapped() && entity != null) {
+            if (entity.isEmpty() && asksForSubtype(entity.type(), model)) {
+                entity = ((Entity<Object>) entity).withType((Class<Object>) model.modelType());
+            }
             return Graphs.lazy(entity, context, modelRepository(input));
         }
         if (entity == null || !entity.isPresent()) {
@@ -323,6 +336,14 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
                             model.modelType().getName())));
         }
         return entity.get();
+    }
+
+    /**
+     * Whether only the parameter tells which type of the hierarchy is meant. An event handler gets a Model of any type, so
+     * that one that does not exist is found as the type that the whole hierarchy has in common.
+     */
+    private static boolean asksForSubtype(Class<?> found, EntityMetadata.ModelParameter model) {
+        return found != model.modelType() && found.isAssignableFrom(model.modelType());
     }
 
     /**
@@ -470,19 +491,26 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
                 identities.forEach((requested, identity) -> {
                     Class<?> type = identity.entity() instanceof ModelGraphResolver.HeadValue head
                             ? head.type() : types.get(requested);
-                    graphs.put(requested, GraphState.identity(
-                            identity.modelId(), identity.modelId(), true, type, repository)
-                            .retainIdentity(identity).valueHistory(identity.historical()).root());
+                    graphs.put(requested, graph(identity, type, repository));
                 });
             }
             return graphs;
+        }
+
+        private static Graph<?> graph(ModelGraphResolver.Identity identity, Class<?> type, ModelRepository repository) {
+            return GraphState.identity(identity.modelId(), identity.modelId(), true, type, repository)
+                    .retainIdentity(identity).valueHistory(identity.historical()).root();
         }
 
         private Graph<?> graph(Parameter parameter, EntityMetadata.ModelParameter model,
                                MutationPlan.DirectReferences references, ModelGraphResolver resolver,
                                ModelRepository repository) {
             Map<String, Graph<?>> bound = graphs(resolver, repository);
-            if (references.present()) { return bound.get(references.modelId()); }
+            if (references.present()) {
+                Graph<?> graph = bound.get(references.modelId());
+                return graph != null && asksForSubtype(graph.type(), model)
+                        ? graph(identities.get(references.modelId()), model.modelType(), repository) : graph;
+            }
             Map<String, Graph<?>> ancestors = new LinkedHashMap<>();
             bound.values().forEach(source -> source.ancestor(model.modelType())
                     .ifPresent(parent -> ancestors.put(parent.id().toString(), parent)));

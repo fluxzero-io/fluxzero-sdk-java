@@ -40,6 +40,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
@@ -47,6 +48,7 @@ import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 import static io.fluxzero.sdk.tracking.IndexUtils.maxIndexFromMillis;
 import static io.fluxzero.sdk.tracking.IndexUtils.millisFromIndex;
@@ -261,6 +263,7 @@ public final class CommitAttempt {
 
     /** Internal guard before a public asynchronous mutation leaves its originating thread. */
     public static void requireNoAtomicCallback(ModelRepository repository) {
+        if (!ownsNestedUpdates(repository)) { requireOutsideChange(); }
         CommitAttempt context = currentReadContext(repository);
         if (context != null && context.readsDurableStateOnly()) {
             throw new IllegalStateException("Atomic Graph callbacks must stage changes, not start nested commits");
@@ -652,6 +655,36 @@ public final class CommitAttempt {
                || ImmutableRoot.isReplayingModel() || DefaultEntityHelper.isEvaluating();
     }
 
+    /** The evaluation, if any, in which the function of a changed Graph runs. */
+    private static final ThreadLocal<Optional<CommitAttempt>> changeEvaluation = new ThreadLocal<>();
+
+    /**
+     * Guards the function of a changed Graph. The function can run again on a later state, so it can only read: it cannot
+     * start updates itself. It gets the message that was handled when the Graph was changed as the current message.
+     */
+    static <T> UnaryOperator<T> change(UnaryOperator<T> function) {
+        DeserializingMessage message = DeserializingMessage.getCurrent();
+        return value -> {
+            Optional<CommitAttempt> previous = changeEvaluation.get();
+            changeEvaluation.set(Optional.ofNullable(graphInvocation.get()));
+            try {
+                return DeserializingMessage.withCurrent(message, () -> function.apply(value));
+            } finally {
+                if (previous == null) { changeEvaluation.remove(); } else { changeEvaluation.set(previous); }
+            }
+        };
+    }
+
+    /** Refuses a commit by the function of a changed Graph. A check that the function starts can still compute updates. */
+    static void requireOutsideChange() {
+        Optional<CommitAttempt> evaluation = changeEvaluation.get();
+        if (evaluation != null && evaluation.orElse(null) == graphInvocation.get()) {
+            throw new IllegalStateException(
+                    "The function of Graph.update can run more than once, so it cannot store other changes. Make those before "
+                    + "or after the update, or let an @InterceptApply method return the updates that belong together.");
+        }
+    }
+
     static <R> R withGraphReads(CommitAttempt context, Supplier<R> action) {
         CommitAttempt previous = graphInvocation.get();
         CommitAttempt owner = context.graphReadOwner;
@@ -934,18 +967,6 @@ public final class CommitAttempt {
             return result;
         }
     }
-
-    /**
-     * Repeats an operation that ran before, such as the function of a changed Graph. The updates that it starts were
-     * started when it ran first, so they are not started again.
-     */
-    static <R> R repeat(CommitAttempt context, Supplier<R> operation) {
-        return context.withNestedUpdates(new NestedUpdates(NestedUpdates.Purpose.REPLAY, false),
-                                         () -> withGraphReads(context, operation));
-    }
-
-    /** Runs a function of a changed Graph that did not run before, so that the updates that it starts are commits. */
-    static <R> R firstRun(Supplier<R> function) { return graphInvocation.get().withNestedUpdates(null, function); }
 
     /**
      * Internal signal: an update started another one while the evaluation reads at the boundary of a cached Model. The
@@ -1736,9 +1757,8 @@ public final class CommitAttempt {
         result.aliasSelections = aliasSelections;
         result.identitySelections = identitySelections;
         result.identityObservations = identityObservations;
-        // Mostly the first values of this step: copying their IDs would cost as much as the changes of all steps before.
-        result.changedModels = changedModels.isEmpty() ? values.keySet() : new LinkedHashSet<>(changedModels);
-        if (!changedModels.isEmpty()) { result.changedModels.addAll(values.keySet()); }
+        // The first values are those of all steps before. Later ones are from this step, which a rebuild repeats.
+        result.changedModels = changedModels.isEmpty() ? values.keySet() : changedModels;
         result.overlayAliasSelections(values);
         return result;
     }
@@ -1857,7 +1877,6 @@ public final class CommitAttempt {
     @SuppressWarnings({"rawtypes", "unchecked"})
     private static Entity<?> withValue(Entity<?> current, Class modelType, Object value, Entity<?> replaced,
                                        RelationshipChange relationships) {
-        if (replaced == null && value == null && current.isPresent()) { replaced = current; }
         if (current instanceof ImmutableModelRoot<?>) {
             // The stored position stays that of the loaded revision, which is what the commit expects.
             var result = ((ImmutableModelRoot<Object>) current).toBuilder().value(value)

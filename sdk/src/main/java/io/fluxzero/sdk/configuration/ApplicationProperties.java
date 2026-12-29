@@ -30,6 +30,7 @@ import io.fluxzero.common.application.SystemPropertiesSource;
 import io.fluxzero.common.encryption.Encryption;
 import io.fluxzero.common.encryption.NoOpEncryption;
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.modeling.ApplyReads;
 import lombok.extern.slf4j.Slf4j;
 
 import java.time.Duration;
@@ -598,6 +599,7 @@ public class ApplicationProperties {
      * Returns the raw string property for the given key, or {@code null} if not found.
      */
     public static String getProperty(String name) {
+        noteRead(name);
         return getPropertySource().get(name);
     }
 
@@ -635,6 +637,7 @@ public class ApplicationProperties {
      * Empty values count as configured; lower-priority names are not read once a value is found.
      */
     public static String getProperty(String name, String defaultValue, String... fallbackNames) {
+        noteRead(name);
         PropertySource source = getPropertySource();
         String value = source.get(name);
         if (value != null) {
@@ -679,6 +682,7 @@ public class ApplicationProperties {
      * returns an empty {@link Optional}.
      */
     public static String getFirstAvailableProperty(String... propertyNames) {
+        Arrays.stream(propertyNames).forEach(ApplicationProperties::noteRead);
         var source = getPropertySource();
         return Arrays.stream(propertyNames)
                 .map(source::get).filter(Objects::nonNull).findFirst().orElse(null);
@@ -688,6 +692,7 @@ public class ApplicationProperties {
      * Returns the configured platform task ID, or {@code null} when the application does not run as a known task.
      */
     public static String getTaskId() {
+        ApplyReads.noteOther();
         return getTaskId(getPropertySource());
     }
 
@@ -707,6 +712,7 @@ public class ApplicationProperties {
      * Callers should create this ID once and retain it across reconnects.
      */
     public static String createClientId() {
+        ApplyReads.noteOther();
         return createClientId(getPropertySource());
     }
 
@@ -805,6 +811,7 @@ public class ApplicationProperties {
      * <p>Placeholders use the syntax {@code ${propertyName}}.
      */
     public static String substituteProperties(String template) {
+        if (template != null && template.contains("${")) { ApplyReads.noteOther(); }
         return getPropertySource().substituteProperties(template);
     }
 
@@ -813,6 +820,7 @@ public class ApplicationProperties {
      * <p>Placeholders use the syntax {@code ${propertyName}}.
      */
     public static Properties substituteProperties(Properties properties) {
+        ApplyReads.noteOther();
         return getPropertySource().substituteProperties(properties);
     }
 
@@ -821,6 +829,7 @@ public class ApplicationProperties {
      * <p>By default, wraps the encryption from the current {@link PropertySource}.
      */
     public static Encryption getEncryption() {
+        ApplyReads.noteOther();
         return getPropertySource().getEncryption();
     }
 
@@ -835,6 +844,7 @@ public class ApplicationProperties {
      * @throws IllegalStateException if an encryption key is required and none is configured
      */
     public static String encryptValue(String value) {
+        ApplyReads.noteOther();
         DecryptingPropertySource source = getPropertySource();
         Encryption encryption = source.getEncryption();
         if (NoOpEncryption.INSTANCE.getAlgorithm().equals(encryption.getAlgorithm())) {
@@ -946,6 +956,14 @@ public class ApplicationProperties {
             ConfigurationDiagnostics.warn("Invalid file watch settings, using FILE mode every 10 seconds");
             return new FileWatcher.Settings(FileWatcher.Mode.FILE, null, defaults.errorAfter(), limits);
         }
+    }
+
+    /**
+     * Another deployment can have another value when it rebuilds a Model. The SDK also reads its own settings while an
+     * {@code @Apply} method runs; those do not determine the resulting value.
+     */
+    private static void noteRead(String name) {
+        if (!name.startsWith("fluxzero.")) { ApplyReads.noteOther(); }
     }
 
     static DecryptingPropertySource getPropertySource() {

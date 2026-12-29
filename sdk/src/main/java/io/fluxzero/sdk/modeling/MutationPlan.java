@@ -1134,7 +1134,7 @@ public final class MutationPlan {
                         ? EntityMetadata.of(parameter.modelType()).entityIdName()
                         : parameter.associationProperty();
                 // A handler of an event only matches if the Model has the type that it asks for, so any type is loaded.
-                boolean anyType = scope == null && !message.getMessageType().isRequest();
+                boolean anyType = scope == null && EntityParameterResolver.canSkip(message.getMessageType());
                 merge(targets, new ResolvedModel(
                         direct.modelId(), anyType ? EntityMetadata.widestModelType(parameter.modelType()) : parameter.modelType(),
                         Access.READ_ONLY, List.of(source)));

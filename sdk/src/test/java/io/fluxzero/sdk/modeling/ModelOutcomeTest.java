@@ -21,6 +21,7 @@ import ch.qos.logback.core.read.ListAppender;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.classic.Logger;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
@@ -31,7 +32,9 @@ import io.fluxzero.common.api.modeling.ModelEventMembership;
 import io.fluxzero.common.api.modeling.ModelEventStreamRequest;
 import io.fluxzero.common.api.modeling.ModelReadBoundary;
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.serialization.casting.Upcast;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.LocalClient;
@@ -113,6 +116,7 @@ class ModelOutcomeTest {
                          new Read("a", Source.TIME), new Read("a", Source.CLOCK), new Read("a", Source.ID),
                          new Read("a", Source.TECHNICAL_ID), new Read("a", Source.SCHEDULE),
                          new Read("a", Source.KEY_VALUE), new Read("a", Source.EVENTS), new Read("a", Source.LAST_EVENT_ID),
+                         new Read("a", Source.PROPERTY),
                          new ReadLaterRevision("a", false));
     }
 
@@ -231,6 +235,34 @@ class ModelOutcomeTest {
                         fc -> Fluxzero.loadModel("label", After.Label.class).get()));
             }
         }
+    }
+
+    /** Also if a later update that is applied again builds on it. */
+    @Test
+    void anOutcomeIsUpcasted() {
+        LocalClient client = LocalClient.newInstance(null);
+        JacksonSerializer serializer = new JacksonSerializer();
+        serializer.registerCasters(new Object() {
+            @Upcast(type = "io.fluxzero.sdk.modeling.ModelOutcomeTest$Rate", revision = 0)
+            ObjectNode upcast(ObjectNode rate) { return rate.put("value", rate.get("value").asInt() * 100); }
+        });
+        try (Fluxzero before = DefaultFluxzero.builder().disableShutdownHook().build(client);
+             Fluxzero after = DefaultFluxzero.builder().disableShutdownHook().replaceSerializer(serializer).build(client)) {
+            before.execute(fc -> {
+                Fluxzero.assertAndApply(new SetRate("eur", 3));
+                Fluxzero.assertAndApply(new CopyRate("usd", "eur"));
+                Fluxzero.assertAndApply(new RaiseRate("usd"));
+            });
+            assertEquals(new Rate("usd", 301), after.<Rate>apply(fc -> Fluxzero.loadModel("usd", Rate.class).get()));
+        }
+    }
+
+    record CopyRate(String rateId, String source) {
+        @Apply Rate apply() { return new Rate(rateId, Fluxzero.loadModel(source, Rate.class).get().value()); }
+    }
+
+    record RaiseRate(String rateId) {
+        @Apply Rate apply(Rate rate) { return new Rate(rateId, rate.value() + 1); }
     }
 
     /** Taking such a value would make the Model unreadable or change it. */
@@ -511,7 +543,7 @@ class ModelOutcomeTest {
         @Apply Price apply(Price price, @BusinessDate Instant date) { return price.with(1, date.toString()); }
     }
 
-    enum Source { TIME, CLOCK, ID, TECHNICAL_ID, SCHEDULE, KEY_VALUE, EVENTS, LAST_EVENT_ID }
+    enum Source { TIME, CLOCK, ID, TECHNICAL_ID, SCHEDULE, KEY_VALUE, EVENTS, LAST_EVENT_ID, PROPERTY }
 
     record Read(String priceId, Source source) {
         @Apply Price apply(Price price) {
@@ -523,6 +555,7 @@ class ModelOutcomeTest {
                 case SCHEDULE -> Fluxzero.get().messageScheduler().getSchedule("missing");
                 case KEY_VALUE -> Fluxzero.get().keyValueStore().<String>get("missing");
                 case EVENTS -> Fluxzero.get().eventStore().getEvents(priceId).count();
+                case PROPERTY -> ApplicationProperties.getProperty("price.source", "missing");
                 case LAST_EVENT_ID -> Fluxzero.loadGraph(priceId, Price.class).lastEventId();
             });
         }

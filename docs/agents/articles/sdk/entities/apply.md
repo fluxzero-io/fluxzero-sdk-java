@@ -40,10 +40,10 @@ Injected dependencies participate in the Model operation's conflict contract; ar
 When an `@Apply` uses more than the update and its own Model, the commit also stores the resulting value with the event.
 Examples are an injected or loaded other Model, a Graph, the message metadata, a user that the message does not carry or
 only identifies by ID, search, `Fluxzero.currentTime()` or `Fluxzero.generateId()`, a stored schedule, a key-value or event
-store, or a parameter from your own `ParameterResolver`. Rebuilding then takes that value and does not run the `@Apply` again. Changing such an `@Apply` later therefore
+store, `ApplicationProperties`, or a parameter from your own `ParameterResolver`. Rebuilding then takes that value and does not run the `@Apply` again. Changing such an `@Apply` later therefore
 does not change what it already stored. An `@Apply` that only uses the update and its own Model does run again.
-The SDK does not see what other libraries, static state, self-started threads, `DeserializingMessage.getCurrent()`, or the
-clock and identity provider of `Fluxzero.get()` supply. Use `Fluxzero.currentTime()` and `Fluxzero.generateId()` instead.
+The SDK does not see what other libraries, static state, self-started threads, `DeserializingMessage.getCurrent()`,
+`Graph.isLoading()`, or the clock and identity provider of `Fluxzero.get()` supply. Use `Fluxzero.currentTime()` and `Fluxzero.generateId()` instead.
 Changing the fields of the Model incompatibly needs an upcaster for the stored values as well; an unreadable value fails
 the load with a `ModelReadException`. The Model class can move or be renamed while its logical name stays the same. A value
 of which a field differs after it is serialized and read back, such as a `transient` or ignored field, is not stored; a

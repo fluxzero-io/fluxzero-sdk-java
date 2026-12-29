@@ -1547,11 +1547,11 @@ public final class ModelReducer {
     }
 
     /** The changes that were staged in a Graph, in the order in which they were made. */
-    private static Deque<PendingSubstep> substeps(DeserializingMessage source, ChangeSet.Steps steps, boolean retry) {
+    private static Deque<PendingSubstep> substeps(DeserializingMessage source, ChangeSet.Steps steps) {
         Deque<PendingSubstep> result = new ArrayDeque<>();
         for (int i = 0; i < steps.messages().size(); i++) {
             DeserializingMessage step = steps.messages().get(i);
-            GraphMutation mutation = steps.mutation(i, retry);
+            GraphMutation mutation = steps.mutation(i);
             boolean check = steps.check(i);
             result.add(new PendingSubstep(
                     atCreationTime(source, step), mutation,
@@ -1578,10 +1578,6 @@ public final class ModelReducer {
 
     static CommitAttempt retry(CommitAttempt attempt, DeserializingMessage message, SubstepResolver resolver,
                                CommitModelsResult conflict) {
-        ChangeSet.Steps steps = message.getContext(ChangeSet.Steps.class).orElse(null);
-        if (steps != null) {
-            return evaluate(attempt, substeps(message, steps, true), resolver, message, Mode.APPLY, null);
-        }
         if (!(message.getPayload() instanceof Graph<?> graph)) {
             return apply(attempt, List.of(message), resolver);
         }
@@ -1737,7 +1733,7 @@ public final class ModelReducer {
             Objects.requireNonNull(message, "message");
             ChangeSet.Steps steps = message.getContext(ChangeSet.Steps.class).orElse(null);
             if (steps != null) {
-                pending.addAll(substeps(message, steps, false));
+                pending.addAll(substeps(message, steps));
             } else if (mode.stageGraphPayloads && message.getPayload() instanceof Graph<?> graph) {
                 enqueueOutput(
                         message, graph, pending, false, InterceptionPhase.NONE, false, null);
@@ -2089,7 +2085,7 @@ public final class ModelReducer {
         Set<String> previousReads = context.collectReads(applyReads);
         try {
             after = change.expectedStateIndex() == null || alreadyStaged
-                    ? CommitAttempt.<Object>repeat(context, () -> change.replay().apply(target).get())
+                    ? CommitAttempt.<Object>withGraphReads(context, () -> change.replay().apply(target).get())
                     : change.preview();
         } finally {
             context.collectReads(previousReads);

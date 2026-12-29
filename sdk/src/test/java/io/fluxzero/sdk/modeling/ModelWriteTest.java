@@ -20,6 +20,7 @@ import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.common.Message;
+import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
@@ -30,6 +31,7 @@ import io.fluxzero.sdk.tracking.handling.Association;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
+import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import io.fluxzero.sdk.tracking.handling.Trigger;
 import jakarta.annotation.Nullable;
 import jakarta.validation.constraints.Size;
@@ -40,12 +42,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -738,11 +743,108 @@ class ModelWriteTest {
                     // The filter does not keep this value.
                     note.update(current -> new Note("note", ID, "changed"));
                     assertEquals("changed", Fluxzero.loadModel("note", Note.class).get().text());
+                    // Whether a Model exists does not depend on the value that a view shows.
+                    Fluxzero.loadModel("note", Note.class).filterNodes(graph -> false)
+                            .update(current -> new Note("note", ID, current.text() + " again"));
+                    assertEquals("changed again", Fluxzero.loadModel("note", Note.class).get().text());
                     note.delete();
                     assertNull(Fluxzero.loadModel("note", Note.class).get());
                 })
                 .expectSuccessfulResult().expectNoErrors();
     }
+
+    /** The function can run again on a later state, which would repeat or lose the other change. */
+    @ParameterizedTest
+    @EnumSource(FunctionPlace.class)
+    void theFunctionOfAnUpdateCannotStoreOtherChanges(FunctionPlace place) {
+        Map<String, Runnable> changes = new LinkedHashMap<>();
+        changes.put("assertAndApply", () -> Fluxzero.assertAndApply(new RenameNote("note", "changed")));
+        changes.put("async", () -> Fluxzero.assertAndApplyAsync(new RenameNote("note", "changed")));
+        changes.put("all async", () -> Fluxzero.assertAndApplyAllAsync(List.of(new RenameNote("note", "changed"))));
+        changes.put("own Model", () -> Fluxzero.assertAndApply(new RenameEs(ID, "other")));
+        changes.put("graph update", () -> note().update(note -> new Note("note", ID, "changed")));
+        changes.put("graph apply", () -> note().apply(new RenameNote("note", "changed")));
+        changes.put("graph assertAndApply", () -> note().assertAndApply(new RenameNote("note", "changed")));
+        changes.put("graph delete", () -> note().delete());
+        changes.put("compareAndSet", () -> note().compareAndSet(new Note("note", ID, "changed")));
+        changes.put("updateAndGet", () -> note().updateAndGet(Graph::delete, 0));
+        changes.put("stageChanges", () -> note().stageChanges());
+        fixture(false).givenCommands(new CreateEs(ID), new CreateNote("note", ID, "text")).whenExecuting(fc -> {
+            changes.forEach((name, change) -> {
+                IllegalStateException refusal = assertThrows(IllegalStateException.class, () -> place.update(item -> {
+                    change.run();
+                    return new EsItem(ID, "changed", item.parts());
+                }), name);
+                assertTrue(refusal.getMessage().contains("Graph.update"), name + ": " + refusal.getMessage());
+            });
+            assertEquals("new", stored(fc, EsItem.class).name());
+            assertEquals("text", note().get().text());
+            // It can read, compute what an update would do, and check that.
+            place.update(item -> {
+                Fluxzero.assertLegal(new RenameEs(ID, "other"));
+                return new EsItem(ID, note().get().text(), item.parts());
+            });
+            assertEquals("text", stored(fc, EsItem.class).name());
+        }).expectSuccessfulResult().expectNoErrors();
+    }
+
+    @ParameterizedTest
+    @EnumSource(FunctionPlace.class)
+    void aCommandThatIsHandledInAFunctionCannotStoreChanges(FunctionPlace place) {
+        fixture(false).registerHandlers(new Object() {
+            @LocalHandler @HandleCommand void handle(RenameLocally command) {
+                note().update(note -> new Note("note", ID, command.text()));
+            }
+        }).givenCommands(new CreateEs(ID), new CreateNote("note", ID, "text"))
+                .whenExecuting(fc -> place.update(item -> {
+                    Fluxzero.sendCommandAndWait(new RenameLocally("note", "changed"));
+                    return new EsItem(ID, "changed", item.parts());
+                })).expectExceptionalResult(IllegalStateException.class)
+                .expectThat(fc -> assertEquals("text", note().get().text()));
+    }
+
+    enum FunctionPlace {
+        DIRECT {
+            @Override void update(UnaryOperator<EsItem> function) { Fluxzero.loadModel(ID, EsItem.class).update(function); }
+        },
+        STAGED {
+            @Override void update(UnaryOperator<EsItem> function) {
+                Fluxzero.loadModel(ID, EsItem.class).stageChanges().update(function).commit();
+            }
+        },
+        INTERCEPTOR {
+            @Override void update(UnaryOperator<EsItem> function) { Fluxzero.assertAndApply(new UpdateByFunction(ID, function)); }
+        };
+
+        abstract void update(UnaryOperator<EsItem> function);
+    }
+
+    record RenameLocally(String noteId, String text) {}
+    record UpdateByFunction(String itemId, UnaryOperator<EsItem> function) {
+        @InterceptApply Graph<EsItem> intercept(Graph<EsItem> item) { return item.update(function); }
+    }
+
+    private static Graph<Note> note() { return Fluxzero.loadModel("note", Note.class); }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void theFunctionOfAnUpdateHasTheMessageOfItsCaller(boolean async) {
+        List<Object> seen = new CopyOnWriteArrayList<>();
+        fixture(async).registerHandlers(new Object() {
+            @HandleCommand void handle(WriteWithFunctions command) {
+                for (FunctionPlace place : List.of(FunctionPlace.DIRECT, FunctionPlace.STAGED)) {
+                    place.update(item -> {
+                        seen.add(DeserializingMessage.getCurrent().getPayload());
+                        return new EsItem(ID, "" + place, item.parts());
+                    });
+                }
+            }
+        }).givenCommands(new CreateEs(ID)).whenCommand(new WriteWithFunctions())
+                .expectSuccessfulResult().expectNoErrors()
+                .expectThat(fc -> assertEquals(Set.of(new WriteWithFunctions()), Set.copyOf(seen)));
+    }
+
+    record WriteWithFunctions() {}
 
     @ParameterizedTest
     @CsvSource({"false,false", "false,true", "true,false", "true,true"})
