@@ -79,6 +79,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "isEmpty",
+    "qualifiedName" : "io.fluxzero.common.api.search.constraints.NotConstraint#isEmpty",
+    "returnType" : "boolean",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "constraint",
+      "type" : "io.fluxzero.common.api.search.Constraint",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns whether the constraint, or the constraint it negates, imposes no condition at all.\n"
+  }, {
     "name" : "matches",
     "qualifiedName" : "io.fluxzero.common.api.search.constraints.NotConstraint#matches",
     "returnType" : "boolean",
@@ -112,7 +128,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Factory method to create a {@code NotConstraint}.\n\n @param constraint the constraint to negate\n @return a constraint that matches if the input constraint does not match\n"
+    "documentation" : " Factory method to create a {@code NotConstraint}. Negating an empty constraint, such as\n {@code MatchConstraint.match(null)}, does not filter anything either.\n\n @param constraint the constraint to negate\n @return a constraint that matches if the input constraint does not match\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

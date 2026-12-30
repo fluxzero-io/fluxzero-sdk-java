@@ -22,6 +22,17 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Returns the stringified identifier of this object.\n <p>\n This is typically used for serialization or ID-based lookups.\n\n @return a non-null, plain string representation of the identifier\n"
+  }, {
+    "name" : "matchExactly",
+    "qualifiedName" : "io.fluxzero.common.api.HasId#matchExactly",
+    "returnType" : "boolean",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns whether {@link io.fluxzero.common.api.search.constraints.MatchConstraint#match(Object, String...)}\n compares this identifier exactly, including case and accents, when the caller passes a path and does not choose a\n matching mode.\n <p>\n The default is {@code false}: the identifier is matched like ordinary text. Override this for identifiers whose\n {@link #getId()} is stored unchanged and that differ when their case or accents differ.\n\n @return {@code true} to match this identifier exactly by default\n"
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

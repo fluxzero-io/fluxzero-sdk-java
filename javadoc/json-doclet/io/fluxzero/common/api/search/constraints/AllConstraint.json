@@ -13,7 +13,7 @@
       "access" : "PRIVATE"
     }
   } ],
-  "documentation" : " A composite constraint that requires all inner constraints to match.\n <p>\n This is equivalent to a logical <strong>AND</strong> operation over the contained constraints. The document must\n satisfy every inner constraint in the list for the {@code AllConstraint} to match.\n\n <p>\n If the constraint list is empty, this becomes a no-op constraint that matches all documents. If only one constraint\n is provided, it is returned directly to avoid unnecessary nesting.\n\n @see AnyConstraint for logical OR\n @see NotConstraint for logical negation\n @see Constraint\n",
+  "documentation" : " A composite constraint that requires all inner constraints to match.\n <p>\n This is equivalent to a logical <strong>AND</strong> operation over the contained constraints. The document must\n satisfy every inner constraint in the list for the {@code AllConstraint} to match.\n\n <p>\n Empty constraints, such as {@code MatchConstraint.match(null)}, are left out. If no constraint remains, this becomes a\n no-op constraint that matches all documents. If only one constraint remains, it is returned directly to avoid\n unnecessary nesting.\n\n @see AnyConstraint for logical OR\n @see NotConstraint for logical negation\n @see Constraint\n",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
   "interfaces" : [ "io.fluxzero.common.api.search.Constraint" ],

@@ -719,7 +719,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : true,
-    "documentation" : " Adds a match constraint, optionally enforcing strict equality.\n"
+    "documentation" : " Adds a match constraint that either enforces strict equality or, if {@code strict} is {@code false}, ignores\n differences in case and accents, also for IDs.\n"
   }, {
     "name" : "match",
     "qualifiedName" : "io.fluxzero.sdk.persisting.search.Search#match",
@@ -740,7 +740,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : true,
-    "documentation" : " Adds an equality match constraint for the given value across one or more paths.\n"
+    "documentation" : " Adds an equality match constraint for the given value across one or more paths.\n <p>\n With a path, a case-sensitive {@link io.fluxzero.sdk.modeling.Id} only matches the same ID, including case and\n accents. Text, enums and other values ignore differences in case and accents, and so do an ID that was declared\n case-insensitive and any match without a path. A collection matches if any of its elements does. Use\n {@link #match(Object, boolean, String...)} to choose the comparison yourself.\n\n @see MatchConstraint#match(Object, String...)\n"
   }, {
     "name" : "matchFacet",
     "qualifiedName" : "io.fluxzero.sdk.persisting.search.Search#matchFacet",

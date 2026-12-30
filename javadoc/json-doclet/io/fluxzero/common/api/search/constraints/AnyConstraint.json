@@ -13,7 +13,7 @@
       "access" : "PRIVATE"
     }
   } ],
-  "documentation" : " A composite constraint that requires at least one inner constraint to match.\n <p>\n This is equivalent to a logical <strong>OR</strong> operation over the contained constraints. The document matches\n if any of the provided constraints evaluate to true.\n\n <p>\n If the constraint list is empty, a {@link NoOpConstraint} is returned (which always matches). If only one constraint\n is provided, it is returned directly without wrapping in an {@code AnyConstraint}.\n\n @see AllConstraint for logical AND\n @see NotConstraint for logical negation\n @see Constraint\n",
+  "documentation" : " A composite constraint that requires at least one inner constraint to match.\n <p>\n This is equivalent to a logical <strong>OR</strong> operation over the contained constraints. The document matches\n if any of the provided constraints evaluate to true.\n\n <p>\n Empty constraints, such as {@code MatchConstraint.match(null)}, are left out. If no constraint remains, a\n {@link NoOpConstraint} is returned (which always matches). If only one constraint remains, it is returned directly\n without wrapping in an {@code AnyConstraint}.\n\n @see AllConstraint for logical AND\n @see NotConstraint for logical negation\n @see Constraint\n",
   "typeParameters" : [ ],
   "superClass" : "java.lang.Object",
   "interfaces" : [ "io.fluxzero.common.api.search.Constraint" ],

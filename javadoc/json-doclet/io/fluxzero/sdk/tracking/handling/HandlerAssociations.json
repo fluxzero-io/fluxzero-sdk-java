@@ -205,6 +205,27 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "matchesListedId",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.HandlerAssociations#matchesListedId",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "targetValue",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "listedValue",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Accepts listed IDs like the repository search does. A handler that is found but then rejected would leave the\n message ignored.\n"
+  }, {
     "name" : "matchesTarget",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.HandlerAssociations#matchesTarget",
     "returnType" : "boolean",
