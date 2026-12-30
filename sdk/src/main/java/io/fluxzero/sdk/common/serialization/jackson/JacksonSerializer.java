@@ -483,14 +483,19 @@ public class JacksonSerializer extends AbstractSerializer<JsonNode> implements D
         JavaType original = objectMapper.constructType(type);
         JavaType normalized = normalizeEnumType(original);
         var bindings = original.getBindings();
-        if (!bindings.isEmpty() && (original.isMapLikeType() && bindings.size() != 2
-                                    || original.isCollectionLikeType() && bindings.size() != 1)) {
-            // Jackson omits the bindings for e.g. Index<V> extends HashMap<String, V>.
-            return original.getRawClass().getName() + bindings.getTypeParameters().stream()
+        if (bindings.isEmpty() || !(original.isMapLikeType() || original.isCollectionLikeType())) {
+            return normalized.toCanonical();
+        }
+        // Jackson's canonical name uses key/content types. A reader binds the arguments to the
+        // declared variables instead, e.g. Buckets<T> extends ArrayList<List<T>> needs T, not List<T>.
+        return switch (containerLayout(original.getRawClass())) {
+            case DIRECT -> normalized.toCanonical();
+            case REVERSED -> original.getRawClass().getName() + "<" + normalized.getContentType().toCanonical()
+                             + "," + normalized.getKeyType().toCanonical() + ">";
+            case INFER -> original.getRawClass().getName() + bindings.getTypeParameters().stream()
                     .map(t -> normalized == original ? t : normalizeEnumType(t, t == original.getKeyType()))
                     .map(JavaType::toCanonical).collect(Collectors.joining(",", "<", ">"));
-        }
-        return normalized.toCanonical();
+        };
     }
 
     /**
