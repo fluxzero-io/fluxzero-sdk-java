@@ -21,11 +21,18 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.handling.HandlerInspector;
+import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
+import io.fluxzero.sdk.modeling.EntityId;
 import io.fluxzero.sdk.modeling.Graph;
+import io.fluxzero.sdk.modeling.Model;
+import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.test.TestFixture;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -82,6 +89,31 @@ class RequestGraphResponseInterceptorTest {
         assertSame(value, result);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void callerReceivesTheDeclaredJsonTypeForBoundedRequests(boolean async) {
+        Object handler = new Object() {
+            @HandleQuery
+            Graph<Person> handle(Bound<ObjectNode> query) {
+                return Fluxzero.loadGraph("person", Person.class);
+            }
+
+            @HandleQuery
+            List<Graph<Person>> handle(BoundList<JsonNode> query) {
+                return List.of(Fluxzero.loadGraph(query.id(), Person.class));
+            }
+        };
+        (async ? TestFixture.createAsync(handler) : TestFixture.create(handler))
+                .givenCommands(new CreatePerson("person"))
+                .whenApplying(fc -> {
+                    ObjectNode single = Fluxzero.queryAndWait(new Bound<ObjectNode>());
+                    JsonNode listed = Fluxzero.queryAndWait(new BoundList<JsonNode>("person")).getFirst();
+                    JsonNode absent = Fluxzero.queryAndWait(new BoundList<JsonNode>("missing")).getFirst();
+                    return List.of(single.path("id").asText(), listed.path("id").asText(), absent.isNull());
+                })
+                .expectResult(List.of("person", "person", true));
+    }
+
     private Object invoke(Object target, Object request) {
         Handler<DeserializingMessage> handler = HandlerInspector.createHandler(
                 target, HandleCommand.class, List.of(new PayloadParameterResolver()));
@@ -98,6 +130,28 @@ class RequestGraphResponseInterceptorTest {
         when(graph.type()).thenReturn(TestModel.class);
         when(graph.children()).thenReturn(List.of());
         return graph;
+    }
+
+    @Model
+    record Person(@EntityId String id) {
+    }
+
+    record CreatePerson(String id) {
+        @HandleCommand
+        void handle() {
+            Fluxzero.loadGraph(id, Person.class).assertAndApply(this);
+        }
+
+        @Apply
+        Person apply() {
+            return new Person(id);
+        }
+    }
+
+    record Bound<R extends JsonNode>() implements Request<R> {
+    }
+
+    record BoundList<R extends JsonNode>(String id) implements Request<List<R>> {
     }
 
     record TestModel(String value) {
