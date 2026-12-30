@@ -25,6 +25,7 @@ import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.deser.AbstractDeserializer;
 import com.fasterxml.jackson.databind.deser.DefaultDeserializationContext;
 import com.fasterxml.jackson.databind.exc.InvalidDefinitionException;
 import com.fasterxml.jackson.databind.json.JsonMapper;
@@ -64,6 +65,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static io.fluxzero.common.ObjectUtils.memoize;
@@ -478,7 +480,17 @@ public class JacksonSerializer extends AbstractSerializer<JsonNode> implements D
      * inferred collection elements and map keys/values.
      */
     protected String getCanonicalType(Type type) {
-        return normalizeEnumType(objectMapper.constructType(type)).toCanonical();
+        JavaType original = objectMapper.constructType(type);
+        JavaType normalized = normalizeEnumType(original);
+        var bindings = original.getBindings();
+        if (!bindings.isEmpty() && (original.isMapLikeType() && bindings.size() != 2
+                                    || original.isCollectionLikeType() && bindings.size() != 1)) {
+            // Jackson omits the bindings for e.g. Index<V> extends HashMap<String, V>.
+            return original.getRawClass().getName() + bindings.getTypeParameters().stream()
+                    .map(t -> normalized == original ? t : normalizeEnumType(t, t == original.getKeyType()))
+                    .map(JavaType::toCanonical).collect(Collectors.joining(",", "<", ">"));
+        }
+        return normalized.toCanonical();
     }
 
     /**
@@ -531,10 +543,26 @@ public class JacksonSerializer extends AbstractSerializer<JsonNode> implements D
                || type.getContentType() != null && containsEnumSubclass(type.getContentType());
     }
 
+    @Override
+    protected boolean supportsInferredInterface(Class<?> type) {
+        try {
+            // canDeserialize also accepts Jackson's placeholder for an interface without a concrete reader.
+            var reader = deserializationContext().findRootValueDeserializer(objectMapper.constructType(type));
+            return reader != null && !(reader instanceof AbstractDeserializer);
+        } catch (Exception e) {
+            // A custom contextual codec may require a real parser. Preserve its original resolution path.
+            return true;
+        }
+    }
+
+    private DefaultDeserializationContext deserializationContext() {
+        return ((DefaultDeserializationContext) objectMapper.getDeserializationContext())
+                .createInstance(objectMapper.getDeserializationConfig(), null, objectMapper.getInjectableValues());
+    }
+
     private boolean supportsEnumType(JavaType type, boolean mapKey) {
         try {
-            var context = ((DefaultDeserializationContext) objectMapper.getDeserializationContext())
-                    .createInstance(objectMapper.getDeserializationConfig(), null, objectMapper.getInjectableValues());
+            var context = deserializationContext();
             // Unlike canDeserialize(), contextual lookup also checks map keys and container elements.
             return mapKey ? context.findKeyDeserializer(type, null) != null
                     : context.findRootValueDeserializer(type) != null;

@@ -72,11 +72,18 @@ class EnumSerializationTest {
                 .findFirst().orElseThrow().getPayload());
     }
 
+    static class Index<V> extends LinkedHashMap<String, V> {}
+    static class Groups<V> extends LinkedHashMap<String, List<V>> {}
+
     @Test
     void homogeneousContainersUseDeclaringEnumAndReadLegacyTypes() {
         var list = new ArrayList<>(List.of(Choice.SPECIAL));
         var map = new LinkedHashMap<>(Map.of(Choice.SPECIAL, Choice.SPECIAL));
-        for (Object value : List.of(list, map)) {
+        var index = new Index<Choice>();
+        index.put("key", Choice.SPECIAL);
+        var groups = new Groups<Choice>();
+        groups.put("key", list);
+        for (Object value : List.of(list, map, index, groups)) {
             Data<byte[]> data = serializer.serialize(value);
             assertFalse(data.getType().contains(LEGACY_TYPE));
             assertEquals(value, serializer.deserialize(data));
@@ -87,8 +94,11 @@ class EnumSerializationTest {
 
     @Test
     void ordinaryEnumsMixedConstantsAndNestedFieldsKeepWorking() {
+        var index = new Index<Choice>();
+        index.put("special", Choice.SPECIAL);
+        index.put("plain", Choice.PLAIN);
         for (Object value : List.of(Choice.PLAIN, new Holder(Choice.SPECIAL),
-                new ArrayList<>(List.of(Choice.PLAIN, Choice.SPECIAL)))) {
+                new ArrayList<>(List.of(Choice.PLAIN, Choice.SPECIAL)), index)) {
             assertEquals(value, serializer.deserialize(serializer.serialize(value)));
         }
         assertEquals(Choice.class.getName(), serializer.serialize(Choice.PLAIN).getType());
