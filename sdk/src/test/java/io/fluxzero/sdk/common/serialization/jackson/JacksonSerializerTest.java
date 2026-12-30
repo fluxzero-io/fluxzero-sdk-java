@@ -21,8 +21,12 @@ import com.fasterxml.jackson.annotation.JsonSubTypes.Type;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.KeyDeserializer;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 import io.fluxzero.common.MessageType;
@@ -303,6 +307,74 @@ class JacksonSerializerTest {
     static class Index<V> extends HashMap<CharSequence, V> {
     }
 
+    static class TaggedMap<Tag, V> extends LinkedHashMap<Class<?>, V> {}
+
+    @Test
+    void preservesFixedKeysAndPolymorphicValuesWithAnUnusedParameter() {
+        var map = new TaggedMap<Integer, Bar>();
+        map.put(String.class, new Foo("one"));
+        map.put(Long.class, new Foo2("two"));
+        assertRoundTrip(map, TaggedMap.class.getName() + "<java.lang.Class<java.lang.Object>," + Bar.class.getName() + ">");
+    }
+
+    static class Buckets<T> extends ArrayList<List<T>> {}
+
+    static class NestedMap<K, V> extends LinkedHashMap<K, List<V>> {}
+
+    static class Reversed<V, K> extends LinkedHashMap<K, V> {}
+
+    @Test
+    void infersTheDeclaredArgumentInsideNestedLists() {
+        var buckets = new Buckets<Foo>();
+        buckets.add(List.of());
+        buckets.add(List.of(new Foo("one")));
+        assertRoundTrip(buckets, parameterizedTypeName(Buckets.class, Foo.class));
+
+        var map = new NestedMap<String, Foo>();
+        map.put("key", buckets.getLast());
+        assertRoundTrip(map, parameterizedTypeName(NestedMap.class, String.class, Foo.class));
+    }
+
+    interface Key {}
+    static class NestedIndex<K, V> extends LinkedHashMap<K, Map<K, V>> {}
+
+    @Test
+    void nestedValueInferencePreservesTheCommonKeyReader() {
+        Key first = new Key() {};
+        Key second = new Key() {};
+        var map = new NestedIndex<Key, Foo>();
+        map.put(first, Map.of(first, new Foo("one")));
+        map.put(second, Map.of());
+        var module = new SimpleModule().addKeyDeserializer(Key.class, new KeyDeserializer() {
+            @Override
+            public Object deserializeKey(String key, DeserializationContext context) {
+                return key.equals(first.toString()) ? first : second;
+            }
+        });
+        var subject = new JacksonSerializer(JsonMapper.builder().addModule(module).build());
+        assertEquals(map, subject.deserialize(subject.serialize(map)));
+    }
+
+    @Test
+    void readsLegacyNestedListsWhenTheCallerKnowsTheElementType() {
+        var buckets = new Buckets<Foo>();
+        buckets.add(List.of(new Foo("one")));
+        var data = serializer.serialize(buckets).withType(Buckets.class.getName()
+                + "<java.util.List<java.util.ArrayList<java.lang.Object>>>");
+        var message = serializer.deserialize(Stream.of(data), UnknownTypeStrategy.FAIL).findFirst().orElseThrow();
+        assertEquals(buckets, message.getPayloadAs(new TypeReference<Buckets<Foo>>() {}.getType()));
+    }
+
+    @Test
+    void keepsReorderedMapParametersInDeclaredOrderForBothReads() {
+        var map = new Reversed<Integer, String>();
+        map.put("key", 42);
+        assertRoundTrip(map, parameterizedTypeName(Reversed.class, Integer.class, String.class));
+        var message = serializer.deserialize(Stream.of(serializer.serialize(map)), UnknownTypeStrategy.FAIL)
+                .findFirst().orElseThrow();
+        assertEquals(map, message.getPayloadAs(new TypeReference<Reversed<Integer, String>>() {}.getType()));
+    }
+
     static class SameType<T> extends HashMap<T, T> {
     }
 
@@ -400,8 +472,11 @@ class JacksonSerializerTest {
         var columns = new Columns<Object>();
         columns.put("one", new Integer[]{1});
         columns.put("two", new Comparable<?>[]{2});
-        Columns<Object> result = serializer.deserialize(serializer.serialize(columns));
-        assertEquals(2, result.get("two")[0]);
+        for (int i = 0; i < 2; i++) {
+            Columns<Object> result = serializer.deserialize(serializer.serialize(columns));
+            assertEquals(2, result.get("two")[0]);
+            columns.putFirst("two", columns.get("two"));
+        }
     }
 
     @Test

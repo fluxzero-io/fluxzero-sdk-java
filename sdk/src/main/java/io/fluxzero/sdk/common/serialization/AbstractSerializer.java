@@ -239,9 +239,9 @@ public abstract class AbstractSerializer<I> implements Serializer {
 
     private Type collectionType(Collection<?> collection) {
         Class<?> type = collection.getClass();
-        int count = ReflectionUtils.getTypeMetadata(type).typeParameterCount();
-        if (count != 1) {
-            return collection.isEmpty() ? type : containerType(collection, count);
+        var bindings = ContainerBindings.forClass(type, 1);
+        if (bindings.layout == ContainerLayout.INFER) {
+            return collection.isEmpty() ? type : containerType(collection, bindings);
         }
         List<Class<?>> children = ReflectionUtils.determineCommonAncestors(collection);
         if (!children.isEmpty()) {
@@ -252,29 +252,29 @@ public abstract class AbstractSerializer<I> implements Serializer {
 
     private Type mapType(Map<?, ?> map) {
         Class<?> type = map.getClass();
-        int count = ReflectionUtils.getTypeMetadata(type).typeParameterCount();
-        if (count != 2) {
-            return map.isEmpty() ? type : containerType(map, count);
+        var bindings = ContainerBindings.forClass(type, 2);
+        if (bindings.layout == ContainerLayout.INFER) {
+            return map.isEmpty() ? type : containerType(map, bindings);
         }
         List<Class<?>> keys = ReflectionUtils.determineCommonAncestors(map.keySet());
         if (!keys.isEmpty()) {
             List<Class<?>> values = ReflectionUtils.determineCommonAncestors(map.values());
             if (!values.isEmpty()) {
-                return parameterize(type, keys.getFirst(), values.getFirst());
+                return bindings.layout == ContainerLayout.REVERSED ? parameterize(type, values.getFirst(), keys.getFirst())
+                        : parameterize(type, keys.getFirst(), values.getFirst());
             }
         }
         return type;
     }
 
-    private Type containerType(Object container, int count) {
+    private Type containerType(Object container, ContainerBindings bindings) {
         Class<?> type = container.getClass();
+        int count = bindings.count();
         if (count == 0) {
             return type;
         }
-        var bindings = ReflectionUtils.getTypeMetadata(type)
-                .specializedMetadata(ContainerBindings.class, ContainerBindings::inspect);
         Type[] arguments = new Type[count];
-        bindings.collect(container, arguments);
+        bindings.collectRoot(container, arguments);
         Arrays.setAll(arguments, i -> switch (arguments[i]) {
             case null -> Object.class;
             case SharedType(Class<?> shared) -> readableArgument(shared);
@@ -300,9 +300,32 @@ public abstract class AbstractSerializer<I> implements Serializer {
         return true;
     }
 
+    /** How the class parameters correspond to the element or key and value types in a container name. */
+    protected enum ContainerLayout { DIRECT, REVERSED, INFER }
+
+    /** Returns the same mapping used when inferring parameters from an instance of this container. */
+    protected static ContainerLayout containerLayout(Class<?> type) {
+        return ContainerBindings.forClass(type, Collection.class.isAssignableFrom(type) ? 1 : 2).layout;
+    }
+
     // Trace declared parameters once, e.g. Index<V> -> Map<String, V>. Only inspect values in slots that
     // can supply one of those parameters. Nulls give no type information.
-    private record ContainerBindings(List<Type> slots) {
+    private record ContainerBindings(int count, List<Type> slots, ContainerLayout layout) {
+        private static final ContainerBindings fixed = new ContainerBindings(0, List.of(), ContainerLayout.INFER);
+        private static final ContainerBindings standard = new ContainerBindings(0, List.of(), ContainerLayout.DIRECT);
+
+        static ContainerBindings forClass(Class<?> type, int arity) {
+            var metadata = ReflectionUtils.getTypeMetadata(type);
+            if (metadata.typeParameterCount() == 0) {
+                return fixed;
+            }
+            // The JDK's ordinary collections and maps bind their arguments in encounter order.
+            if (type.getModule() == Object.class.getModule() && metadata.typeParameterCount() == arity) {
+                return standard;
+            }
+            return metadata.specializedMetadata(ContainerBindings.class, ContainerBindings::inspect);
+        }
+
         private record Parameter(int index, Class<?> bound) implements Type {
             Type merge(Type previous, Class<?> observed) {
                 if (previous == null || previous == observed) {
@@ -368,8 +391,45 @@ public abstract class AbstractSerializer<I> implements Serializer {
         static ContainerBindings resolve(ParameterizedType type) {
             Class<?> contract = Collection.class.isAssignableFrom((Class<?>) type.getRawType())
                     ? Collection.class : Map.class;
-            return new ContainerBindings(ReflectionUtils.getTypeArguments(ReflectionUtils.getGenericType(type, contract))
-                                                 .stream().map(ContainerBindings::slot).toList());
+            var arguments = ReflectionUtils.getTypeArguments(ReflectionUtils.getGenericType(type, contract));
+            List<Type> slots = arguments.stream().map(ContainerBindings::slot).toList();
+            int count = type.getActualTypeArguments().length;
+            return new ContainerBindings(count, slots, layout(count, arguments));
+        }
+
+        private static ContainerLayout layout(int count, List<Type> slots) {
+            if (count != slots.size()) {
+                return ContainerLayout.INFER;
+            }
+            if (count == 2 && references(slots.getFirst(), 1) && references(slots.getLast(), 0)) {
+                return slots.getFirst() instanceof Parameter && slots.getLast() instanceof Parameter
+                        ? ContainerLayout.REVERSED : ContainerLayout.INFER;
+            }
+            // Only reinterpret a nested slot when its argument would be expanded again on read.
+            // Fixed positions and unused tags can already carry a working concrete type.
+            for (int i = 0; i < count; i++) {
+                Type slot = slots.get(i);
+                if (!(slot instanceof Parameter) && references(slot, i)) {
+                    return ContainerLayout.INFER;
+                }
+            }
+            return ContainerLayout.DIRECT;
+        }
+
+        private static boolean references(Type type, int index) {
+            return switch (type) {
+                case Parameter p -> p.index == index;
+                case GenericArrayType array -> references(array.getGenericComponentType(), index);
+                case ParameterizedType nested when isContainer(nested) -> Arrays.stream(nested.getActualTypeArguments())
+                        .anyMatch(argument -> references(argument, index));
+                case WildcardType wildcard -> references(wildcard.getUpperBounds()[0], index);
+                default -> false;
+            };
+        }
+
+        private static boolean isContainer(ParameterizedType type) {
+            return type.getRawType() instanceof Class<?> raw
+                   && (Collection.class.isAssignableFrom(raw) || Map.class.isAssignableFrom(raw));
         }
 
         private static Type slot(Type type) {
@@ -379,12 +439,41 @@ public abstract class AbstractSerializer<I> implements Serializer {
             if (type instanceof GenericArrayType array) {
                 return new ArraySlot(slot(array.getGenericComponentType()));
             }
-            if (type instanceof ParameterizedType nested && nested.getRawType() instanceof Class<?> raw
-                && (Collection.class.isAssignableFrom(raw) || Map.class.isAssignableFrom(raw))) {
+            if (type instanceof ParameterizedType nested && isContainer(nested)) {
                 // Delay expansion for recursive container declarations and reuse it across elements.
                 return new Nested(memoize(() -> resolve(nested)));
             }
             return type;
+        }
+
+        void collectRoot(Object container, Type[] arguments) {
+            // In Map<K,List<V>> the key still uses the original common-ancestor lookup. A shared
+            // interface can carry a custom key reader. Apply the same rule to a direct value.
+            if (count == 2 && slots.size() == 2 && container instanceof Map<?, ?> map) {
+                if (slots.getFirst() instanceof Parameter key) {
+                    collectMap(key, map.keySet(), slots.getLast(), map.values(), arguments);
+                    return;
+                }
+                if (slots.getLast() instanceof Parameter value) {
+                    collectMap(value, map.values(), slots.getFirst(), map.keySet(), arguments);
+                    return;
+                }
+            }
+            collect(container, arguments);
+        }
+
+        private void collectMap(Parameter direct, Collection<?> values, Type nested,
+                                Collection<?> nestedValues, Type[] arguments) {
+            var types = ReflectionUtils.determineCommonAncestors(values);
+            Class<?> type = types.isEmpty() ? Object.class : types.getFirst();
+            arguments[direct.index] = type;
+            nestedValues.forEach(value -> bind(nested, value, arguments));
+            // In Map<K,Map<K,V>> compatible inner keys must not turn a direct key reader
+            // into a value reader for an inferred interface.
+            if ((direct == slots.getFirst() || type.isInterface())
+                && arguments[direct.index] instanceof SharedType shared && shared.type == type) {
+                arguments[direct.index] = type;
+            }
         }
 
         void collect(Object container, Type[] arguments) {
