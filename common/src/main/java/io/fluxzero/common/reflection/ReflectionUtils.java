@@ -1220,15 +1220,9 @@ public class ReflectionUtils {
         return GenericTypeResolver.getGenericType(candidate, wantedClass);
     }
 
-    /**
-     * Lazily computed reflection metadata for a single Java type.
-     * <p>
-     * This is the central cache for type-level reflection in Fluxzero. It keeps the structural model of a type
-     * together in one place: methods, fields, property descriptors, type annotations, annotated members, cached
-     * property-path accessors, and compiled {@link MemberInvoker} instances.
-     */
-    public static final class TypeMetadata {
-        private final Class<?> type;
+    // A type-only lookup (e.g. the response of a request) does not need JavaBeans introspection
+    // or the classes referenced by unrelated member signatures.
+    private static final class Members {
         private final List<Method> methods;
         private final List<Field> fields;
         private final Map<String, List<Method>> methodsByName;
@@ -1238,37 +1232,8 @@ public class ReflectionUtils {
         private final Optional<Constructor<?>> defaultConstructor;
         private final Collection<? extends Annotation> typeAnnotations;
 
-        private final ConcurrentHashMap<Class<? extends Annotation>, Optional<? extends Annotation>> typeAnnotationCache =
-                new ConcurrentHashMap<>();
-        private final ConcurrentHashMap<Class<? extends Annotation>, List<Field>> annotatedFields =
-                new ConcurrentHashMap<>();
-        private final ConcurrentHashMap<Class<? extends Annotation>, List<Method>> annotatedMethods =
-                new ConcurrentHashMap<>();
-        private final ConcurrentHashMap<Class<? extends Annotation>, List<? extends AccessibleObject>>
-                annotatedProperties = new ConcurrentHashMap<>();
-        private final ConcurrentHashMap<Class<? extends Annotation>, Optional<? extends AccessibleObject>>
-                annotatedProperty = new ConcurrentHashMap<>();
-        private final ConcurrentHashMap<Class<? extends Annotation>, Optional<MemberInvoker>>
-                annotatedPropertyInvokers = new ConcurrentHashMap<>();
-        private final ConcurrentHashMap<AnnotatedMemberKey, Optional<? extends Annotation>> fieldAnnotationCache =
-                new ConcurrentHashMap<>();
-        private final ConcurrentHashMap<AnnotatedMemberKey, Optional<? extends Annotation>> methodAnnotationCache =
-                new ConcurrentHashMap<>();
-        private final ConcurrentHashMap<AnnotatedMemberKey, List<? extends Annotation>> methodAnnotationsCache =
-                new ConcurrentHashMap<>();
-        private final ConcurrentHashMap<AnnotationProjectionKey, Optional<?>> annotationAsCache =
-                new ConcurrentHashMap<>();
-        private final ConcurrentHashMap<AnnotatedElement, List<Annotation>> annotations =
-                new ConcurrentHashMap<>();
-        private final ConcurrentHashMap<String, Function<Object, Object>> getters = new ConcurrentHashMap<>();
-        private final ConcurrentHashMap<String, BiConsumer<Object, Object>> setters = new ConcurrentHashMap<>();
-        private final ConcurrentHashMap<String, PropertyPathMetadata> propertyPaths = new ConcurrentHashMap<>();
-        private final ConcurrentHashMap<MemberInvokerKey, MemberInvoker> invokers = new ConcurrentHashMap<>();
-        private volatile ConcurrentHashMap<Class<?>, Object> specializedMetadata;
-
         @SneakyThrows
-        private TypeMetadata(Class<?> type) {
-            this.type = type;
+        private Members(Class<?> type) {
             this.methods = List.copyOf(computeAllMethods(type));
             this.fields = List.copyOf(computeAllFields(type));
             this.defaultConstructor = computeDefaultConstructor(type);
@@ -1301,6 +1266,66 @@ public class ReflectionUtils {
             this.propertyDescriptors = stream(getBeanInfo(type, null).getPropertyDescriptors())
                     .collect(toMap(PropertyDescriptor::getName, Function.identity(), (a, b) -> a, LinkedHashMap::new));
         }
+    }
+
+    /**
+     * Lazily computed reflection metadata for a single Java type.
+     * <p>
+     * This is the central cache for type-level reflection in Fluxzero. It keeps the structural model of a type
+     * together in one place: methods, fields, property descriptors, type annotations, annotated members, cached
+     * property-path accessors, and compiled {@link MemberInvoker} instances.
+     */
+    public static final class TypeMetadata {
+        private final Class<?> type;
+        private volatile int typeParameterCount = -1;
+        private volatile Members members;
+
+        private final ConcurrentHashMap<Class<? extends Annotation>, Optional<? extends Annotation>> typeAnnotationCache =
+                new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<Class<? extends Annotation>, List<Field>> annotatedFields =
+                new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<Class<? extends Annotation>, List<Method>> annotatedMethods =
+                new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<Class<? extends Annotation>, List<? extends AccessibleObject>>
+                annotatedProperties = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<Class<? extends Annotation>, Optional<? extends AccessibleObject>>
+                annotatedProperty = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<Class<? extends Annotation>, Optional<MemberInvoker>>
+                annotatedPropertyInvokers = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<AnnotatedMemberKey, Optional<? extends Annotation>> fieldAnnotationCache =
+                new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<AnnotatedMemberKey, Optional<? extends Annotation>> methodAnnotationCache =
+                new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<AnnotatedMemberKey, List<? extends Annotation>> methodAnnotationsCache =
+                new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<AnnotationProjectionKey, Optional<?>> annotationAsCache =
+                new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<AnnotatedElement, List<Annotation>> annotations =
+                new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<String, Function<Object, Object>> getters = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<String, BiConsumer<Object, Object>> setters = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<String, PropertyPathMetadata> propertyPaths = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<MemberInvokerKey, MemberInvoker> invokers = new ConcurrentHashMap<>();
+        private volatile ConcurrentHashMap<Class<?>, Object> specializedMetadata;
+
+        private TypeMetadata(Class<?> type) {
+            this.type = type;
+        }
+
+        private Members members() {
+            Members result = members;
+            if (result == null) {
+                // Introspection can itself invoke application code. Only lock to publish the result.
+                Members computed = new Members(type);
+                synchronized (this) {
+                    if (members == null) {
+                        members = computed;
+                    }
+                    result = members;
+                }
+            }
+            return result;
+        }
 
         /**
          * Returns the class whose structural metadata this instance owns.
@@ -1309,18 +1334,28 @@ public class ReflectionUtils {
             return type;
         }
 
+        /** Returns the number of declared type parameters without copying the reflective array on every call. */
+        public int typeParameterCount() {
+            int count = typeParameterCount;
+            if (count < 0) {
+                count = type.getTypeParameters().length;
+                typeParameterCount = count;
+            }
+            return count;
+        }
+
         /**
          * Returns the cached, immutable list of discovered methods across the type hierarchy.
          */
         public List<Method> methods() {
-            return methods;
+            return members().methods;
         }
 
         /**
          * Returns the type's no-argument constructor, if one exists.
          */
         public Optional<Constructor<?>> defaultConstructor() {
-            return defaultConstructor;
+            return members().defaultConstructor;
         }
 
         /**
@@ -1334,35 +1369,35 @@ public class ReflectionUtils {
          * Returns all discovered overloads with this name, or an empty list if none exists.
          */
         public List<Method> methods(String name) {
-            return methodsByName.getOrDefault(name, List.of());
+            return members().methodsByName.getOrDefault(name, List.of());
         }
 
         /**
          * Returns the cached, immutable list of discovered fields across the type hierarchy.
          */
         public List<Field> fields() {
-            return fields;
+            return members().fields;
         }
 
         /**
          * Returns the first discovered field with this name, including inherited fields.
          */
         public Optional<Field> field(String name) {
-            return Optional.ofNullable(fieldsByName.get(name));
+            return Optional.ofNullable(members().fieldsByName.get(name));
         }
 
         /**
          * Returns whether this type itself declares the named field; inherited fields do not count.
          */
         public boolean declaresField(String fieldName) {
-            return fieldName != null && !fieldName.isEmpty() && declaredFieldsByName.containsKey(fieldName);
+            return fieldName != null && !fieldName.isEmpty() && members().declaredFieldsByName.containsKey(fieldName);
         }
 
         /**
          * Returns type and interface annotations, deduplicated by annotation type.
          */
         public Collection<? extends Annotation> typeAnnotations() {
-            return typeAnnotations;
+            return members().typeAnnotations;
         }
 
         /**
@@ -1563,7 +1598,7 @@ public class ReflectionUtils {
         }
 
         private Optional<? extends Annotation> computeTypeAnnotation(Class<? extends Annotation> annotationType) {
-            for (Annotation annotation : typeAnnotations) {
+            for (Annotation annotation : typeAnnotations()) {
                 if (annotation.annotationType().equals(annotationType)) {
                     return Optional.of(annotation);
                 }
@@ -1589,11 +1624,11 @@ public class ReflectionUtils {
         }
 
         private List<Field> computeAnnotatedFields(Class<? extends Annotation> annotation) {
-            return fields.stream().filter(field -> fieldAnnotation(field, annotation).isPresent()).toList();
+            return fields().stream().filter(field -> fieldAnnotation(field, annotation).isPresent()).toList();
         }
 
         private List<Method> computeAnnotatedMethods(Class<? extends Annotation> annotation) {
-            return methods.stream().filter(method -> methodAnnotation(method, annotation).isPresent()).toList();
+            return methods().stream().filter(method -> methodAnnotation(method, annotation).isPresent()).toList();
         }
 
         private List<? extends AccessibleObject> computeAnnotatedProperties(Class<? extends Annotation> annotation) {
@@ -1723,7 +1758,7 @@ public class ReflectionUtils {
                 return (target, propertyValue) -> ((ObjectNode) target).putPOJO(propertyName, propertyValue);
             }
             PropertyNotFoundException notFoundException = new PropertyNotFoundException(propertyName, type);
-            return Optional.ofNullable(propertyDescriptors.get(propertyName))
+            return Optional.ofNullable(members().propertyDescriptors.get(propertyName))
                     .map(PropertyDescriptor::getWriteMethod)
                     .<Member>map(method -> method)
                     .or(() -> field(propertyName).map(field -> (Member) ensureAccessible(field)))
