@@ -21,7 +21,7 @@
     "name" : "bodySupplier",
     "qualifiedName" : "io.fluxzero.sdk.web.DefaultWebRequestContext.bodySupplier",
     "type" : "java.util.function.Supplier<byte[]>",
-    "modifiers" : [ "final", "private" ],
+    "modifiers" : [ "private" ],
     "annotations" : [ ],
     "documentation" : null,
     "constantValue" : null
@@ -200,6 +200,27 @@
     "parameters" : [ {
       "name" : "contentType",
       "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "checkFormBodySize",
+    "qualifiedName" : "io.fluxzero.sdk.web.DefaultWebRequestContext#checkFormBodySize",
+    "returnType" : "void",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "policy",
+      "type" : "io.fluxzero.sdk.web.WebBodyPolicy",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

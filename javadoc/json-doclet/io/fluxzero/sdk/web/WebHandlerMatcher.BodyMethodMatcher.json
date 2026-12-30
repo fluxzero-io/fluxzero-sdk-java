@@ -18,6 +18,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "formPolicy",
+    "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$BodyMethodMatcher.formPolicy",
+    "type" : "io.fluxzero.sdk.web.WebBodyPolicy",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "request",
     "qualifiedName" : "io.fluxzero.sdk.web.WebHandlerMatcher$BodyMethodMatcher.request",
     "type" : "java.lang.reflect.Parameter",
