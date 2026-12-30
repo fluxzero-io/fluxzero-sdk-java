@@ -54,7 +54,8 @@ import java.lang.annotation.Target;
  * <h2>Matching Semantics</h2>
  * A message is associated with a handler instance if:
  * <ul>
- *     <li>The value of the property in the message equals the value in the handler's state, and</li>
+ *     <li>The value of the property in the message, or one of its values if it is a collection, equals the value in
+ *     the handler's state, and</li>
  *     <li>The name of the message property matches the name (or explicitly declared {@link #value()}) of the handler field.</li>
  * </ul>
  * This dual condition prevents false positives when different fields share similar values.

@@ -64,9 +64,14 @@ import static java.util.stream.Collectors.toList;
  * The constraint supports two modes:
  * <ul>
  *     <li>{@code strict = true} – uses exact string equality against the raw value of the entry.</li>
- *     <li>{@code strict = false} (default) – uses normalized matching via {@link SearchUtils#normalize(String)}
+ *     <li>{@code strict = false} – uses normalized matching via {@link SearchUtils#normalize(String)}
  *         and compares to the {@code asPhrase()} form of the entry (used for full-text search).</li>
  * </ul>
+ * Without an explicit mode, identifiers that {@link HasId#matchExactly() match exactly}, such as case-sensitive typed
+ * IDs, are strict if a path is given. All other matches are normalized.
+ * <p>
+ * Specify a path when matching strictly if you can. Runtime versions that predate support for strict matches without a
+ * path may answer them from their normalized text index alone, ignoring differences in case and accents.
  *
  * @see PathConstraint
  * @see AnyConstraint
@@ -77,22 +82,24 @@ import static java.util.stream.Collectors.toList;
 public class MatchConstraint extends PathConstraint {
 
     /**
-     * Creates a constraint that performs non-strict (normalized) matching of the provided value across the specified
-     * paths.
+     * Creates a constraint that matches the provided value across the specified paths. If a path is given, identifiers
+     * that {@link HasId#matchExactly() match exactly}, such as case-sensitive typed IDs, must be equal including case
+     * and accents. All other matches are non-strict (normalized). In a collection this is decided per element. Use
+     * {@link #match(Object, boolean, String...)} to choose the mode yourself.
      * <p>
      * If no paths are given, the match will be applied across all indexed fields in the document.
      * <p>
      * If the value is {@code null}, returns a {@link NoOpConstraint}. If the value is a {@link Collection}, creates a
-     * disjunction ({@link AnyConstraint}) of match constraints for each non-null element. If the value implements
-     * {@link HasId}, the {@code getId()} value is used for matching. For all other types, the value is converted to a
-     * string.
+     * disjunction ({@link AnyConstraint}) of match constraints for each non-null element. If the value or element
+     * implements {@link HasId}, the {@code getId()} value is used for matching, except for enums in a collection. All
+     * other values are converted to a string.
      *
      * @param value the value to match
      * @param paths the paths to search in (or empty for all fields)
      * @return a {@link Constraint} instance or {@link NoOpConstraint}
      */
     public static Constraint match(Object value, String... paths) {
-        return match(value, false, paths);
+        return createConstraint(value, null, paths);
     }
 
     /**
@@ -102,9 +109,9 @@ public class MatchConstraint extends PathConstraint {
      * If no paths are given, the match will be applied across all indexed fields in the document.
      * <p>
      * If the value is {@code null}, returns a {@link NoOpConstraint}. If the value is a {@link Collection}, creates a
-     * disjunction ({@link AnyConstraint}) of match constraints for each non-null element. If the value implements
-     * {@link HasId}, the {@code getId()} value is used for matching. For all other types, the value is converted to a
-     * string.
+     * disjunction ({@link AnyConstraint}) of match constraints for each non-null element. If the value or element
+     * implements {@link HasId}, the {@code getId()} value is used for matching, except for enums in a collection. All
+     * other values are converted to a string.
      *
      * @param value  the value to match
      * @param strict if {@code true}, use exact string matching; if {@code false}, use normalized phrase match
@@ -112,12 +119,17 @@ public class MatchConstraint extends PathConstraint {
      * @return a {@link Constraint} instance or {@link NoOpConstraint}
      */
     public static Constraint match(Object value, boolean strict, String... paths) {
+        return createConstraint(value, strict, paths);
+    }
+
+    private static Constraint createConstraint(Object value, Boolean strict, String... paths) {
         var filteredPaths = Arrays.stream(paths).filter(p -> p != null && !p.isBlank()).toList();
         switch (value) {
             case Collection<?> objects -> {
                 List<Constraint> constraints =
                         objects.stream().filter(Objects::nonNull)
-                                .map(v -> new MatchConstraint(v.toString(), filteredPaths, strict))
+                                // Documents contain the name of an enum, also if it implements HasId.
+                                .map(v -> matchSingle(v instanceof Enum<?> ? v.toString() : v, strict, filteredPaths))
                                 .collect(toList());
                 return switch (constraints.size()) {
                     case 0 -> NoOpConstraint.instance;
@@ -125,16 +137,19 @@ public class MatchConstraint extends PathConstraint {
                     default -> AnyConstraint.any(constraints);
                 };
             }
-            case HasId id -> {
-                return new MatchConstraint(id.getId(), filteredPaths, strict);
-            }
             case null -> {
                 return NoOpConstraint.instance;
             }
             default -> {
-                return new MatchConstraint(value.toString(), filteredPaths, strict);
+                return matchSingle(value, strict, filteredPaths);
             }
         }
+    }
+
+    private static Constraint matchSingle(Object value, Boolean strict, List<String> paths) {
+        return value instanceof HasId id
+                ? new MatchConstraint(id.getId(), paths, strict == null ? !paths.isEmpty() && id.matchExactly() : strict)
+                : new MatchConstraint(value.toString(), paths, strict != null && strict);
     }
 
     @NonNull String match;

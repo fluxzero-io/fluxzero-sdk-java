@@ -38,8 +38,9 @@ import static java.util.stream.Collectors.toList;
  * satisfy every inner constraint in the list for the {@code AllConstraint} to match.
  *
  * <p>
- * If the constraint list is empty, this becomes a no-op constraint that matches all documents. If only one constraint
- * is provided, it is returned directly to avoid unnecessary nesting.
+ * Empty constraints, such as {@code MatchConstraint.match(null)}, are left out. If no constraint remains, this becomes a
+ * no-op constraint that matches all documents. If only one constraint remains, it is returned directly to avoid
+ * unnecessary nesting.
  *
  * @see AnyConstraint for logical OR
  * @see NotConstraint for logical negation
@@ -72,7 +73,7 @@ public class AllConstraint implements Constraint {
      * @return a constraint that requires all inputs to match
      */
     public static Constraint all(Collection<Constraint> constraints) {
-        var list = constraints.stream().distinct().collect(toList());
+        var list = constraints.stream().filter(c -> !NotConstraint.isEmpty(c)).distinct().collect(toList());
         return switch (list.size()) {
             case 0 -> NoOpConstraint.instance;
             case 1 -> list.getFirst();

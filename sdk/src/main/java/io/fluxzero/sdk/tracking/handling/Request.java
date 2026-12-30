@@ -37,7 +37,7 @@ import java.lang.reflect.Type;
  *
  *     @HandleQuery
  *     UserProfile handle(GetUser query) {
- *         return Fluxzero.search(UserProfile.class).match(query.getUserId()).fetchFirstOrNull();
+ *         return Fluxzero.search(UserProfile.class).match(query.getUserId(), "userId").fetchFirstOrNull();
  *     }
  * }
  * }</pre>

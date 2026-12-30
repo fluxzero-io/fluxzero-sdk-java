@@ -311,6 +311,38 @@ Fluxzero supports a rich set of constraints:
   </TabItem>
 </Tabs>
 
+### Match IDs and text
+
+`match` ignores differences in case and accents, so `match("failed", "status")` also finds `FAILED`. A typed ID is
+different: at a given path, it only matches the same ID. You can therefore safely filter on the ID of the current user:
+
+<Tabs>
+  <TabItem label="Java">
+    ```java
+    // Finds the orders of "anna", not those of "Anna"
+    Fluxzero.search(Order.class)
+        .match(new UserId("anna"), "customerId")
+        .fetch(20);
+    ```
+  </TabItem>
+  <TabItem label="Kotlin">
+    ```kotlin
+    // Finds the orders of "anna", not those of "Anna"
+    Fluxzero.search(Order::class.java)
+        .match(UserId("anna"), "customerId")
+        .fetch(20)
+    ```
+  </TabItem>
+</Tabs>
+
+Pass `true` or `false` as the second argument to choose the comparison yourself: `match("FAILED", true, "status")` is
+exact, and `match(userId, false, "customerId")` ignores case and accents.
+
+Without a path, `match(userId)` searches the text of the whole document and ignores case and accents. Specify the
+path of the ID to find only that ID.
+
+An ID class that calls `super(id, false)` is case-insensitive. It matches like text and also ignores accents.
+
 ---
 
 ## Async search operations
@@ -453,6 +485,9 @@ Each `FacetStats` object will contain:
 - the facet name (e.g., `category`)
 - the distinct values (e.g., `"electronics"`, `"clothing"`)
 - the number of documents per value
+
+Facet counts and histograms do not check a `match` with a path against the documents. They may therefore also count
+documents that `fetch(...)` leaves out. Use `matchFacet(...)` to filter these counts exactly by category.
 
 Use `facetStatsAsync()` when the surrounding handler returns a `CompletableFuture`.
 

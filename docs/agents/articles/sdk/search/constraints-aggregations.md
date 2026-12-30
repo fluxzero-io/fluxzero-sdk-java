@@ -12,7 +12,7 @@ Search search = Fluxzero.search(KnowledgeEntry.class)
 ```
 
 - `lookAhead` is prefix-oriented text matching; `query` is full-text query syntax.
-- `match(value, true, paths...)` requests strict matching.
+- `match(value, true, paths...)` requests strict matching. A case-sensitive typed ID with a path is matched strictly by default.
 - numeric range and existence constraints can inspect ordinary indexed document paths. Add `@Sortable` to paths used
   frequently for those filters so the runtime can use an index lookup; sorting by a custom property does require its
   sortable index.
@@ -25,12 +25,30 @@ product contract. Normalize or choose constrained builder operations.
 
 | Operation | String comparison |
 | --- | --- |
-| `match(value, paths...)` | Non-strict: trims, lowercases and removes diacritics from strings |
+| `match(id, path)` with a case-sensitive `Id<?>` | Strict: only the same functional ID matches |
+| `match(value, paths...)` with another value, or without a path | Non-strict: trims, lowercases and removes diacritics from strings |
 | `lookAhead(term, paths...)` | Normalized, prefix-oriented text matching, not raw equality |
 | `match(value, true, paths...)` | Strict: compares the raw string exactly, including case, accents and whitespace |
+| `match(value, false, paths...)` | Non-strict for every value, including typed IDs |
 
 For an indexed title `"Café"`, an ordinary `match("cafe", "title")` matches, but the strict version does not.
-Use strict matching for exact identifiers/enums where that is the contract; do not describe every search operation
+The same defaults apply to `MatchConstraint.match(...)` and to each element of a collection.
+
+A `null` value or empty collection adds no condition. It is left out inside `any(...)` and `not(...)` too, so it never
+makes them match every document or none.
+
+- Pass the typed ID, not its string value: `match(sender.userId(), "ownerId")` cannot return documents of another user
+  whose ID differs only in case or accents. A plain string needs `true` for that guarantee.
+- `match(id)` without a path searches the text of the whole document and ignores case and accents. Pass a path to
+  compare exactly. An explicit `true` without a path is exact too, but older Runtime versions may ignore that `true`.
+- `facetStats()` and `fetchHistogram()` do not check a `match` with a path against the documents. They may also count
+  documents that `fetch()` and `count()` leave out, such as those of another user whose ID differs only in case.
+- An ID declared case-insensitive, with `super(id, false)`, keeps matching every case variant. It then also ignores
+  accents, so do not use such an ID to separate the data of different users.
+- A property declared as `Id<?>` or as an abstract ID type is stored as an object. Match its `id`, for example
+  `match(ownerId, "ownerId/id")`.
+
+Use strict matching for enums and other exact values where that is the contract; do not describe every search operation
 as case/accent-insensitive. Test normalized case/accent variants and strict mismatches through `whenSearching(...)`.
 
 ## Interval overlap and explicit extrema

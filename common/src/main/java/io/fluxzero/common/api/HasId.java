@@ -52,4 +52,18 @@ public interface HasId {
      * @return a non-null, plain string representation of the identifier
      */
     String getId();
+
+    /**
+     * Returns whether {@link io.fluxzero.common.api.search.constraints.MatchConstraint#match(Object, String...)}
+     * compares this identifier exactly, including case and accents, when the caller passes a path and does not choose a
+     * matching mode.
+     * <p>
+     * The default is {@code false}: the identifier is matched like ordinary text. Override this for identifiers whose
+     * {@link #getId()} is stored unchanged and that differ when their case or accents differ.
+     *
+     * @return {@code true} to match this identifier exactly by default
+     */
+    default boolean matchExactly() {
+        return false;
+    }
 }

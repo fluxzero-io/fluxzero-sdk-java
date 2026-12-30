@@ -210,6 +210,22 @@ class ModelQueryContractTest {
         }).expectNoErrors();
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void relatedQueriesMatchTypedIdsExactly(boolean async) {
+        fixture(async).givenCommands(new CreateOwnedChild("owned-child", "owner"))
+                .whenExecuting(ignored -> {
+            var lower = new OwnerId("owner");
+            var otherCase = new OwnerId("Owner");
+            assertEquals(1, Fluxzero.search(DocumentRoot.class)
+                    .whereChild(OwnedChild.class, match(lower, "ownerId")).fetchAll().size());
+            assertEquals(0, Fluxzero.search(DocumentRoot.class)
+                    .whereChild(OwnedChild.class, match(otherCase, "ownerId")).fetchAll().size());
+            assertEquals(1, Fluxzero.search(DocumentRoot.class)
+                    .whereChild(OwnedChild.class, match(otherCase, false, "ownerId")).fetchAll().size());
+        }).expectNoErrors();
+    }
+
     private TestFixture fixture(boolean async) {
         TestFixture fixture = TestFixture.create(DefaultFluxzero.builder()
                 .configureGraphProjectionCompletion(GraphProjectionCompletion.AWAIT));
@@ -244,6 +260,13 @@ class ModelQueryContractTest {
     @Model(searchable = true, persistence = {EVENT_SOURCED, DOCUMENT})
     record DirectChild(@EntityId String id, @Parent(DocumentRoot.class) String rootId, String status) {}
 
+    @Model(searchable = true, persistence = {EVENT_SOURCED, DOCUMENT})
+    record OwnedChild(@EntityId String id, @Parent(DocumentRoot.class) String rootId, OwnerId ownerId) {}
+
+    static class OwnerId extends Id<Object> {
+        OwnerId(String id) { super(id, "owner-"); }
+    }
+
     @Model(searchable = true, persistence = DOCUMENT)
     record DocumentOnly(@EntityId String id, String status) {}
 
@@ -277,6 +300,9 @@ class ModelQueryContractTest {
     }
     record CreateDirectChild(String id) {
         @Apply DirectChild apply() { return new DirectChild(id, "document-root", "open"); }
+    }
+    record CreateOwnedChild(String id, String owner) {
+        @Apply OwnedChild apply() { return new OwnedChild(id, "document-root", new OwnerId(owner)); }
     }
     record CreateDocumentOnly(String id) {
         @Apply DocumentOnly apply() { return new DocumentOnly(id, "open"); }

@@ -45,6 +45,8 @@ Map<String, Integer> tagCounts = stats.stream()
                 TreeMap::new));
 ```
 
+A `match` with a path only narrows these counts through the text index, so they may include documents that `fetch()` leaves out. Use `matchFacet(...)` to filter these counts exactly by category.
+
 Keep facet names in one place rather than scattering unchecked strings. Map the `name`, `value`, and `count` fields into a stable application response so callers do not depend on the SDK transport class.
 
 To filter efficiently by an indexed facet, use the facet operation rather than a general text match:
