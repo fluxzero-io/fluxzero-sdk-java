@@ -70,7 +70,9 @@ public @interface HandleWeb {
 
     /**
      * Inclusive byte limit for a single whole request body, independent of the binding policy.
-     * A handler may take just a {@link WebRequest} and injected parameters such as path variables.
+     * A handler may take just a {@link WebRequest} and injected parameters such as path variables,
+     * or use {@link FormParam} parameters. For forms, the entire encoded body counts, including multipart
+     * boundaries and part headers, and the limit is checked before form binding.
      * Exact binding still requires a typed body. Use the same limit for every route on the method.
      * The limit is checked before the media type.
      * The default {@code -1} disables this check. Counts actual input including whitespace and a socket
