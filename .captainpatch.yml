@@ -1,0 +1,4 @@
+version: 1
+branches:
+- name: main
+- name: 1.x
