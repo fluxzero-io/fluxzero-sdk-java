@@ -59,6 +59,8 @@ import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -365,6 +367,176 @@ class JacksonSerializerTest {
 
         maps.forEach(map -> assertEquals(parameterizedTypeName(map.getClass(), String.class, Integer.class),
                                          serializer.serialize(map).getType()));
+    }
+
+    static class FixedList extends ArrayList<Foo> {
+    }
+
+    static class Index<V> extends HashMap<CharSequence, V> {
+    }
+
+    static class SameType<T> extends HashMap<T, T> {
+    }
+
+    static class EntryValue {
+        public String name;
+    }
+
+    static class FirstValue extends EntryValue {}
+    static class SecondValue extends EntryValue {}
+    static class MixedIndex<V extends EntryValue> extends LinkedHashMap<String, V> {}
+
+    @Test
+    void mixedSubtypesRetainTheirSharedBaseInEitherOrder() {
+        var index = new MixedIndex<EntryValue>();
+        index.put("first", new FirstValue());
+        index.put("second", new SecondValue());
+        index.put("base", new EntryValue());
+        for (int i = 0; i < 2; i++) {
+            Data<byte[]> data = serializer.serialize(index);
+            assertEquals(parameterizedTypeName(MixedIndex.class, EntryValue.class), data.getType());
+            MixedIndex<EntryValue> result = serializer.deserialize(data);
+            assertEquals(EntryValue.class, result.get("base").getClass());
+            index.putFirst("base", index.get("base"));
+        }
+    }
+
+    static class Columns<V> extends LinkedHashMap<String, V[]> {
+    }
+
+    static class Groups<V> extends HashMap<String, List<? extends V>[]> {
+    }
+
+    static class TaggedList<Tag, E> extends ArrayList<E> {
+    }
+
+    @Test
+    void roundTripsCollectionWithFixedElementType() {
+        var list = new FixedList();
+        list.add(new Foo("one"));
+        assertRoundTrip(list, FixedList.class.getName());
+    }
+
+    @Test
+    void bindsOnlyTheValueOfAMapWithFixedKeyType() {
+        var index = new Index<Foo>();
+        assertRoundTrip(index, Index.class.getName());
+        index.put("key", new Foo("one"));
+        assertRoundTrip(index, parameterizedTypeName(Index.class, Foo.class));
+        index.put("missing", null);
+        Data<byte[]> data = serializer.serialize(index);
+        assertEquals(parameterizedTypeName(Index.class, Foo.class), data.getType());
+        // The default mapper omits null map entries.
+        var expected = Map.of("key", new Foo("one"));
+        assertEquals(expected, serializer.deserialize(data));
+        var type = new TypeReference<Index<Foo>>() {}.getType();
+        var message = serializer.deserialize(Stream.of(data), UnknownTypeStrategy.IGNORE)
+                .findFirst().orElseThrow();
+        assertEquals(expected, message.getPayloadAs(type));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void preservesArrayAndNestedListValuesInMaps() {
+        var columns = new Columns<Foo>();
+        columns.put("key", new Foo[]{new Foo("one")});
+        Columns<Foo> decoded = serializer.deserialize(serializer.serialize(columns));
+        assertEquals(new Foo("one"), decoded.get("key")[0]);
+
+        var groups = new Groups<Foo>();
+        groups.put("key", new List[]{List.of(new Foo("one"))});
+        Groups<Foo> decodedGroups = serializer.deserialize(serializer.serialize(groups));
+        assertEquals(new Foo("one"), decodedGroups.get("key")[0].getFirst());
+    }
+
+    @Test
+    void retainsNumberAsTheCommonComponentOfNumericArrays() {
+        var columns = new Columns<Number>();
+        columns.put("one", new Integer[]{1});
+        columns.put("two", new Double[]{2.5});
+        Columns<Number> result = serializer.deserialize(serializer.serialize(columns));
+        assertEquals(Number[].class, result.get("one").getClass());
+        assertEquals(2.5, result.get("two")[0].doubleValue());
+    }
+
+    @Test
+    void preservesAnExplicitInterfaceComponentForEmptyArrays() {
+        var columns = new Columns<Comparable<?>>();
+        columns.put("empty", new Comparable<?>[0]);
+        Columns<Comparable<?>> result = serializer.deserialize(serializer.serialize(columns));
+        assertEquals(Comparable[].class, result.get("empty").getClass());
+    }
+
+    @Test
+    void avoidsInferringAnIncidentalInterfaceFromDifferentArrayComponents() {
+        var columns = new Columns<Object>();
+        columns.put("one", new Integer[]{1});
+        columns.put("two", new Comparable<?>[]{2});
+        Columns<Object> result = serializer.deserialize(serializer.serialize(columns));
+        assertEquals(2, result.get("two")[0]);
+    }
+
+    @Test
+    void retainsAnExplicitCharSequenceComponentForStringArrays() {
+        var columns = new Columns<CharSequence>();
+        columns.put("one", new CharSequence[]{"a"});
+        columns.put("two", new String[]{"b"});
+        Columns<CharSequence> result = serializer.deserialize(serializer.serialize(columns));
+        assertEquals("a", result.get("one")[0]);
+    }
+
+    @Test
+    void preservesTheSetContractAcrossImplementationsAndArrayComponents() {
+        var index = new Index<Set<Integer>>();
+        index.put("one", new HashSet<>(Set.of(1)));
+        index.put("two", new TreeSet<>(Set.of(2)));
+        assertEquals(index, serializer.deserialize(serializer.serialize(index)));
+
+        var columns = new Columns<Set<?>>();
+        columns.put("one", new Set<?>[]{Set.of(1)});
+        columns.put("two", new HashSet<?>[]{new HashSet<>(Set.of(2))});
+        Columns<Set<?>> result = serializer.deserialize(serializer.serialize(columns));
+        assertEquals(Set.of(1), result.get("one")[0]);
+    }
+
+    @Test
+    void doesNotSelectAnAbstractImplementationForDifferentMapValues() {
+        var index = new Index<Map<String, Integer>>();
+        index.put("one", Map.of("a", 1));
+        index.put("two", Map.of("b", 2, "c", 3));
+        assertEquals(index, serializer.deserialize(serializer.serialize(index)));
+    }
+
+    @Test
+    void keepsTheArrayShapeWhenComponentTypesDiffer() {
+        var index = new Index<Object[]>();
+        index.put("one", new String[]{"one"});
+        index.put("two", new Integer[]{2});
+        Index<Object[]> result = serializer.deserialize(serializer.serialize(index));
+        assertEquals("one", result.get("one")[0]);
+        assertEquals(2, result.get("two")[0]);
+    }
+
+    @Test
+    void doesNotInferTheTypeOfTheKeyFromADifferentValueType() {
+        var map = new SameType<Object>();
+        map.put("key", 42);
+        assertRoundTrip(map, parameterizedTypeName(SameType.class, Object.class));
+    }
+
+    @Test
+    void bindsElementsInDeclarationOrderWithAnUnusedTypeParameter() {
+        var list = new TaggedList<String, Foo>();
+        list.add(new Foo("one"));
+        assertRoundTrip(list, parameterizedTypeName(TaggedList.class, Object.class, Foo.class));
+    }
+
+    private void assertRoundTrip(Object input, String type) {
+        Data<byte[]> data = serializer.serialize(input);
+        assertEquals(type, data.getType());
+        Object output = serializer.deserialize(data);
+        assertEquals(input.getClass(), output.getClass());
+        assertEquals(input, output);
     }
 
     private String parameterizedTypeName(Class<?> rawType, Class<?>... arguments) {
