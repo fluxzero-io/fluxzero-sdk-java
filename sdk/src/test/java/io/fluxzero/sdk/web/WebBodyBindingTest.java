@@ -70,6 +70,110 @@ class WebBodyBindingTest {
     record Expected(long revision) {}
     record Service(int value) {}
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void limitsMultipartBeforeBinding(boolean async) {
+        var calls = new AtomicInteger();
+        var endpoint = new Object() {
+            @HandlePost(value = "/upload", maxBodyBytes = 1024)
+            String upload(@FormParam("file") @jakarta.validation.constraints.NotNull WebFormPart file) {
+                calls.incrementAndGet();
+                return file.getFileName();
+            }
+        };
+        var fixture = async ? TestFixture.createAsync(endpoint) : TestFixture.create(endpoint);
+        try (var app = fixture.getFluxzero()) {
+            String prefix = "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"file.txt\"\r\n\r\n";
+            String suffix = "\r\n--x--\r\n";
+            for (int size : new int[]{1023, 1024, 1025}) {
+                String body = prefix + "a".repeat(size - prefix.length() - suffix.length()) + suffix;
+                var result = fixture.whenWebRequest(WebRequest.post("/upload")
+                        .contentType("multipart/form-data; boundary=x").body(body).build());
+                if (size <= 1024) {
+                    result.expectWebResponse(r -> r.getStatus() == 200 && "file.txt".equals(r.getPayload())).andThen();
+                } else {
+                    result.expectError(WebBodyTooLargeException.class)
+                            .expectWebResponse(r -> r.getStatus() == 413).andThen();
+                }
+            }
+            assertEquals(2, calls.get());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void formLimitPreservesValidationAuthorizationAndStrictBinding(boolean async) {
+        var calls = new AtomicInteger();
+        var endpoint = new Object() {
+            @HandlePost(value = "/form", maxBodyBytes = 16, bodyBinding = STRICT)
+            String form(@FormParam("name") @jakarta.validation.constraints.NotNull String name,
+                        @FormParam("other") String other, @QueryParam("q") String query) {
+                calls.incrementAndGet();
+                return name + other + query;
+            }
+
+            @RequiresAnyRole("admin")
+            @HandlePost(value = "/protected-form", maxBodyBytes = 16)
+            void protectedForm(@FormParam("name") String name) { calls.incrementAndGet(); }
+
+            @HandlePost("/unlimited-form")
+            String unlimited(@FormParam("name") String name) { return name; }
+
+            @HandlePost(value = "/empty-form", maxBodyBytes = 0)
+            String empty(@FormParam("name") String name) { return name == null ? "empty" : name; }
+        };
+        var fixture = async ? TestFixture.createAsync(endpoint) : TestFixture.create(endpoint);
+        try (var app = fixture.getFluxzero()) {
+            fixture.whenWebRequest(WebRequest.post("/form?q=!").contentType("application/x-www-form-urlencoded")
+                            .body("name=a&other=b").build())
+                    .expectWebResponse(r -> r.getStatus() == 200 && "ab!".equals(r.getPayload())).andThen();
+            fixture.whenWebRequest(WebRequest.post("/form").contentType("application/x-www-form-urlencoded")
+                            .body("other=b").build())
+                    .expectWebResponse(r -> r.getStatus() == 400).andThen();
+            // Malformed multipart must be rejected for its size, without running its parser.
+            fixture.whenWebRequest(WebRequest.post("/form").contentType("multipart/form-data; boundary=x")
+                            .body("--x\r\n" + "x".repeat(16)).build())
+                    .expectError(WebBodyTooLargeException.class).expectWebResponse(r -> r.getStatus() == 413).andThen();
+            fixture.whenWebRequest(WebRequest.post("/protected-form").contentType("application/x-www-form-urlencoded")
+                            .body("name=a").build())
+                    .expectWebResponse(r -> r.getStatus() == 401).andThen();
+            fixture.whenWebRequest(WebRequest.post("/unlimited-form").contentType("application/x-www-form-urlencoded")
+                            .body("name=" + "a".repeat(32)).build())
+                    .expectWebResponse(r -> "a".repeat(32).equals(r.getPayload())).andThen();
+            fixture.whenWebRequest(WebRequest.post("/empty-form").build())
+                    .expectWebResponse(r -> "empty".equals(r.getPayload())).andThen();
+            fixture.whenWebRequest(WebRequest.post("/empty-form").body("x").build())
+                    .expectWebResponse(r -> r.getStatus() == 413).andThen();
+            assertEquals(1, calls.get());
+            assertThrows(IllegalArgumentException.class, () -> fixture.registerHandlers(new Object() {
+                @HandlePost(value = "/exact-form", bodyBinding = EXACT, maxBodyBytes = 16)
+                void exact(@FormParam("file") WebFormPart file) {}
+            }));
+        }
+    }
+
+    @Test
+    void formLimitBuffersLocalStreamsOnceAndReadsOnlyOneBytePastTheLimit() {
+        var endpoint = new Object() {
+            @HandlePost(value = "/form", maxBodyBytes = 16)
+            String form(@FormParam("name") String name, @FormParam("other") String other) {
+                return name + other;
+            }
+        };
+        var fixture = TestFixture.create(endpoint);
+        try (var app = fixture.getFluxzero()) {
+            var accepted = new ByteArrayInputStream("name=a&other=b".getBytes(UTF_8));
+            fixture.whenWebRequest(WebRequest.post("/form").contentType("application/x-www-form-urlencoded")
+                            .body(accepted).build())
+                    .expectWebResponse(r -> "ab".equals(r.getPayload())).andThen();
+            var oversized = new ByteArrayInputStream(new byte[100]);
+            fixture.whenWebRequest(WebRequest.post("/form").contentType("application/x-www-form-urlencoded")
+                            .body(oversized).build())
+                    .expectError(WebBodyTooLargeException.class).expectWebResponse(r -> r.getStatus() == 413);
+            assertEquals(83, oversized.available());
+        }
+    }
+
     @Test
     void exactBindingReadsOnlyTheWireSliceWithoutCopyingIt() {
         var serializer = new JacksonSerializer();

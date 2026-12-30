@@ -161,6 +161,38 @@ class ProxyServerTest {
     @Nested
     class Basic {
         @Test
+        void limitsMultipartBeforeBindingOverHttp() throws Exception {
+            enableRequestChunking(proxyRequestHandler, 128);
+            var calls = new AtomicInteger();
+            testFixture.registerHandlers(new Object() {
+                @HandlePost(value = "/upload", maxBodyBytes = 1024)
+                String upload(@io.fluxzero.sdk.web.FormParam("file")
+                              @jakarta.validation.constraints.NotNull io.fluxzero.sdk.web.WebFormPart file) {
+                    calls.incrementAndGet();
+                    return file.getFileName();
+                }
+            });
+            String prefix = "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"file.txt\"\r\n\r\n";
+            String suffix = "\r\n--x--\r\n";
+            String body = prefix + "a".repeat(1024 - prefix.length() - suffix.length()) + suffix;
+            for (int size : new int[]{1023, 1024, 1025}) {
+                String input = prefix + "a".repeat(size - prefix.length() - suffix.length()) + suffix;
+                var response = httpClient.send(newBuilder(URI.create("http://127.0.0.1:" + proxyPort + "/upload"))
+                        .header("Content-Type", "multipart/form-data; boundary=x")
+                        .timeout(Duration.ofSeconds(5)).POST(BodyPublishers.ofString(input)).build(),
+                        BodyHandlers.ofString());
+                assertEquals(size <= 1024 ? 200 : 413, response.statusCode());
+                if (size <= 1024) {
+                    assertEquals("file.txt", response.body());
+                }
+            }
+            // No Content-Length, and multiple Fluxzero request chunks.
+            checkChunkedPost("/upload", "multipart/form-data; boundary=x", body, 200);
+            checkChunkedPost("/upload", "multipart/form-data; boundary=x", body + "a", 413);
+            assertEquals(3, calls.get());
+        }
+
+        @Test
         void exactBindingChecksOriginalHttpBytesAndChunkedBodiesWithoutContentLength() {
             enableRequestChunking(proxyRequestHandler, 64 * 1024);
             var calls = new AtomicInteger();

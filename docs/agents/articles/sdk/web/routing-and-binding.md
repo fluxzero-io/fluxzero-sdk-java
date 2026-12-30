@@ -166,7 +166,11 @@ successfully bound DTOs.
 
 `maxBodyBytes` independently limits a whole body by actual bytes, including whitespace and socket envelopes.
 Use one limit per handler method. A handler can take just a `WebRequest` and injected parameters such as
-path variables. The limit alone does not require JSON or a non-empty body. `EXACT` still needs a typed body.
+path variables, or named `@FormParam` fields (including `WebFormPart`). For forms the entire encoded body
+counts, including multipart boundaries and part headers; oversized input fails before form binding.
+For example, `@HandlePost(value = "/upload", maxBodyBytes = 1024)` can accompany
+`@FormParam("file") @NotNull WebFormPart file`. Keep required-field validation. `EXACT` remains incompatible
+with form parameters. The limit alone does not require JSON or a non-empty body. `EXACT` still needs a typed body.
 The limit is checked before the media type. An absent body counts as zero bytes and explicit JSON `null` as four.
 A JSON reply or explicitly typed binary `SocketResponse` with a pending request ID is exempt.
 The default proxy sends untyped frames, so unrecognized binary frames remain bounded. The default limit is `-1` (disabled).

@@ -31,6 +31,9 @@ import java.lang.annotation.Target;
  * {@code java.io.InputStream}.
  * </p>
  *
+ * The handler's {@link HandleWeb#maxBodyBytes()} can limit the entire encoded form body before binding,
+ * including multipart boundaries and headers. {@link BodyBinding#EXACT} cannot be used with form parameters.
+ *
  * <h2>Examples:</h2>
  * <pre>{@code
  * @HandlePost("/newsletter")
