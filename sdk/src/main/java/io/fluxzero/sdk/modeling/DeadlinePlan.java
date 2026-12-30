@@ -288,7 +288,7 @@ final class DeadlinePlan {
                 String messageId =
                         UUID.nameUUIDFromBytes(
                                         (ModelDeadlineUpdate.scheduleId(id, category) + ":"
-                                                + message.getMessageId() + ":" + scheduleId)
+                                                + ModelPipeline.commitId(message) + ":" + scheduleId)
                                                 .getBytes(StandardCharsets.UTF_8))
                                 .toString();
                 var provider = Fluxzero.get().userProvider();

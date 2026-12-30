@@ -197,6 +197,7 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
     private static final class BodyMethodMatcher extends MethodHandlerMatcher<DeserializingMessage> {
         private final Set<Parameter> bodyCandidates = new HashSet<>();
         private final Parameter request;
+        private final WebBodyPolicy formPolicy;
 
         BodyMethodMatcher(Executable method, Class<?> type,
                           List<ParameterResolver<? super DeserializingMessage>> resolvers,
@@ -205,13 +206,16 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
                   config.toBuilder().describeParameterRoles(ignored -> true).build());
             Parameter request = null;
             int required = 0;
+            boolean hasForm = false;
             for (int i = 0; i < getParameterCount(); i++) {
                 Parameter p = getParameters()[i];
                 var source = ReflectionUtils.getAnnotationAs(p, WebParam.class, Map.class)
                         .map(options -> options.get("type")).orElse(null);
-                if (source == WebParameterSource.BODY || source == WebParameterSource.FORM) {
+                if (source == WebParameterSource.BODY
+                    || source == WebParameterSource.FORM && policy.binding() == BodyBinding.EXACT) {
                     throw new IllegalArgumentException("Cannot combine a body policy with named body fields on " + method);
                 }
+                hasForm |= source == WebParameterSource.FORM;
                 if (source != null || isInjected(p)) {
                     continue;
                 }
@@ -234,7 +238,8 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
                 }
             }
             this.request = request;
-            if ((bodyCandidates.isEmpty() && request == null) || required > 1) {
+            this.formPolicy = hasForm ? policy : null;
+            if ((bodyCandidates.isEmpty() && request == null && !hasForm) || required > 1) {
                 throw new IllegalArgumentException("A body policy requires one whole body parameter on " + method);
             }
         }
@@ -293,8 +298,18 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
             var context = invoker.getContextParameters();
             boolean checkedRequest = request != null && !context.contains(request);
             int bodies = getParameterCount() - context.size() - (checkedRequest ? 1 : 0);
-            if ((bodies == 0 && checkedRequest) || (bodies == 1 && !context.containsAll(bodyCandidates))) {
-                return invoker;
+            if ((bodies == 0 && (checkedRequest || formPolicy != null))
+                || (bodies == 1 && !context.containsAll(bodyCandidates))) {
+                if (formPolicy == null) {
+                    return invoker;
+                }
+                return new HandlerInvoker.DelegatingHandlerInvoker(invoker) {
+                    @Override
+                    public Object invoke(BiFunction<Object, Object, Object> combiner) {
+                        getWebRequestContext(message).checkFormBodySize(message, formPolicy);
+                        return invoker.invoke(combiner);
+                    }
+                };
             }
             return new HandlerInvoker.DelegatingHandlerInvoker(invoker) {
                 @Override

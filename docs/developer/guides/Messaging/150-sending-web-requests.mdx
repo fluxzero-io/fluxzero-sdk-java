@@ -116,6 +116,31 @@ Use `response.getPayloadAs(MyReply.class)` in Java or `response.getPayloadAs(MyR
 a typed response. The SDK handles gzip decoding on the message-gateway route. If you consume the body as a stream,
 read it only once. See <Jdoclink className="WebResponse" /> for body conversion and stream ownership.
 
+The class argument determines the return type, so the result can be passed directly to a JSON parser:
+
+<Tabs>
+  <TabItem label="Java">
+
+```java
+JsonNode body = JsonUtils.readTree(response.getPayloadAs(String.class));
+```
+
+  </TabItem>
+  <TabItem label="Kotlin">
+
+```kotlin
+val body = JsonUtils.readTree(response.getPayloadAs(String::class.java))
+```
+
+  </TabItem>
+</Tabs>
+
+For parameterized targets such as `List<MyReply>`, use the `Type` overload with a typed result variable.
+When upgrading code that passes `Class<?>` (Kotlin `Class<*>`) and expects a specific result type, pass it as
+`Type` to retain the old inference. Recheck `var` locals and overloaded consumers because class arguments now infer
+a more specific result type. Custom implementations that already define a Class overload may need to resolve
+method-signature or inherited-default conflicts.
+
 ## Credentials and visible audit logs
 
 Fluxzero Auditlog automatically replaces standard credential-header values such as `Authorization`,

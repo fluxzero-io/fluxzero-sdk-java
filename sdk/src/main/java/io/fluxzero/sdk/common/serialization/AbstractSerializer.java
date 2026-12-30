@@ -196,6 +196,51 @@ public abstract class AbstractSerializer<I> implements Serializer {
         }
     }
 
+    /** Whether the given object, if no upcaster applies to it, needs no conversion from another format either. */
+    private boolean isUntouched(SerializedObject<?> prepared) {
+        return prepared != null && Objects.equals(format, prepared.data().getFormat());
+    }
+
+    /** Whether the upcaster chain may have replaced the bytes of its input by an intermediate form. */
+    private static boolean isConverted(SerializedObject<?> input, SerializedObject<?> casted) {
+        return casted != input && casted.data().byteArrayView() == null;
+    }
+
+    /**
+     * Makes sure that the upcaster behind the given result runs once at most, as it may modify its input.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private SerializedObject<?> memoizeValue(SerializedObject<?> upcast) {
+        Data<?> data = upcast.data();
+        return ((SerializedObject) upcast).withData(new Data<>(
+                memoize((Supplier<Object>) data::getValue), data.getType(), data.getRevision(), data.getFormat()));
+    }
+
+    /**
+     * Exposes the serialized data of an upcast object as bytes, like that of any other object.
+     * <p>
+     * An upcaster leaves the data in its intermediate form. The payload is read from that form directly, so the bytes
+     * are only made when they are first requested, for example to store a handled message as an event.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private SerializedObject<byte[]> withBytes(SerializedObject<?> source) {
+        Data<?> data = source.data();
+        Supplier<byte[]> bytes = memoize(() -> switch ((Object) data.getValue()) {
+            case null -> null;
+            case byte[] value -> value;
+            default -> normalize(source).data().getValue();
+        });
+        return ((SerializedObject) source).withData(
+                new Data<>(bytes, data.getType(), data.getRevision(), data.getFormat()));
+    }
+
+    private DeserializingObject<byte[], ?> withBytes(DeserializingObject<byte[], ?> upcast) {
+        SerializedObject<byte[]> serializedObject = withBytes(upcast.getSerializedObject());
+        return upcast instanceof UntypedPayload<?> untyped
+                ? new UntypedPayload<>(serializedObject, upcast::getPayloadAs, untyped.format)
+                : new DeserializingObject<>(serializedObject, upcast::getPayloadAs);
+    }
+
     private String formatValue(Object value) {
         return value == null ? "null" : asClass(value).getName();
     }
@@ -564,38 +609,49 @@ public abstract class AbstractSerializer<I> implements Serializer {
     @Override
     public <S extends SerializedObject<byte[]>> Stream<DeserializingObject<byte[], S>> deserialize(
             Stream<S> dataStream, UnknownTypeStrategy unknownTypeStrategy) {
-        return upcasterChain.cast((Stream<SerializedObject<byte[]>>) dataStream)
-                .map(input -> {
-                    SerializedObject<byte[]> s = (SerializedObject<byte[]>) attachClassNameMapper(input);
-                    String type = s.data().getType();
-                    String upcastedType = upcastType(type);
-                    return Objects.equals(type, upcastedType) ? s : s.withData((Data) s.data().withType(upcastedType));
-                })
-                .flatMap(s -> {
-                    if (!Objects.equals(format, s.data().getFormat())) {
-                        return (Stream) deserializeOtherFormat(s);
-                    }
-                    if (!isKnownType(s.data().getType())) {
-                        if (unknownTypeStrategy == UnknownTypeStrategy.FAIL) {
-                            throw new UnknownSerializedTypeException(s.data().getType(), s.data().getRevision());
-                        }
-                        if (unknownTypeStrategy == UnknownTypeStrategy.IGNORE) {
-                            return Stream.empty();
-                        }
-                        return (Stream) deserializeUnknownType(s);
-                    }
-                    return Stream.<DeserializingObject<byte[], S>>of(
-                            new DeserializingObject(s, (Function<Type, Object>) type -> {
-                                try {
-                                    return Object.class.equals(type)
-                                            ? doDeserialize(s.data(), s.data().getType())
-                                            : doDeserialize(s.data(), asString(type));
-                                } catch (Exception e) {
-                                    throw new DeserializationException("Could not deserialize a " + s.data().getType(),
-                                                                       e);
-                                }
-                            }));
-                });
+        return (Stream) dataStream.flatMap(input -> {
+            SerializedObject<byte[]> prepared = upcasterChain.prepareForSkippingCast(input, null);
+            if (isUntouched(prepared)) {
+                return deserializeCasted(prepared, unknownTypeStrategy, false);
+            }
+            return upcasterChain.cast(Stream.of(input)).flatMap(casted -> {
+                boolean converted = isConverted(input, casted);
+                return deserializeCasted(converted && prepared == null ? memoizeValue(casted) : casted,
+                                         unknownTypeStrategy, converted);
+            });
+        });
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private Stream<DeserializingObject<byte[], ?>> deserializeCasted(SerializedObject<?> casted,
+                                                                     UnknownTypeStrategy unknownTypeStrategy,
+                                                                     boolean converted) {
+        SerializedObject<byte[]> input = (SerializedObject<byte[]>) attachClassNameMapper(casted);
+        String type = input.data().getType();
+        String upcastedType = upcastType(type);
+        SerializedObject<byte[]> s = Objects.equals(type, upcastedType)
+                ? input : input.withData((Data) input.data().withType(upcastedType));
+        if (!Objects.equals(format, s.data().getFormat())) {
+            return converted ? deserializeOtherFormat(s).map(this::withBytes) : deserializeOtherFormat(s);
+        }
+        if (!isKnownType(s.data().getType())) {
+            if (unknownTypeStrategy == UnknownTypeStrategy.FAIL) {
+                throw new UnknownSerializedTypeException(s.data().getType(), s.data().getRevision());
+            }
+            if (unknownTypeStrategy == UnknownTypeStrategy.IGNORE) {
+                return Stream.empty();
+            }
+            return converted ? deserializeUnknownType(s).map(this::withBytes) : deserializeUnknownType(s);
+        }
+        return Stream.of(new DeserializingObject(converted ? withBytes(s) : s, (Function<Type, Object>) requestedType -> {
+            try {
+                return Object.class.equals(requestedType)
+                        ? doDeserialize(s.data(), s.data().getType())
+                        : doDeserialize(s.data(), asString(requestedType));
+            } catch (Exception e) {
+                throw new DeserializationException("Could not deserialize a " + s.data().getType(), e);
+            }
+        }));
     }
 
     @Override
@@ -609,14 +665,23 @@ public abstract class AbstractSerializer<I> implements Serializer {
     @SuppressWarnings({"unchecked", "rawtypes"})
     public DeserializingMessage deserializeFirstMessageOrNull(SerializedMessage message, MessageType messageType,
                                                               String topic) {
-        SerializedObject<?> casted = upcasterChain.castFirstOrNull(message, null);
-        if (casted == null) {
-            return null;
+        SerializedObject<byte[]> prepared = upcasterChain.prepareForSkippingCast(message, null);
+        SerializedObject<?> casted = prepared;
+        boolean converted = false;
+        if (!isUntouched(prepared)) {
+            casted = upcasterChain.castFirstOrNull(message, null);
+            if (casted == null) {
+                return null;
+            }
+            converted = isConverted(message, casted);
         }
-        casted = attachClassNameMapper(casted);
+        casted = attachClassNameMapper(converted && prepared == null ? memoizeValue(casted) : casted);
         DeserializingObject<byte[], ?> object = deserializeFirstObject(casted, UnknownTypeStrategy.AS_INTERMEDIATE);
         if (object == null) {
             return null;
+        }
+        if (converted) {
+            object = withBytes(object);
         }
         return new DeserializingMessage((DeserializingObject) object, messageType, topic, this);
     }

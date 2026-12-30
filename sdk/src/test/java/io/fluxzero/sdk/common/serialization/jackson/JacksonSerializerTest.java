@@ -65,6 +65,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -75,6 +76,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -192,6 +194,76 @@ class JacksonSerializerTest {
         FirstMessageObject expectedPayload = expected.getPayloadAs(FirstMessageObject.class);
         FirstMessageObject actualPayload = actual.getPayloadAs(FirstMessageObject.class);
         assertEquals(expectedPayload, actualPayload);
+    }
+
+    @Test
+    void upcastMessagesHaveSerializedDataThatIsOnlyMadeWhenItIsRead() throws JsonProcessingException {
+        AtomicInteger serialized = new AtomicInteger();
+        JacksonSerializer subject = new JacksonSerializer(List.of(new FirstMessageCaster(), new UnknownResultCaster())) {
+            @Override
+            protected byte[] doSerialize(Object object) throws Exception {
+                serialized.incrementAndGet();
+                return super.doSerialize(object);
+            }
+        };
+        SerializedMessage split = message(createMessageData(FIRST_MESSAGE_TYPE, "first"));
+        SerializedMessage unknown = message(createMessageData("com.example.Old", "unknown"));
+        for (MessageType type : List.of(MessageType.COMMAND, MessageType.EVENT, MessageType.WEBREQUEST)) {
+            List<DeserializingMessage> results = Stream.of(split, unknown).flatMap(m -> Stream.concat(
+                    subject.deserializeMessages(Stream.of(m), type),
+                    subject.deserializeFirstMessage(m, type, null).stream())).toList();
+            results.forEach(DeserializingMessage::getPayload);
+            assertEquals(0, serialized.getAndSet(0));
+
+            List<String> values = results.stream().map(result -> {
+                byte[] bytes = result.withMetadata(Metadata.of("a", "b")).getSerializedObject().getData().getValue();
+                assertSame(bytes, result.getSerializedObject().getData().getValue());
+                return JsonUtils.readTree(bytes).get("value").asText();
+            }).toList();
+            assertEquals(List.of("first", "second", "first", "unknown", "unknown"), values);
+            assertEquals(results.size(), serialized.getAndSet(0));
+        }
+    }
+
+    @Test
+    void laterResultsOfAnUpcasterAreOnlyDeserializedWhenTheyAreRequested() throws JsonProcessingException {
+        JacksonSerializer subject = new JacksonSerializer(List.of(new Object() {
+            @Upcast(type = "com.example.Old", revision = 0)
+            @SuppressWarnings("unused")
+            Stream<Data<JsonNode>> split(Data<JsonNode> input) {
+                return Stream.of(new Data<>(input.getValue(), String.class.getName(), 0, input.getFormat()),
+                                 new Data<>(input.getValue(), "com.example.Removed", 0, input.getFormat()));
+            }
+        }));
+        assertEquals("x", subject.deserialize(Stream.of(createMessageData("com.example.Old", "x")), UnknownTypeStrategy.FAIL)
+                .findFirst().orElseThrow().getSerializedObject().data().map(
+                        bytes -> JsonUtils.readTree(bytes).get("value").asText()).getValue());
+    }
+
+    /** An upcaster may modify its input, so running it again could fail or give another result. */
+    @Test
+    void upcasterRunsOnceForThePayloadAndTheSerializedData() throws JsonProcessingException {
+        AtomicInteger upcasts = new AtomicInteger();
+        JacksonSerializer subject = new JacksonSerializer(List.of(new Object() {
+            @Upcast(type = "com.example.Old", revision = 0)
+            @SuppressWarnings("unused")
+            ObjectNode rename(ObjectNode input) {
+                upcasts.incrementAndGet();
+                return input.set("renamed", input.remove("value"));
+            }
+        }));
+        for (boolean first : List.of(false, true)) {
+            SerializedMessage message = message(createMessageData("com.example.Old", "x"));
+            DeserializingMessage result = first
+                    ? subject.deserializeFirstMessage(message, MessageType.COMMAND, null).orElseThrow()
+                    : subject.deserializeMessage(message, MessageType.COMMAND);
+            for (int i = 0; i < 2; i++) {
+                assertEquals("x", result.<JsonNode>getPayloadAs(JsonNode.class).get("renamed").asText());
+                assertEquals("x", JsonUtils.readTree(result.getSerializedObject().getData().getValue())
+                        .get("renamed").asText());
+            }
+            assertEquals(1, upcasts.getAndSet(0));
+        }
     }
 
     @Test
@@ -857,6 +929,13 @@ class JacksonSerializerTest {
         @Upcast(type = DROPPED_MESSAGE_TYPE, revision = 0)
         public Stream<Data<JsonNode>> drop(Data<JsonNode> input) {
             return Stream.empty();
+        }
+    }
+
+    public static class UnknownResultCaster {
+        @Upcast(type = "com.example.Old", revision = 0)
+        public Data<JsonNode> rename(Data<JsonNode> input) {
+            return new Data<>(input.getValue(), "com.example.Unknown", 1, input.getFormat());
         }
     }
 

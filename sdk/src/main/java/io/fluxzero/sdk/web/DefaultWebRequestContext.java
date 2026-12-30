@@ -98,7 +98,7 @@ public class DefaultWebRequestContext implements WebRequestContext {
 
     private static final Pattern IP_PATTERN = Pattern.compile("[0-9a-fA-F.:]+");
 
-    private final Supplier<byte[]> bodySupplier;
+    private Supplier<byte[]> bodySupplier;
     private final Metadata metadata;
     private final String contentType;
     private final URI uri;
@@ -270,6 +270,14 @@ public class DefaultWebRequestContext implements WebRequestContext {
     private Map<String, List<WebFormPart>> formParts() {
         formParameterValues();
         return formParts;
+    }
+
+    void checkFormBodySize(DeserializingMessage message, WebBodyPolicy policy) {
+        var input = policy.read(message);
+        // Reuse checked bytes, including locally supplied streams which have now been consumed.
+        bodySupplier = () -> input.offset() == 0 && input.length() == input.bytes().length
+                ? input.bytes() : java.util.Arrays.copyOfRange(
+                        input.bytes(), input.offset(), input.offset() + input.length());
     }
 
     private Map<String, List<Object>> formParameterValues() {

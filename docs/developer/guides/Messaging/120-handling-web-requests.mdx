@@ -631,6 +631,32 @@ fun change(body: Change): Long = body.expected.revision
 </TabItem>
 </Tabs>
 
+For file uploads, apply the same limit to a handler with `@FormParam`. The entire encoded request counts,
+including multipart boundaries and part headers, so leave room for that overhead. The check runs before
+form binding; `@NotNull` still rejects a missing file in an accepted request. `EXACT` is for whole JSON
+bodies and cannot be combined with form parameters.
+
+<Tabs>
+<TabItem label="Java">
+
+```java
+@HandlePost(value = "/upload", maxBodyBytes = 1024 * 1024)
+String upload(@FormParam("file") @NotNull WebFormPart file) {
+    return file.getFileName();
+}
+```
+
+</TabItem>
+<TabItem label="Kotlin">
+
+```kotlin
+@HandlePost("/upload", maxBodyBytes = 1024 * 1024)
+fun upload(@FormParam("file") @NotNull file: WebFormPart): String = file.fileName
+```
+
+</TabItem>
+</Tabs>
+
 The default of `-1` disables the limit. The SDK counts actual bytes, including whitespace and multibyte
 characters, even without `Content-Length`. It buffers limited streams before invocation.
 Keep proxy limits for network and chunk buffering. An oversized body raises

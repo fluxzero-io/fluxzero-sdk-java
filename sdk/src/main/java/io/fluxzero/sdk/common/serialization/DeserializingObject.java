@@ -105,6 +105,19 @@ public class DeserializingObject<T, S extends SerializedObject<T>> {
     }
 
     /**
+     * Retrieves the payload with a return type inferred from the requested class.
+     * Delegates to {@link #getPayloadAs(Type)}, preserving overridden conversion and caching behavior.
+     * For parameterized types, use the {@code Type} overload.
+     *
+     * @param type the desired target class
+     * @param <R> the requested payload type
+     * @return the payload converted to the requested type
+     */
+    public <R> R getPayloadAs(Class<R> type) {
+        return getPayloadAs((Type) type);
+    }
+
+    /**
      * Returns {@code true} if the payload has already been deserialized using the default type.
      */
     public boolean isDeserialized() {

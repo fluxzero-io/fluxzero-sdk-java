@@ -44,6 +44,7 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 import java.lang.reflect.Method;
+import java.lang.reflect.Type;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
@@ -203,12 +204,12 @@ class WebPayloadParameterResolverTest {
         var message = mock(HasMessage.class);
         when(message.toMessage()).thenReturn(new Message(new byte[0]));
         var failure = new DeserializationException("invalid date");
-        when(message.getPayloadAs(Input.class)).thenThrow(failure).thenReturn(new Input(null));
+        when(message.getPayloadAs((Type) Input.class)).thenThrow(failure).thenReturn(new Input(null));
         var resolver = new WebPayloadParameterResolver(true, authorize);
         var prepared = resolver.resolveIfPossible(method.getParameters()[0], method.getAnnotation(HandlePost.class), message);
         assertNotNull(prepared);
         assertSame(failure, assertThrows(DeserializationException.class, () -> prepared.apply(message)));
-        verify(message, times(1)).getPayloadAs(Input.class);
+        verify(message, times(1)).getPayloadAs((Type) Input.class);
     }
 
     @Test
@@ -306,7 +307,7 @@ class WebPayloadParameterResolverTest {
         var message = mock(HasMessage.class);
         when(message.getMetadata()).thenReturn(WebRequest.post("/typed").contentType("text/plain")
                                                       .payload("custom text").build().getMetadata());
-        when(message.getPayloadAs(Input.class)).thenReturn(input);
+        when(message.getPayloadAs((Type) Input.class)).thenReturn(input);
         var result = new WebPayloadParameterResolver(false, false)
                 .resolve(method.getParameters()[0], method.getAnnotation(HandlePost.class)).apply(message);
         assertSame(input, result);

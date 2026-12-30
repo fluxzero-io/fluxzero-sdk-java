@@ -69,15 +69,16 @@ The status for `UnauthorizedException` is 403 instead when `fluxzero.web.forbidd
 
 The helper returns a fresh fixture for each scenario and seeds the Model-backed profiles before passing their IDs to a routed call. Do not reuse a scenario that already created the same Model, and do not pass an unresolved ID to a configured provider.
 
-Keep the explicit `<Project>` witness before `getPayloadAs(Project.class)` whenever a domain method is chained. The
-SDK accepts `Type`, not `Class<R>`, so the class argument alone leaves the static return type as `Object`.
+`getPayloadAs(Project.class)` infers `Project`, so a domain method can be chained directly. The explicit
+`<Project>` witness in the examples remains valid; a `Type` argument still requires a target type or witness.
 
 Use `whenGet`, `whenPost`, `whenPut`, `whenPatch`, and `whenDelete` for normal HTTP methods, with their `...ByUser` variants for caller-sensitive routes. Use `whenWebRequest` or `whenWebRequestByUser` when headers, cookies, content type, or a less common method is part of the contract. For successful transport conversion, prefer `expectWebResult(...)`; for a contractual failure, assert the exact exception and the mapped `WebResponse` status when both are significant.
 
-For `BodyBinding.STRICT`, `BodyBinding.EXACT` or `maxBodyBytes`, pass `WebRequest.post("/changes").rawJson(json).build()`
+For JSON with `BodyBinding.STRICT`, `BodyBinding.EXACT` or `maxBodyBytes`, pass `WebRequest.post("/changes").rawJson(json).build()`
 to `whenWebRequest` in either fixture mode. Pass a string for UTF-8 text or a byte array for exact bytes.
 A prebuilt DTO loses duplicate keys, the original numeric token and the byte count. Check that rejected requests
-have no handler side effects.
+have no handler side effects. For form-size limits, send the encoded body with `.body(bytes)` and the actual
+form content type. Count multipart boundaries and part headers as well as file contents.
 
 The fixture stores response cookies and sends them on subsequent requests. Use `withCookie(name, value)` to add a
 stored cookie, `withoutCookies("session", "preference")` to remove named cookies, or `withoutCookies()` to clear the

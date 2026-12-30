@@ -280,13 +280,18 @@ class DeserializingMessageTest {
     void nestedTrackingBatchIdentifiesAllPartsBeforeHandling() {
         var serializer = new JacksonSerializer();
         var commands = Stream.of(10L, 10L, 10L, 11L).map(index -> {
-            var raw = new Message("value").serialize(serializer);
+            var raw = new Message("value").withMessageId("id" + index).serialize(serializer);
             raw.setIndex(index);
             return new DeserializingMessage(raw, ignored -> "value", MessageType.COMMAND, null, null);
         }).toList();
+        List<String> partIds = new ArrayList<>();
         DeserializingMessage.forEachInBatch(List.of(message("outer")), outer ->
-                DeserializingMessage.forEachInBatch(commands, command ->
-                        assertEquals(command.getIndex() == 10L, command.withMetadata(Metadata.empty()).isSplitCommand())));
+                DeserializingMessage.forEachInBatch(commands, command -> {
+                    var updated = command.withMetadata(Metadata.empty());
+                    assertEquals(command.getIndex() == 10L, updated.isSplitCommand());
+                    partIds.add(updated.getPartId());
+                }));
+        assertEquals(List.of("id10", "id10$split-1", "id10$split-2", "id11"), partIds);
     }
 
     @Test
