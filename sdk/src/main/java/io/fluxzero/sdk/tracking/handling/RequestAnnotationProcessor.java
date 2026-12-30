@@ -35,9 +35,9 @@ import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import javax.tools.Diagnostic;
 import java.util.Collection;
-import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Future;
 
 
@@ -54,7 +54,7 @@ import java.util.concurrent.Future;
  * <h2>Validation Rules</h2>
  * <ul>
  *     <li>If a handler method accepts a {@code Request<R>} as a parameter, its return type must match {@code R}</li>
- *     <li>Asynchronous handlers that return {@code Future<R>} are also supported</li>
+ *     <li>Handlers may wrap the value in {@code Optional}, then in {@code Future} or {@code CompletionStage}</li>
  *     <li>Handlers marked as {@code passive=true} are skipped</li>
  *     <li>Errors are reported at compile time with descriptive messages</li>
  * </ul>
@@ -82,10 +82,14 @@ import java.util.concurrent.Future;
         "io.fluxzero.sdk.tracking.handling.HandleCommand",
         "io.fluxzero.sdk.tracking.handling.HandleCustom"})
 public class RequestAnnotationProcessor extends AbstractProcessor {
+    private DeclaredType futureType, stageType, optionalType;
+
     @Override
     public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment roundEnv) {
-        TypeMirror requestType = getTypeUtils().erasure(getElementUtils().getTypeElement(
-                "io.fluxzero.sdk.tracking.handling.Request").asType());
+        TypeMirror requestType = rawType(Request.class);
+        futureType = rawType(Future.class);
+        stageType = rawType(CompletionStage.class);
+        optionalType = rawType(Optional.class);
         for (TypeElement annotation : annotations) {
             for (Element method : roundEnv.getElementsAnnotatedWith(annotation)) {
                 validateMethod(method, requestType);
@@ -110,61 +114,35 @@ public class RequestAnnotationProcessor extends AbstractProcessor {
     }
 
     protected void validateReturnType(Element method, TypeMirror payloadType, TypeMirror requestType) {
-        // Preserve the unknown type of GetBatch<?> when its contract is Request<List<T>>.
-        DeclaredType declaredRequest = findSuperType(getTypeUtils().capture(payloadType), requestType);
-        if (declaredRequest != null) {
-            List<? extends TypeMirror> typeArguments = declaredRequest.getTypeArguments();
-            if (typeArguments.isEmpty()) {
-                return;
-            }
+        // Batch<?> may be Batch<String>. Its response List<T> must retain that unknown T, unlike Request<List<?>>.
+        DeclaredType request = findSuperType(getTypeUtils().capture(payloadType), requestType);
+        if (request == null || request.getTypeArguments().isEmpty()) {
+            return;
+        }
 
-            TypeMirror expectedReturnType = typeArguments.getFirst();
-            TypeMirror handlerReturnType = ((ExecutableType) method.asType()).getReturnType();
+        TypeMirror expectedReturnType = request.getTypeArguments().getFirst();
+        TypeMirror declaredReturnType = ((ExecutableType) method.asType()).getReturnType();
+        DeclaredType async = findSuperType(declaredReturnType, futureType);
+        if (async == null) {
+            async = findSuperType(declaredReturnType, stageType);
+        }
+        TypeMirror handlerReturnType = unwrap(method, declaredReturnType, async, expectedReturnType);
+        if (handlerReturnType == null) {
+            return;
+        }
+        handlerReturnType = unwrap(method, handlerReturnType, findSuperType(handlerReturnType, optionalType),
+                                   expectedReturnType);
+        if (handlerReturnType == null) {
+            return;
+        }
 
-            {
-                //check for Future<R>
-                TypeMirror futureType = getElementUtils().getTypeElement(Future.class.getCanonicalName()).asType();
-                if (getTypeUtils().isAssignable(getTypeUtils().erasure(handlerReturnType),
-                                                getTypeUtils().erasure(futureType))) {
-                    List<? extends TypeMirror> futureTypeArgs = ((DeclaredType) handlerReturnType).getTypeArguments();
-                    if (futureTypeArgs.isEmpty()) {
-                        processingEnv.getMessager().printMessage(
-                                Diagnostic.Kind.ERROR,
-                                "Return type of request handler is invalid. Should be assignable to Future<"
-                                + expectedReturnType + ">",
-                                method);
-                        return;
-                    }
-                    handlerReturnType = futureTypeArgs.getFirst();
-                }
-            }
-
-            {
-                //check for Optional<R>
-                TypeMirror optionalType = getElementUtils().getTypeElement(Optional.class.getCanonicalName()).asType();
-                if (getTypeUtils().isAssignable(getTypeUtils().erasure(handlerReturnType),
-                                                getTypeUtils().erasure(optionalType))) {
-                    List<? extends TypeMirror> wrapperTypeArgs = ((DeclaredType) handlerReturnType).getTypeArguments();
-                    if (wrapperTypeArgs.isEmpty()) {
-                        processingEnv.getMessager().printMessage(
-                                Diagnostic.Kind.ERROR,
-                                "Return type of request handler is invalid. Should be assignable to Optional<"
-                                + expectedReturnType + ">",
-                                method);
-                        return;
-                    }
-                    handlerReturnType = wrapperTypeArgs.getFirst();
-                }
-            }
-
-            if (!getTypeUtils().isAssignable(handlerReturnType, expectedReturnType)
-                && !(isGraphJsonCompatible(handlerReturnType, expectedReturnType)
-                     && retainsResponseType(payloadType, declaredRequest))) {
-                processingEnv.getMessager().printMessage(
-                        Diagnostic.Kind.ERROR,
-                        "Return type of request handler is invalid. Should be " + expectedReturnType,
-                        method);
-            }
+        if (!getTypeUtils().isAssignable(handlerReturnType, expectedReturnType)
+            && !(isGraphJsonCompatible(handlerReturnType, expectedReturnType)
+                 && retainsResponseType(payloadType, request))) {
+            processingEnv.getMessager().printMessage(
+                    Diagnostic.Kind.ERROR,
+                    "Return type of request handler is invalid. Should be " + expectedReturnType,
+                    method);
         }
     }
 
@@ -191,6 +169,19 @@ public class RequestAnnotationProcessor extends AbstractProcessor {
         return ElementFilter.methodsIn(getElementUtils().getAllMembers(element)).stream()
                 .anyMatch(m -> m.getSimpleName().contentEquals("responseType") && m.getParameters().isEmpty()
                                && !m.getEnclosingElement().equals(request.asElement()));
+    }
+
+    private TypeMirror unwrap(Element method, TypeMirror type, DeclaredType wrapper, TypeMirror expected) {
+        if (wrapper == null) {
+            return type;
+        }
+        if (wrapper.getTypeArguments().isEmpty()) {
+            processingEnv.getMessager().printMessage(
+                    Diagnostic.Kind.ERROR, "Return type of request handler is invalid. Should be assignable to "
+                                           + wrapper.asElement().getSimpleName() + "<" + expected + ">", method);
+            return null;
+        }
+        return wrapper.getTypeArguments().getFirst();
     }
 
     /**
@@ -232,7 +223,7 @@ public class RequestAnnotationProcessor extends AbstractProcessor {
     // Walk the instantiated supertypes so the compiler substitutes nested arguments at each step.
     private DeclaredType findSuperType(TypeMirror type, TypeMirror rawTarget) {
         Types types = getTypeUtils();
-        if (type.getKind() != TypeKind.DECLARED) {
+        if (type.getKind() != TypeKind.DECLARED && type.getKind() != TypeKind.TYPEVAR) {
             return null;
         }
         if (type instanceof DeclaredType declared) {

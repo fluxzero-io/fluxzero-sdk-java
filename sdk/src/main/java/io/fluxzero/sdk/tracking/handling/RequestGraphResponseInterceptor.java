@@ -91,8 +91,11 @@ public final class RequestGraphResponseInterceptor implements HandlerInterceptor
     }
 
     private static boolean handlesGraph(HandlerDescriptor handler) {
-        return handler.getMethod() instanceof Method method
-               && containsGraph(unwrap(method.getGenericReturnType()));
+        if (!(handler.getMethod() instanceof Method method)) {
+            return false;
+        }
+        Type result = RequestResultInterceptor.futureResult(method);
+        return containsGraph(result == null ? method.getGenericReturnType() : result);
     }
 
     private static boolean requiresJsonConversion(Object value, Type expectedType) {
@@ -108,18 +111,6 @@ public final class RequestGraphResponseInterceptor implements HandlerInterceptor
             return collection.stream().anyMatch(item -> item != null && requiresJsonConversion(item, arguments[0]));
         }
         return false;
-    }
-
-    private static Type unwrap(Type type) {
-        if (type instanceof ParameterizedType parameterizedType) {
-            Class<?> rawType = rawClass(parameterizedType);
-            if (rawType != null && (Future.class.isAssignableFrom(rawType)
-                                    || Optional.class.isAssignableFrom(rawType))) {
-                Type[] arguments = parameterizedType.getActualTypeArguments();
-                return arguments.length == 1 ? unwrap(arguments[0]) : type;
-            }
-        }
-        return type;
     }
 
     private static boolean containsGraph(Type type) {

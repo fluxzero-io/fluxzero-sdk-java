@@ -51,11 +51,13 @@ import io.fluxzero.sdk.tracking.handling.HandleDocument;
 import io.fluxzero.sdk.tracking.handling.HandlerDecorator;
 import io.fluxzero.sdk.tracking.handling.HandlerFactory;
 import io.fluxzero.sdk.tracking.handling.Invocation;
+import io.fluxzero.sdk.tracking.handling.Request;
 import io.fluxzero.sdk.tracking.handling.TrackedHandlerFilter;
 import io.fluxzero.sdk.web.WebRequest;
 import lombok.Synchronized;
 import lombok.extern.slf4j.Slf4j;
 
+import java.lang.reflect.Method;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.AbstractMap.SimpleEntry;
@@ -1858,6 +1860,11 @@ public class DefaultTracking implements Tracking {
                                              ConsumerConfiguration config) {
         if (!shouldSendResponse(h, message, result, config)) {
             return completedReport;
+        }
+        // Match LocalHandlerRegistry for direct optionals. An asynchronous result has already been adapted.
+        if (result instanceof Optional<?> optional && h.getMethod() instanceof Method method
+            && method.getReturnType() == Optional.class && Request.class.isAssignableFrom(message.getPayloadClass())) {
+            result = optional.orElse(null);
         }
         if (result instanceof Throwable) {
             result = unwrapException((Throwable) result);
