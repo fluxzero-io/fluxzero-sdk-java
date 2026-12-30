@@ -15,26 +15,27 @@
 
 package io.fluxzero.sdk.tracking.handling;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import io.fluxzero.sdk.modeling.Graph;
+
 import javax.annotation.processing.AbstractProcessor;
 import javax.annotation.processing.RoundEnvironment;
 import javax.annotation.processing.SupportedAnnotationTypes;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.Element;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.TypeElement;
-import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.ExecutableType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.type.TypeVariable;
+import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import javax.tools.Diagnostic;
-import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Future;
@@ -109,7 +110,9 @@ public class RequestAnnotationProcessor extends AbstractProcessor {
     }
 
     protected void validateReturnType(Element method, TypeMirror payloadType, TypeMirror requestType) {
-        if (findSuperType(payloadType, requestType) instanceof DeclaredType declaredRequest) {
+        // Preserve the unknown type of GetBatch<?> when its contract is Request<List<T>>.
+        DeclaredType declaredRequest = findSuperType(getTypeUtils().capture(payloadType), requestType);
+        if (declaredRequest != null) {
             List<? extends TypeMirror> typeArguments = declaredRequest.getTypeArguments();
             if (typeArguments.isEmpty()) {
                 return;
@@ -155,15 +158,39 @@ public class RequestAnnotationProcessor extends AbstractProcessor {
             }
 
             if (!getTypeUtils().isAssignable(handlerReturnType, expectedReturnType)
-                && !isGraphJsonCompatible(
-                        handlerReturnType,
-                        expectedReturnType)) {
+                && !(isGraphJsonCompatible(handlerReturnType, expectedReturnType)
+                     && retainsResponseType(payloadType, declaredRequest))) {
                 processingEnv.getMessager().printMessage(
                         Diagnostic.Kind.ERROR,
                         "Return type of request handler is invalid. Should be " + expectedReturnType,
                         method);
             }
         }
+    }
+
+    // A concrete payload can't rely on a handler parameter to bind its erased type variables.
+    private boolean retainsResponseType(TypeMirror payloadType, DeclaredType request) {
+        if (!(payloadType instanceof DeclaredType payload)) {
+            return true;
+        }
+        TypeElement element = (TypeElement) payload.asElement();
+        DeclaredType contract = findSuperType(element.asType(), rawType(Request.class));
+        if (contract == null || contract.getTypeArguments().isEmpty()) {
+            return false;
+        }
+        if (getTypeUtils().isSameType(contract, request)) {
+            return true;
+        }
+        if (contract.getTypeArguments().getFirst() instanceof TypeVariable variable
+            && (element.getModifiers().contains(Modifier.ABSTRACT)
+                || getTypeUtils().isSameType(variable.getUpperBound(), request.getTypeArguments().getFirst())
+                || getTypeUtils().isSubtype(variable.getUpperBound(), rawType(JsonNode.class)))) {
+            return true;
+        }
+        // A request can explicitly supply the runtime type, including an instance-specific binding.
+        return ElementFilter.methodsIn(getElementUtils().getAllMembers(element)).stream()
+                .anyMatch(m -> m.getSimpleName().contentEquals("responseType") && m.getParameters().isEmpty()
+                               && !m.getEnclosingElement().equals(request.asElement()));
     }
 
     /**
@@ -179,116 +206,68 @@ public class RequestAnnotationProcessor extends AbstractProcessor {
             return false;
         }
         var types = getTypeUtils();
-        TypeMirror graphType = getElementUtils()
-                .getTypeElement(
-                        io.fluxzero.sdk.modeling.Graph.class
-                                .getCanonicalName())
-                .asType();
-        TypeMirror jsonNodeType = getElementUtils()
-                .getTypeElement(
-                        com.fasterxml.jackson.databind.JsonNode.class
-                                .getCanonicalName())
-                .asType();
-        if (types.isAssignable(
-                    types.erasure(handler),
-                    types.erasure(graphType))
-            && types.isAssignable(
-                    types.erasure(expected),
-                    types.erasure(jsonNodeType))) {
+        if (types.isSubtype(handler, rawType(Graph.class))
+            && types.isSubtype(expected, rawType(JsonNode.class))) {
             return true;
         }
-        List<? extends TypeMirror> handlerArguments =
-                handler.getTypeArguments();
-        List<? extends TypeMirror> expectedArguments =
-                expected.getTypeArguments();
-        TypeMirror collectionType = getElementUtils()
-                .getTypeElement(Collection.class.getCanonicalName())
-                .asType();
-        return !handlerArguments.isEmpty()
-               && handlerArguments.size()
-                  == expectedArguments.size()
-               && types.isAssignable(
-                       types.erasure(handler),
-                       types.erasure(collectionType))
-               && types.isAssignable(
-                       types.erasure(expected),
-                       types.erasure(collectionType))
-               && types.isAssignable(
-                       types.erasure(handler),
-                       types.erasure(expected))
-               && java.util.stream.IntStream
-                       .range(0, handlerArguments.size())
-                       .allMatch(index ->
-                               types.isAssignable(
-                                       handlerArguments.get(index),
-                                       expectedArguments.get(index))
-                               || isGraphJsonCompatible(
-                                       handlerArguments.get(index),
-                                       expectedArguments.get(index)));
+        // A collection is an exception to ordinary assignability only for actual Graph-to-JSON conversion.
+        return types.isSubtype(handler, types.erasure(expected))
+               && exposesCollectionElement(handler) && exposesCollectionElement(expected)
+               && isGraphJsonCompatible(handler.getTypeArguments().getFirst(), expected.getTypeArguments().getFirst());
     }
 
-    private TypeMirror findSuperType(TypeMirror type, TypeMirror target) {
-        return findSuperType(type, target, new HashMap<>());
+    private boolean exposesCollectionElement(DeclaredType type) {
+        if (type.getTypeArguments().size() != 1) {
+            return false;
+        }
+        DeclaredType collection = findSuperType(type, rawType(Collection.class));
+        return collection != null && !collection.getTypeArguments().isEmpty()
+               && getTypeUtils().isSameType(collection.getTypeArguments().getFirst(), type.getTypeArguments().getFirst());
     }
 
-    private TypeMirror findSuperType(TypeMirror type, TypeMirror target, Map<TypeVariable, TypeMirror> typeVarMap) {
+    private DeclaredType rawType(Class<?> type) {
+        return (DeclaredType) getTypeUtils().erasure(getElementUtils().getTypeElement(type.getCanonicalName()).asType());
+    }
+
+    // Walk the instantiated supertypes so the compiler substitutes nested arguments at each step.
+    private DeclaredType findSuperType(TypeMirror type, TypeMirror rawTarget) {
         Types types = getTypeUtils();
-
-        if (type == null || type.getKind() != TypeKind.DECLARED) {
+        if (type.getKind() != TypeKind.DECLARED) {
             return null;
         }
-
-        DeclaredType declaredType = (DeclaredType) type;
-        TypeElement element = (TypeElement) declaredType.asElement();
-
-        if (types.isSameType(types.erasure(type), types.erasure(target))) {
-            return reifyType(declaredType, typeVarMap);
-        }
-
-        // Build map of type vars in this level
-        List<? extends TypeMirror> typeArgs = declaredType.getTypeArguments();
-        List<? extends TypeParameterElement> typeParams = element.getTypeParameters();
-        Map<TypeVariable, TypeMirror> newMap = new HashMap<>(typeVarMap);
-        for (int i = 0; i < Math.min(typeParams.size(), typeArgs.size()); i++) {
-            TypeVariable variable = (TypeVariable) typeParams.get(i).asType();
-            newMap.put(variable, resolveTypeVar(typeArgs.get(i), typeVarMap));
-        }
-
-        // Check interfaces
-        for (TypeMirror iface : element.getInterfaces()) {
-            TypeMirror resolved = findSuperType(iface, target, newMap);
-            if (resolved != null) {
-                return resolved;
+        if (type instanceof DeclaredType declared) {
+            TypeMirror rawType = types.erasure(type);
+            if (types.isSameType(rawType, rawTarget)) {
+                return declared;
+            }
+            if (!types.isSubtype(rawType, rawTarget)) {
+                return null;
+            }
+            TypeElement element = (TypeElement) declared.asElement();
+            if (declared.getTypeArguments().isEmpty() && types.isSameType(declared, rawType)
+                && !types.isSameType(declared, element.asType())
+                && types.isSameType(rawTarget, rawType(Request.class))) {
+                return rawRequestContract(element, rawTarget);
             }
         }
-
-        // Check superclass
-        TypeMirror superclass = element.getSuperclass();
-        if (superclass.getKind() != TypeKind.NONE) {
-            return findSuperType(superclass, target, newMap);
+        for (TypeMirror parent : types.directSupertypes(type)) {
+            DeclaredType result = findSuperType(parent, rawTarget);
+            if (result != null) {
+                return result;
+            }
         }
         return null;
     }
 
-    private TypeMirror resolveTypeVar(TypeMirror type, Map<TypeVariable, TypeMirror> map) {
-        if (type instanceof TypeVariable var) {
-            return map.getOrDefault(var, getObjectType());
-        } else {
-            return type;
+    // A raw intermediate type erases even a fixed Request<String>. Keep that contract and the existing
+    // Object fallback for an unbound Request<T>. A directly raw Request still has no response to check.
+    private DeclaredType rawRequestContract(TypeElement element, TypeMirror rawTarget) {
+        DeclaredType contract = findSuperType(element.asType(), rawTarget);
+        if (contract != null && !contract.getTypeArguments().isEmpty()
+            && contract.getTypeArguments().getFirst().getKind() == TypeKind.TYPEVAR) {
+            return getTypeUtils().getDeclaredType((TypeElement) contract.asElement(), rawType(Object.class));
         }
-    }
-
-    private DeclaredType reifyType(DeclaredType type, Map<TypeVariable, TypeMirror> map) {
-        List<? extends TypeMirror> args = type.getTypeArguments();
-        List<TypeMirror> resolvedArgs = new ArrayList<>();
-        for (TypeMirror arg : args) {
-            resolvedArgs.add(resolveTypeVar(arg, map));
-        }
-        return getTypeUtils().getDeclaredType((TypeElement) type.asElement(), resolvedArgs.toArray(new TypeMirror[0]));
-    }
-
-    private TypeMirror getObjectType() {
-        return getElementUtils().getTypeElement("java.lang.Object").asType();
+        return contract;
     }
 
     @SuppressWarnings("RedundantIfStatement")
