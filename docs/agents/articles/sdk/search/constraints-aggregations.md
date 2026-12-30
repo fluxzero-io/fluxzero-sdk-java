@@ -34,6 +34,9 @@ product contract. Normalize or choose constrained builder operations.
 For an indexed title `"Café"`, an ordinary `match("cafe", "title")` matches, but the strict version does not.
 The same defaults apply to `MatchConstraint.match(...)` and to each element of a collection.
 
+A `null` value or empty collection adds no condition. It is left out inside `any(...)` and `not(...)` too, so it never
+makes them match every document or none.
+
 - Pass the typed ID, not its string value: `match(sender.userId(), "ownerId")` cannot return documents of another user
   whose ID differs only in case or accents. A plain string needs `true` for that guarantee.
 - `match(id)` without a path searches the text of the whole document and ignores case and accents. Pass a path to

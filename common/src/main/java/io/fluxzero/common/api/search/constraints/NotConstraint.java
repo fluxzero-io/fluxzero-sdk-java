@@ -15,6 +15,7 @@
 package io.fluxzero.common.api.search.constraints;
 
 import io.fluxzero.common.api.search.Constraint;
+import io.fluxzero.common.api.search.NoOpConstraint;
 import io.fluxzero.common.search.Document;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
@@ -46,7 +47,8 @@ import lombok.experimental.Accessors;
 public class NotConstraint implements Constraint {
 
     /**
-     * Factory method to create a {@code NotConstraint}.
+     * Factory method to create a {@code NotConstraint}. Negating an empty constraint, such as
+     * {@code MatchConstraint.match(null)}, does not filter anything either.
      *
      * @param constraint the constraint to negate
      * @return a constraint that matches if the input constraint does not match
@@ -63,16 +65,25 @@ public class NotConstraint implements Constraint {
     @ToString.Exclude
     @EqualsAndHashCode.Exclude
     @Getter(lazy = true) @Accessors(fluent = true)
-    Constraint decompose = new NotConstraint(getNot().decompose());
+    Constraint decompose = isEmpty(getNot().decompose())
+            ? NoOpConstraint.instance : new NotConstraint(getNot().decompose());
 
     @Override
     public boolean matches(Document document) {
-        return !not.matches(document);
+        return isEmpty(not) || !not.matches(document);
     }
 
     @Override
     public boolean hasPathConstraint() {
         return not.hasPathConstraint();
+    }
+
+    /**
+     * Returns whether the constraint, or the constraint it negates, imposes no condition at all.
+     */
+    static boolean isEmpty(Constraint constraint) {
+        return constraint instanceof NoOpConstraint
+               || constraint instanceof NotConstraint negation && isEmpty(negation.getNot());
     }
 
 }

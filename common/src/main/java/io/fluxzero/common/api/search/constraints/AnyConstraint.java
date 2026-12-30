@@ -38,8 +38,9 @@ import static java.util.stream.Collectors.toList;
  * if any of the provided constraints evaluate to true.
  *
  * <p>
- * If the constraint list is empty, a {@link NoOpConstraint} is returned (which always matches). If only one constraint
- * is provided, it is returned directly without wrapping in an {@code AnyConstraint}.
+ * Empty constraints, such as {@code MatchConstraint.match(null)}, are left out. If no constraint remains, a
+ * {@link NoOpConstraint} is returned (which always matches). If only one constraint remains, it is returned directly
+ * without wrapping in an {@code AnyConstraint}.
  *
  * @see AllConstraint for logical AND
  * @see NotConstraint for logical negation
@@ -72,7 +73,7 @@ public class AnyConstraint implements Constraint {
      * @return a constraint that matches if any input matches
      */
     public static Constraint any(Collection<Constraint> constraints) {
-        var list = constraints.stream().distinct().collect(toList());
+        var list = constraints.stream().filter(c -> !NotConstraint.isEmpty(c)).distinct().collect(toList());
         return switch (list.size()) {
             case 0 -> NoOpConstraint.instance;
             case 1 -> list.getFirst();
@@ -88,7 +89,7 @@ public class AnyConstraint implements Constraint {
     @ToString.Exclude
     @EqualsAndHashCode.Exclude
     @Getter(lazy = true) @Accessors(fluent = true)
-    Constraint decompose = new AnyConstraint(getAny().stream().map(Constraint::decompose).collect(toList()));
+    Constraint decompose = AnyConstraint.any(getAny().stream().map(Constraint::decompose).collect(toList()));
 
     @Override
     public boolean matches(Document document) {

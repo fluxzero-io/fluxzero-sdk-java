@@ -35,6 +35,7 @@ import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.stream.IntStream;
 
+import static io.fluxzero.common.api.search.constraints.AllConstraint.all;
 import static io.fluxzero.common.api.search.constraints.AnyConstraint.any;
 import static io.fluxzero.common.api.search.constraints.NotConstraint.not;
 import static io.fluxzero.common.api.search.constraints.ContainsConstraint.contains;
@@ -177,6 +178,37 @@ public abstract class DocumentSearchContract {
             });
         }
     }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void ignoresEmptyConstraints(boolean async) {
+        try (var app = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook()
+                .build(client("empty-contract-" + UUID.randomUUID()))) {
+            app.apply(fc -> {
+                var store = fc.documentStore();
+                store.index(new Assignment("bob", "alice"), "one", "assignments").join();
+                store.index(new Assignment("alice", "bob"), "two", "assignments").join();
+                BiConsumer<Integer, Constraint> expect = (count, constraint) -> {
+                    var search = store.search("assignments").constraint(constraint);
+                    assertEquals(count, (async ? search.fetchAsync(10, Assignment.class).join()
+                            : search.fetchAll(Assignment.class)).size(), constraint::toString);
+                };
+                var bob = match("bob", "owner");
+                expect.accept(1, any(bob, match(null)));
+                expect.accept(1, any(bob, match(List.of(), "owner")));
+                expect.accept(1, any(bob, not(match(null))));
+                expect.accept(1, bob.or(match(null)));
+                expect.accept(1, any(bob, all(match(null), not(match(null)))));
+                expect.accept(1, not(any(bob, match(null))));
+                expect.accept(1, all(bob, not(match(null))));
+                expect.accept(2, not(match(null)));
+                expect.accept(2, not(not(match(null))));
+                expect.accept(2, any(match(null), match(null)));
+                return null;
+            });
+        }
+    }
+
+    public record Assignment(String owner, String reviewer) { }
 
     public static class OwnerId extends Id<OwnedDocument> {
         public OwnerId(String id) {
