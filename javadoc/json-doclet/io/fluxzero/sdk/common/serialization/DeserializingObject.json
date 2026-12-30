@@ -101,6 +101,22 @@
   }, {
     "name" : "getPayloadAs",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingObject#getPayloadAs",
+    "returnType" : "R",
+    "modifiers" : [ "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ "R" ],
+    "parameters" : [ {
+      "name" : "type",
+      "type" : "java.lang.Class<R>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Retrieves the payload with a return type inferred from the requested class.\n Delegates to {@link #getPayloadAs(Type)}, preserving overridden conversion and caching behavior.\n For parameterized types, use the {@code Type} overload.\n\n @param type the desired target class\n @param <R> the requested payload type\n @return the payload converted to the requested type\n"
+  }, {
+    "name" : "getPayloadAs",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.DeserializingObject#getPayloadAs",
     "returnType" : "V",
     "modifiers" : [ "public" ],
     "annotations" : [ {
