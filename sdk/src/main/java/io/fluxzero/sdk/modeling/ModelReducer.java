@@ -37,6 +37,8 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -85,6 +87,9 @@ public final class ModelReducer {
     private final boolean elementResults;
     private final List<Class<?>> boundReceiverTypes;
     private final EntityMetadata.HandlerMethod unsupportedApply;
+    /** The last phase that this reducer evaluates; only a replay for another Model stops before the last one. */
+    private final MutationPlan.ReplayPhase lastPhase;
+    private final List<Class<?>> receivedByMembers, receivedByModels;
 
     ModelReducer(
             MutationPlan.HandlerPlan handlers,
@@ -105,6 +110,16 @@ public final class ModelReducer {
             MutationPlan.DirectSingleTargetApply directApply,
             List<MutationPlan.AssertionField> fields,
             MutationPlan.Compiler compiler, List<EmbeddedModelPlan> embedded) {
+        this(handlers, directApply, fields, compiler, embedded, MutationPlan.ReplayPhase.MODEL);
+    }
+
+    ModelReducer(
+            MutationPlan.HandlerPlan handlers,
+            MutationPlan.DirectSingleTargetApply directApply,
+            List<MutationPlan.AssertionField> fields,
+            MutationPlan.Compiler compiler, List<EmbeddedModelPlan> embedded,
+            MutationPlan.ReplayPhase lastPhase) {
+        this.lastPhase = lastPhase;
         this.embedded = embedded;
         this.dynamicMembers = embedded.stream().anyMatch(EmbeddedModelPlan::dynamic);
         this.memberDependencies = embedded.stream().anyMatch(EmbeddedModelPlan::lateDependencies);
@@ -116,8 +131,13 @@ public final class ModelReducer {
         }
         this.memberInterceptors = Map.copyOf(memberInterceptors);
         this.handlers = Objects.requireNonNull(handlers, "handlers");
+        this.receivedByMembers = receivedTypes(embedded.stream().flatMap(plan -> plan.methods().stream())
+                .filter(method -> method.kind() == EntityMetadata.HandlerKind.APPLY));
+        this.receivedByModels = receivedTypes(handlers.model().applies().stream()
+                .map(MutationPlan.CompiledHandler::method));
         // Collection and dynamically typed results name their Models only once the apply has returned.
-        this.elementResults = compiler != null && handlers.payload().applies().stream().anyMatch(handler ->
+        this.elementResults = compiler != null && lastPhase != MutationPlan.ReplayPhase.PAYLOAD
+                              && handlers.payload().applies().stream().anyMatch(handler ->
                 handler.method().collectionApplyResult() || handler.method().dynamicApplyResult());
         this.boundReceiverTypes = handlers.all().stream()
                 .<Class<?>>map(handler -> handler.method().receiverModelType())
@@ -458,7 +478,7 @@ public final class ModelReducer {
                 handlers.payload().applies(), message, beginState, null, applyReads, mismatches);
         if (!embedded.isEmpty()) {
             Map<String, AppliedValue> embeddedValues = applyEmbedded(message,
-                    payloadValues == null ? beginState : withValues(beginState, payloadValues), beginState, applyReads,
+                    receivedBy(MutationPlan.ReplayPhase.MEMBERS, beginState, payloadValues), beginState, applyReads,
                     assertionLoader);
             payloadValues = compose(payloadValues, embeddedValues);
         }
@@ -476,10 +496,9 @@ public final class ModelReducer {
         }
         Map<String, AppliedValue> modelValues = null;
         if (!handlers.model().applies().isEmpty()) {
-            CommitAttempt modelState = payloadValues == null
-                    ? beginState : withValues(beginState, payloadValues);
-            modelValues = applyPhase(
-                    handlers.model().applies(), message, modelState, payloadValues, applyReads, mismatches);
+            modelValues = applyPhase(handlers.model().applies(), message,
+                                     receivedBy(MutationPlan.ReplayPhase.MODEL, beginState, payloadValues),
+                                     payloadValues, applyReads, mismatches);
         }
         if (assertions) {
             for (IncompatibleApply mismatch : mismatches) {
@@ -526,8 +545,10 @@ public final class ModelReducer {
                 continue;
             }
             // A Model deleted through its Graph keeps the rules it declares for this update.
-            Class<?> type = applied.value() == null ? applied.modelType() : applied.value().getClass();
-            if (boundReceiverTypes.stream().anyMatch(bound -> EntityMetadata.compatibleTypes(bound, type))) {
+            Class<?> type = applied.actualType();
+            if (boundReceiverTypes.stream().anyMatch(bound -> EntityMetadata.compatibleTypes(bound, type))
+                || lastPhase != MutationPlan.ReplayPhase.MODEL
+                   && MutationPlan.identifies(message.getPayloadClass(), type)) {
                 continue;
             }
             MutationPlan.ElementPlan plan = compiler.elementPlan(type, message.getPayloadClass());
@@ -749,6 +770,7 @@ public final class ModelReducer {
             if (invoker == null) {
                 IncompatibleApply mismatch = incompatibleState(compiledHandler, message, context);
                 if (mismatch != null) { mismatches.add(mismatch); }
+                context.recordAncestorSelections(handler, message.getPayload());
                 continue;
             }
             Object result = ModelApplyPublicationGuard.run(invoker.getMethod(), invoker::invoke);
@@ -758,6 +780,7 @@ public final class ModelReducer {
                 continue;
             }
             List<?> values = MutationPlan.applyResults(handler, result);
+            Map<Class<?>, Set<String>> updated = context.retainsAncestors() ? new HashMap<>() : null;
             Set<GraphMutation> graphChanges = null;
             for (int resultIndex = 0; resultIndex < values.size(); resultIndex++) {
                 if (values.get(resultIndex) instanceof Graph<?> graph) {
@@ -767,16 +790,29 @@ public final class ModelReducer {
                     }
                     for (GraphMutation change : MutationPlan.applyResults(handler, graph, resultIndex)) {
                         if (graphChanges.add(change)) {
-                            results = addApplyResult(results, graphResult(compiledHandler, change, context));
+                            AppliedValue applied = graphResult(compiledHandler, change, context);
+                            addUpdated(updated, applied);
+                            results = addApplyResult(results, applied);
                         }
                     }
                     continue;
                 }
-                results = addApplyResult(
-                        results, applyResult(compiledHandler, values.get(resultIndex), resultIndex, context));
+                AppliedValue applied = applyResult(compiledHandler, values.get(resultIndex), resultIndex, context);
+                addUpdated(updated, applied);
+                results = addApplyResult(results, applied);
+            }
+            if (updated != null) {
+                updated.forEach((type, ids) ->
+                        context.recordAncestorSelections(handler, message.getPayload(), type, ids));
             }
         }
         return results;
+    }
+
+    private static void addUpdated(Map<Class<?>, Set<String>> updated, AppliedValue applied) {
+        if (updated != null) {
+            updated.computeIfAbsent(applied.actualType(), type -> new HashSet<>()).add(applied.modelId());
+        }
     }
 
     private static IncompatibleApply incompatibleState(MutationPlan.CompiledHandler compiled,
@@ -809,12 +845,14 @@ public final class ModelReducer {
         return new IncompatibleApply(incompatible.id().toString(), false, compatibility.check());
     }
 
-    private static IncompatibleApply factoryConflict(MutationPlan.CompiledHandler handler,
-                                                     CommitAttempt context, Object result) {
+    private IncompatibleApply factoryConflict(MutationPlan.CompiledHandler handler,
+                                              CommitAttempt context, Object result) {
         Class<?> type = handler.compatibility().factoryType();
         // Null is an explicit deletion, not a creation. Persisted events keep their replay logic;
-        // compatibility protects new decisions, not already accepted historical transitions.
-        if (type == null || result == null || Entity.isLoading()) {
+        // compatibility protects new decisions, not already accepted historical transitions. Another Model that receives
+        // the result does need what the update made of it.
+        if (type == null || result == null
+            || Entity.isLoading() && lastPhase == MutationPlan.ReplayPhase.MODEL) {
             return null;
         }
         Entity<?> target = context.resolve(type, null);
@@ -851,6 +889,13 @@ public final class ModelReducer {
                 EntityMetadata.compatibleTypes(targetType, previous.modelType())
                 && context.mayWrite(
                         previous.modelId(), targetType, handler));
+    }
+
+    /** The state that the applies of a phase receive: with all results of earlier phases, also those of other Models. */
+    private static CommitAttempt receivedBy(
+            MutationPlan.ReplayPhase phase, CommitAttempt beginState, Map<String, AppliedValue> earlier) {
+        CommitAttempt replayed = beginState.withValues(beginState.replayedResults(phase));
+        return earlier == null ? replayed : withValues(replayed, earlier);
     }
 
     private static CommitAttempt withValues(
@@ -1099,6 +1144,18 @@ public final class ModelReducer {
         }
     }
 
+    boolean receives(MutationPlan.ReplayPhase phase, Class<?> modelType) {
+        for (Class<?> received : phase == MutationPlan.ReplayPhase.MEMBERS ? receivedByMembers : receivedByModels) {
+            if (EntityMetadata.compatibleTypes(received, modelType)) { return true; }
+        }
+        return false;
+    }
+
+    private static List<Class<?>> receivedTypes(java.util.stream.Stream<EntityMetadata.HandlerMethod> applies) {
+        return applies.flatMap(handler -> handler.modelParameters().stream())
+                .<Class<?>>map(EntityMetadata.ModelParameter::modelType).distinct().toList();
+    }
+
     Object replay(
             DeserializingMessage event,
             CommitAttempt context,
@@ -1129,6 +1186,7 @@ public final class ModelReducer {
         }
         if (selected == null) {
             Entity<?> target = context.entity(targetModelId);
+            if (lastPhase != MutationPlan.ReplayPhase.MODEL && target != null) { return target.get(); }
             if (dynamicMembers && handlers.payload().applies().isEmpty() && handlers.model().applies().isEmpty()
                 && target != null && EntityMetadata.of(target.type()).rootConfiguration().orElseThrow()
                         .ignoreUnknownEvents()) {
@@ -1391,6 +1449,11 @@ public final class ModelReducer {
             Object value,
             MutationPlan.CompiledHandler handler,
             MutationPlan.EffectOverrides effect) {
+
+        /** The type of the value itself, or the type that the apply declares if it deleted the Model. */
+        private Class<?> actualType() {
+            return value == null ? modelType : value.getClass();
+        }
 
         private AppliedValue then(AppliedValue addition) {
             if (!EntityMetadata.compatibleTypes(modelType, addition.modelType)) {

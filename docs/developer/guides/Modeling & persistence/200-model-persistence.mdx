@@ -267,6 +267,9 @@ relation. A directly supplied write-target ID keeps precedence; when none exists
 write identity without duplicating its ID in the command. Merely injecting an ancestor does not update it. Selection
 uses the pinned state before applying the changes, so a command may delete a child and update its parent atomically.
 Ambiguous ancestors must be qualified with `@Association("parentPath")`; replay retains the corresponding dependencies.
+An `@Apply` may also receive an ancestor of another Model in the update, such as the customer of an `Order` that only
+an assertion checks. The event then retains the ID of that ancestor, because replay searches from the Models that the
+`@Apply` itself uses.
 
 The SDK evaluates one complete model commit and submits:
 

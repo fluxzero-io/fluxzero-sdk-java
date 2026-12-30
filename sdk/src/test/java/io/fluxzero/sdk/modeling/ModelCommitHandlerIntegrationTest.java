@@ -120,6 +120,9 @@ class ModelCommitHandlerIntegrationTest {
                         assertEquals(2, UpdateAncestorReport.applies.get());
                         assertEquals("after", fluxzero.modelRepository()
                                 .load("selection-report", AncestorReport.class).get().customerName());
+                        fluxzero.cache().clear();
+                        assertEquals("after", fluxzero.modelRepository()
+                                .load("selection-report", AncestorReport.class).get().customerName());
                     });
         } finally {
             UpdateAncestorReport.beforeApply.set(null);
