@@ -55,6 +55,10 @@ import java.util.Objects;
  * <p>
  * Additionally, this object makes it possible to store and lookup entities using a case-insensitive identifier.
  * <p>
+ * A search that {@link io.fluxzero.sdk.persisting.search.Search#match(Object, String...) matches} a case-sensitive ID
+ * at a path compares the functional ID exactly. A case-insensitive ID keeps its original case in stored documents, so
+ * a search matches it like text: differences in case and accents are ignored.
+ * <p>
  * It also allows specifying the entity type which prevents the need for dynamic casting after loading the entity.
  * <p>
  * A blank functional ID can be constructed and deserialized, so that stored references remain readable, but a Model
@@ -89,6 +93,7 @@ public abstract class Id<T> implements HasId, Comparable<Id<?>>, Leaf {
     @Getter
     Class<T> type;
     String repositoryId;
+    private final boolean caseSensitive;
 
     /**
      * Construct a case-sensitive id for an entity without prefix. This constructor allows ids to be prefixed with a
@@ -190,6 +195,7 @@ public abstract class Id<T> implements HasId, Comparable<Id<?>>, Leaf {
         this.functionalId = functionalId;
         this.type = ReflectionUtils.getFirstTypeArgument(this.getClass().getGenericSuperclass());
         this.repositoryId = caseSensitive ? prefix + this.functionalId : prefix + this.functionalId.toLowerCase();
+        this.caseSensitive = caseSensitive;
     }
 
     /**
@@ -211,12 +217,21 @@ public abstract class Id<T> implements HasId, Comparable<Id<?>>, Leaf {
         this.functionalId = functionalId;
         this.type = type;
         this.repositoryId = caseSensitive ? prefix + this.functionalId : prefix + this.functionalId.toLowerCase();
+        this.caseSensitive = caseSensitive;
     }
 
     @Override
     @JsonIgnore
     public String getId() {
         return functionalId;
+    }
+
+    /**
+     * Returns whether this ID is case-sensitive, in which case a search at a path matches it exactly by default.
+     */
+    @Override
+    public boolean matchExactly() {
+        return caseSensitive;
     }
 
     /**

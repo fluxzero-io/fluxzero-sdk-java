@@ -42,6 +42,8 @@ import lombok.Builder;
 import lombok.With;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Executable;
 import java.lang.reflect.Parameter;
@@ -547,6 +549,50 @@ public class StatefulHandlerTest {
             EntityIdAssociationHandler handle(String ignored) {
                 Fluxzero.sendAndForgetCommand(eventCount + 1);
                 return toBuilder().eventCount(eventCount + 1).build();
+            }
+        }
+    }
+
+    @Nested
+    class TypedIdAssociationTests {
+
+        @ParameterizedTest
+        @ValueSource(booleans = {false, true})
+        void typedIdsReachHandlersWithTheSameId(boolean async) {
+            var fixture = async ? TestFixture.createAsync(OrderHandler.class) : TestFixture.create(OrderHandler.class);
+            fixture.givenStateful(new OrderHandler("lower", new OrderId("a1")))
+                    .givenStateful(new OrderHandler("upper", new OrderId("A1")))
+                    .givenStateful(new OrderHandler("other", new OrderId("b2")))
+                    .whenEvent(new OrderShipped(new OrderId("A1")))
+                    .expectOnlyCommands("upper")
+                    .andThen()
+                    .whenEvent(new OrdersShipped(List.of(new OrderId("b2"))))
+                    .expectOnlyCommands("other");
+        }
+
+        static class OrderId extends Id<OrderHandler> {
+            OrderId(String id) {
+                super(id, "order-");
+            }
+        }
+
+        record OrderShipped(OrderId orderId) {
+        }
+
+        record OrdersShipped(List<OrderId> orderIds) {
+        }
+
+        @Stateful
+        record OrderHandler(@EntityId String id, @Association OrderId orderId) {
+            @HandleEvent
+            void handle(OrderShipped event) {
+                Fluxzero.sendAndForgetCommand(id);
+            }
+
+            @HandleEvent
+            @Association("orderIds")
+            void handle(OrdersShipped event) {
+                Fluxzero.sendAndForgetCommand(id);
             }
         }
     }

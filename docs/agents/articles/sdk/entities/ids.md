@@ -18,7 +18,9 @@ Connect independently identified Models with `@Parent`. Use `@Alias` for alterna
 
 When a Model has aliases, use the `Id(String functionalId, String prefix)` constructor to put the root in a disjoint internal repository namespace, for example `super(publicAssetJobId, "asset-job-id-")`. The functional ID remains the public serialized value while `toString()` becomes the prefixed repository/routing value. Keep every alias family on a different prefix and read disjoint identity namespaces; alias prefixes alone cannot prevent root precedence from stealing a valid lookup.
 
-ID equality includes the concrete ID class/type context, so two different ID classes with the same string value are not interchangeable. Case sensitivity depends on the constructor behavior of the concrete ID class; do not assume automatic normalization.
+ID equality includes the concrete ID class/type context, so two different ID classes with the same string value are not interchangeable. Case sensitivity depends on the constructor behavior of the concrete ID class; do not assume automatic normalization. A search with
+`match(id, path)` follows that choice: a case-sensitive ID matches exactly, while a case-insensitive ID ignores case and
+accents. Without a path, every ID is matched like text.
 
 When one routing key, alias, document ID, or idempotency key combines multiple opaque values, use a canonical injective
 encoding. A delimiter join such as `left + "|" + right` can map distinct tuples to the same scalar value. Read composite

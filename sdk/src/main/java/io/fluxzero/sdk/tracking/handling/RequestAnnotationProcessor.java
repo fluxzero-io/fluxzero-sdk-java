@@ -62,7 +62,7 @@ import java.util.concurrent.Future;
  * <pre>{@code
  * @HandleQuery
  * UserProfile handle(GetUser query) {
- *     return Fluxzero.search(UserProfile.class).match(query.getUserId()).fetchFirstOrNull();
+ *     return Fluxzero.search(UserProfile.class).match(query.getUserId(), "userId").fetchFirstOrNull();
  * }
  * }</pre>
  *

@@ -47,7 +47,7 @@ import java.lang.annotation.Target;
  * @LocalHandler
  * @HandleQuery
  * Product handle(GetProduct query) {
- *     return Fluxzero.search(Product.class).match(query.getProductId()).fetchFirst().orElse(null);
+ *     return Fluxzero.search(Product.class).match(query.getProductId(), "productId").fetchFirst().orElse(null);
  * }
  * }</pre>
  *

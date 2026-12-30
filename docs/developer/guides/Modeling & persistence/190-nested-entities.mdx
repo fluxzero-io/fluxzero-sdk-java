@@ -443,10 +443,7 @@ List<Order> orders = Fluxzero.search(Order.class)
                 LineItem.class,
                 1,
                 1,
-                MatchConstraint.match(
-                        productId.toString(),
-                        true,
-                        "productId"))
+                MatchConstraint.match(productId, "productId"))
         .fetchAll();
 ```
 
@@ -457,7 +454,7 @@ List<Order> orders = Fluxzero.search(Order.class)
 val orders: List<Order> = Fluxzero.search(Order::class.java)
     .whereDescendant(
         LineItem::class.java, 1, 1,
-        MatchConstraint.match(productId.toString(), true, "productId")
+        MatchConstraint.match(productId, "productId")
     )
     .fetchAll()
 ```

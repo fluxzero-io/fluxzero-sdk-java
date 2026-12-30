@@ -237,13 +237,21 @@ public interface Search<R> {
 
     /**
      * Adds an equality match constraint for the given value across one or more paths.
+     * <p>
+     * With a path, a case-sensitive {@link io.fluxzero.sdk.modeling.Id} only matches the same ID, including case and
+     * accents. Text, enums and other values ignore differences in case and accents, and so do an ID that was declared
+     * case-insensitive and any match without a path. A collection matches if any of its elements does. Use
+     * {@link #match(Object, boolean, String...)} to choose the comparison yourself.
+     *
+     * @see MatchConstraint#match(Object, String...)
      */
     default Search<R> match(Object constraint, String... paths) {
-        return match(constraint, false, paths);
+        return constraint(MatchConstraint.match(constraint, paths));
     }
 
     /**
-     * Adds a match constraint, optionally enforcing strict equality.
+     * Adds a match constraint that either enforces strict equality or, if {@code strict} is {@code false}, ignores
+     * differences in case and accents, also for IDs.
      */
     default Search<R> match(Object constraint, boolean strict, String... paths) {
         return constraint(MatchConstraint.match(constraint, strict, paths));

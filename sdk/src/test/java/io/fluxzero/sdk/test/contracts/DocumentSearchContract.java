@@ -13,12 +13,15 @@
  */
 package io.fluxzero.sdk.test.contracts;
 
+import io.fluxzero.common.api.HasId;
+import io.fluxzero.common.api.search.Constraint;
 import io.fluxzero.common.api.search.SearchDocuments;
 import io.fluxzero.common.api.search.SearchQuery;
 import io.fluxzero.common.api.search.SerializedDocument;
 import io.fluxzero.common.search.SearchExclude;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.Client;
+import io.fluxzero.sdk.modeling.Id;
 import io.fluxzero.sdk.persisting.search.SearchHit;
 import io.fluxzero.sdk.persisting.search.client.SearchClient;
 import org.junit.jupiter.api.Timeout;
@@ -27,7 +30,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.stream.IntStream;
 
 import static io.fluxzero.common.api.search.constraints.AnyConstraint.any;
@@ -37,6 +42,7 @@ import static io.fluxzero.common.api.search.constraints.ExistsConstraint.exists;
 import static io.fluxzero.common.api.search.constraints.LookAheadConstraint.lookAhead;
 import static io.fluxzero.common.api.search.constraints.MatchConstraint.match;
 import static io.fluxzero.common.api.search.constraints.QueryConstraint.query;
+import static java.util.stream.Collectors.toSet;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -120,6 +126,85 @@ public abstract class DocumentSearchContract {
 
     public record IndexedPrices(@io.fluxzero.common.search.Sortable List<Integer> prices) { }
     public record PlainPrices(List<Integer> prices) { }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void matchesTypedIdsExactlyByDefault(boolean async) {
+        try (var app = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook()
+                .build(client("id-contract-" + UUID.randomUUID()))) {
+            app.apply(fc -> {
+                var store = fc.documentStore();
+                for (String owner : List.of("owner", "Owner", "\u00f3wner", "other")) {
+                    store.index(new OwnedDocument(new OwnerId(owner), new OwnerId(owner), new AnyCaseId(owner), owner,
+                                                  Status.OPEN), owner, "owned").join();
+                }
+                var all = List.of("owner", "Owner", "\u00f3wner");
+                BiConsumer<List<String>, Constraint> expect = (ids, constraint) -> {
+                    var search = store.search("owned").constraint(constraint);
+                    var found = async ? search.fetchAsync(10, OwnedDocument.class).join()
+                            : search.fetchAll(OwnedDocument.class);
+                    assertEquals(Set.copyOf(ids), found.stream().map(OwnedDocument::text).collect(toSet()),
+                                 constraint::toString);
+                };
+                var id = new OwnerId("owner");
+                expect.accept(List.of("owner"), match(id, "ownerId"));
+                expect.accept(List.of("owner"), match(id, "anyId/id"));
+                expect.accept(List.of("owner"), match(id, "text"));
+                expect.accept(all, match(id, false, "ownerId"));
+                expect.accept(all, match(id));
+                expect.accept(all, match(List.of(id)));
+                expect.accept(List.of("Owner", "\u00f3wner", "other"), not(match(id, "ownerId")));
+                expect.accept(List.of("owner", "other"), any(match(id, "ownerId"), match("other", "text")));
+
+                expect.accept(List.of("owner"), match(List.of(id), "ownerId"));
+                expect.accept(List.of("Owner", "other"),
+                              match(List.of(new OwnerId("Owner"), new OwnerId("other")), "ownerId"));
+                expect.accept(all, match(List.of(id), false, "ownerId"));
+                expect.accept(List.of("owner", "Owner", "\u00f3wner", "other"),
+                              match(List.of("OWNER", new OwnerId("other")), "ownerId"));
+
+                expect.accept(all, match(new AnyCaseId("OWNER"), "anyCaseId"));
+                expect.accept(all, match(List.of(new AnyCaseId("OWNER")), "anyCaseId"));
+                expect.accept(List.of("Owner"), match(new AnyCaseId("Owner"), true, "anyCaseId"));
+
+                expect.accept(all, match("OWNER", "ownerId"));
+                expect.accept(List.of("owner", "Owner", "\u00f3wner", "other"), match(Status.OPEN, "status"));
+                expect.accept(List.of("owner", "Owner", "\u00f3wner", "other"),
+                              match(List.of(NumberedStatus.OPEN), "status"));
+
+                assertEquals(1, store.search("owned").match(id, "ownerId").count());
+                assertEquals(3, store.search("owned").match(id, false, "ownerId").count());
+                return null;
+            });
+        }
+    }
+
+    public static class OwnerId extends Id<OwnedDocument> {
+        public OwnerId(String id) {
+            super(id, "owner-");
+        }
+    }
+
+    public static class AnyCaseId extends Id<OwnedDocument> {
+        public AnyCaseId(String id) {
+            super(id, "any-", false);
+        }
+    }
+
+    /** Serialized with a mixed-case value, unlike its lowercase search term. */
+    public enum Status {
+        @com.fasterxml.jackson.annotation.JsonProperty("Open") OPEN
+    }
+
+    public enum NumberedStatus implements HasId {
+        OPEN;
+
+        @Override
+        public String getId() {
+            return "1";
+        }
+    }
+
+    public record OwnedDocument(OwnerId ownerId, Id<?> anyId, AnyCaseId anyCaseId, String text, Status status) { }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void keepsSearchExcludedContentOutOfFiltering(boolean async) {
