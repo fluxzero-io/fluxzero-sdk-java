@@ -26,7 +26,11 @@ public record FindAssetJob(AssetJobId assetJobId) implements Request<AssetJob> {
 }
 ```
 
-For local handling, `LocalHandlerRegistry` converts a returned `Optional<AssetJob>` to `AssetJob` or `null`. The annotation processor likewise unwraps `Optional<R>` (and `Future<R>`) before comparing the handler type with `Request<R>`.
+For a typed request, the SDK resolves one asynchronous wrapper (`CompletionStage` or `Future`) and then one
+optional wrapper before comparing the result with `Request<R>`. For example, a handler can return
+`CompletableFuture<Optional<AssetJob>>` for `Request<AssetJob>`. Both local handling and result publication
+deliver the value or `null`. Prefer a completion stage to a plain future, which needs a waiting virtual thread
+while pending.
 
 Assert present and absent normal outcomes as:
 

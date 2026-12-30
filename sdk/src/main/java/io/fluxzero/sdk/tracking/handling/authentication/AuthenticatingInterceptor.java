@@ -38,6 +38,7 @@ import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
 import io.fluxzero.sdk.tracking.handling.LocalExecution;
 import io.fluxzero.sdk.tracking.handling.LocalHandlerInput;
 import io.fluxzero.sdk.tracking.handling.RequestGraphResponseInterceptor;
+import io.fluxzero.sdk.tracking.handling.RequestResultInterceptor;
 import io.fluxzero.sdk.tracking.handling.contentfiltering.ContentFilterInterceptor;
 import io.fluxzero.sdk.tracking.handling.errorreporting.ErrorReportingInterceptor;
 import io.fluxzero.sdk.tracking.handling.validation.ValidatingInterceptor;
@@ -413,7 +414,8 @@ public class AuthenticatingInterceptor implements DispatchInterceptor, HandlerIn
     private static boolean needsSenderBinding(HandlerDecorator decorator) {
         var type = decorator.getClass();
         return decorator != HandlerDecorator.noOp && type != AuthenticatingInterceptor.class && type != HandlerMonitor.class
-               && type != RequestGraphResponseInterceptor.class && type != DataProtectionInterceptor.class
+               && type != RequestGraphResponseInterceptor.class && type != RequestResultInterceptor.class
+               && type != DataProtectionInterceptor.class
                && type != ContentFilterInterceptor.class && type != ValidatingInterceptor.class
                && type != SchedulingInterceptor.class && type != ErrorReportingInterceptor.class;
     }
