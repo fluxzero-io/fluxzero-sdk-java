@@ -156,7 +156,9 @@ class EnumSerializationTest {
         JacksonSerializer subject = new JacksonSerializer(JsonMapper.builder().addModule(module).build());
         for (Object value : List.of("value", Choice.SPECIAL)) {
             Data<byte[]> data = subject.serialize(new LinkedHashMap<>(Map.of(Choice.SPECIAL, value)));
-            assertTrue(data.getType().contains(LEGACY_TYPE));
+            Class<?> valueType = value == Choice.SPECIAL ? Choice.class : String.class;
+            assertEquals(LinkedHashMap.class.getName() + "<" + LEGACY_TYPE + "," + valueType.getName() + ">",
+                         data.getType());
             assertEquals(Map.of(Choice.PLAIN, value), subject.deserialize(data));
         }
     }
