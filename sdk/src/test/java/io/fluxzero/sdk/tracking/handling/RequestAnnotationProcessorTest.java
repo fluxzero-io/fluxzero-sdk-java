@@ -14,7 +14,10 @@
 
 package io.fluxzero.sdk.tracking.handling;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonValue;
 import io.fluxzero.sdk.Fluxzero;
+import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.test.TestFixture;
 import org.joor.CompileOptions;
 import org.joor.Reflect;
@@ -27,6 +30,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.ParameterizedType;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -108,6 +112,84 @@ public class RequestAnnotationProcessorTest {
             assertTrue(new ListResponseRequest().responseType() instanceof ParameterizedType pt
                        && pt.getRawType() == ListResponse.class && pt.getActualTypeArguments()[0] == String.class);
         }
+    }
+
+    record Item(String id) {}
+    record Batch<T>(List<T> items) {}
+    interface GetBatch<T> extends Request<Batch<T>> {}
+    record GetItems() implements GetBatch<Item> {}
+    record GetNames() implements GetBatch<String> {}
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void retainsTheElementTypeOfGenericResponses(boolean async) {
+        var items = new Batch<>(List.of(new Item("one")));
+        var names = new Batch<>(List.of("two"));
+        var handler = new Object() {
+            @HandleQuery
+            CompletableFuture<Batch<Item>> handle(GetItems query) {
+                return CompletableFuture.completedFuture(items);
+            }
+
+            @HandleQuery
+            Batch<String> handle(GetNames query) {
+                return names;
+            }
+        };
+        (async ? TestFixture.createAsync(handler) : TestFixture.create(handler))
+                .whenApplying(fc -> {
+                    var single = Fluxzero.queryAndWait(new GetItems());
+                    var results = fc.queryGateway().sendForMessages(new Message(new GetNames()), new Message(new GetItems()));
+                    return List.of(single, results.getFirst().join().getPayload(), results.getLast().join().getPayload());
+                }).expectResult(List.of(items, names, items));
+    }
+
+    interface Versioned {
+        @JsonCreator
+        static Versioned read(String id) {
+            return new VersionedItem(id, 1);
+        }
+    }
+
+    record VersionedItem(@JsonValue String id, int version) implements Versioned {}
+    record BoundedBatch<T extends Versioned>(List<T> items) {}
+    record GetBounded() implements Request<BoundedBatch<VersionedItem>> {}
+    record GetText() implements GetBatch<CharSequence> {}
+
+    @Test
+    void keepsTheDefaultReaderForBoundedOrAbstractArguments() {
+        var bounded = new BoundedBatch<>(List.of(new VersionedItem("one", 1)));
+        var text = new Batch<CharSequence>(List.of("two"));
+        var handler = new Object() {
+            @HandleQuery
+            BoundedBatch<VersionedItem> handle(GetBounded query) {
+                return bounded;
+            }
+
+            @HandleQuery
+            Batch<CharSequence> handle(GetText query) {
+                return text;
+            }
+        };
+        TestFixture.createAsync(handler).whenApplying(fc -> List.of(
+                Fluxzero.queryAndWait(new GetBounded()), Fluxzero.queryAndWait(new GetText())))
+                .expectResult(List.of(bounded, text));
+    }
+
+    record Key(String id, int version) {}
+    record Index<T>(Map<T, String> values) {}
+    record GetIndex() implements Request<Index<Key>> {}
+
+    @Test
+    void readsAnEmptyIndexEvenWhenJacksonHasNoKeyReader() {
+        var empty = new Index<Key>(Map.of());
+        var handler = new Object() {
+            @HandleQuery
+            Index<Key> handle(GetIndex query) {
+                return empty;
+            }
+        };
+        TestFixture.createAsync(handler).whenApplying(fc -> Fluxzero.queryAndWait(new GetIndex())).expectResult(empty);
     }
 
     @Test

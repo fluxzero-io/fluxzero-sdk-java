@@ -56,7 +56,9 @@ public interface Request<R> {
      * Returns the expected response type associated with this request instance.
      * <p>
      * The default implementation caches the declared {@code R} in {@code Request<R>} per request class.
-     * Override this method when the type depends on the individual request.
+     * Override this method when the type depends on the individual request. The default Jackson gateway
+     * can use concrete class arguments from this type when a remote response carries only the matching
+     * raw class name. A concrete subtype or an explicit parameterization in the response takes precedence.
      *
      * @return the {@link Type} representing the expected response type, or {@code Object.class} if unknown
      */
