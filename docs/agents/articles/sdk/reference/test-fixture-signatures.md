@@ -8,7 +8,7 @@ design in the linked testing articles.
 | --- | --- | --- |
 | `whenCommand(...)`, `whenQuery(...)` | `Then<Object>` | `.<ResultType>expectResult(...)` or `expectResult(ResultType.class)` |
 | `whenSearching(...)` | `Then<List<R>>` | bind `R` on `fixture.<DocumentType>whenSearching(...)` |
-| `whenGet(...)`, `whenPost(...)`, `whenWebRequest(...)` | transport result through `Then<Object>` | `expectWebResult(response -> response.<BodyType>getPayloadAs(BodyType.class)...)` |
+| `whenGet(...)`, `whenPost(...)`, `whenWebRequest(...)` | transport result through `Then<Object>` | `expectWebResult(response -> response.getPayloadAs(BodyType.class)...)` |
 
 Choose this at the first assertion. If one untyped lambda calls `status()`, `total()`, `items()`, and an identifier
 accessor, the compiler can report every method as missing from `java.lang.Object`; those diagnostics share one type
@@ -77,19 +77,24 @@ fixture.<ItemView>whenSearching("item-views", search -> search)
 ```
 
 Web helpers return a transport result through `WebResponse`. Do not call a domain accessor directly in
-`expectResult(...)`; decode the payload in `expectWebResult(...)`. `getPayloadAs(...)` is declared as
-`<R> R getPayloadAs(Type)`, not `getPayloadAs(Class<R>)`, so the class argument does not bind `R`. Add the explicit
-method type witness before chaining a domain accessor:
+`expectResult(...)`; decode the payload in `expectWebResult(...)`. The `getPayloadAs(Class<R>)` overload infers
+its return type from the class argument, including when chaining a domain accessor:
 
 ```java
 fixture.whenGet("/api/items/item-1")
         .expectWebResult(response -> response.getStatus() == 200
-                && response.<ItemView>getPayloadAs(ItemView.class).enabled());
+                && response.getPayloadAs(ItemView.class).enabled());
 ```
 
-An explicitly typed local variable is equivalent. Without either form,
-`response.getPayloadAs(ItemView.class).enabled()` reports `enabled()` missing on `java.lang.Object`. The same rule
-applies to `WebRequest#getPayloadAs(Type)` in outbound-request assertions.
+The same overload is available on `WebRequest`, `HasMessage` and `DeserializingObject`. The existing
+`<R> R getPayloadAs(Type)` overload remains available for parameterized types and delegates through the same
+conversion behavior. A `Type` argument still needs a target type or explicit method witness.
+
+When upgrading source that assigns a `Class<?>` conversion to a specific type, retain the legacy inference explicitly:
+`String value = response.getPayloadAs((Type) unknownClass)`. A raw `Class` likewise no longer supplies a concrete return
+type without a cast or explicit witness. Recheck `var` locals and overloaded consumers: a concrete class now gives a
+more specific static result type. Custom Class overloads can clash on erasure; unrelated interfaces defining the same
+default Class method require an explicit override to resolve the conflict, including for previously compiled classes.
 
 If that diagnostic persists, check the static type at the first fixture call and the assertion method being selected
 before inspecting the whole fixture bytecode surface.

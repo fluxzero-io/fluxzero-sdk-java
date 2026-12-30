@@ -114,9 +114,8 @@ TestFixture.create(new ProjectEndpoint())
         });
 ```
 
-Bind the response payload before parsing. `getPayloadAs(Type)` does not infer its generic return type from
-`String.class`. Passing an unbound result directly to overloaded `JsonUtils.fromJson(...)` is ambiguous between its
-String and byte-array overloads; `JsonUtils.readTree(openApi)` expresses the intended JSON-tree boundary directly.
+`JsonUtils.readTree(openApi)` expresses the JSON-tree boundary directly. The Class overload also supports
+`JsonUtils.readTree(response.getPayloadAs(String.class))`; the class argument determines the return type.
 
 Build a structural assertion matrix from the advertised HTTP surface:
 

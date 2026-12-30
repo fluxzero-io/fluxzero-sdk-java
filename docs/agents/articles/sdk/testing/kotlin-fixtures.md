@@ -38,11 +38,12 @@ fixture.whenSearching<FolioView>("folio-views") { search -> search }
 fixture.whenGet("/api/folios/folio-1")
     .expectWebResult { response ->
         response.status == 200 &&
-            response.getPayloadAs<FolioView>(FolioView::class.java).folioId == "folio-1"
+            response.getPayloadAs(FolioView::class.java).folioId == "folio-1"
     }
 ```
 
-`getPayloadAs(Type)` needs its own generic argument; the class argument alone does not bind the return type.
+`getPayloadAs(Class<R>)` infers the body type from the class argument. For a `Type` argument, supply a typed local
+variable or an explicit generic argument.
 The routed call proves transport mapping rather than directly invoking an endpoint method. Add raw cookie/bearer
 tests separately when the requirement concerns credential extraction; `...ByUser` helpers bypass that boundary.
 
