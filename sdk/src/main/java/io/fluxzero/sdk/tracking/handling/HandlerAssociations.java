@@ -15,6 +15,7 @@
 
 package io.fluxzero.sdk.tracking.handling;
 
+import io.fluxzero.common.api.HasId;
 import io.fluxzero.common.handling.ParameterResolver;
 import io.fluxzero.common.reflection.ParameterRegistry;
 import io.fluxzero.common.reflection.ReflectionUtils;
@@ -142,7 +143,25 @@ public class HandlerAssociations {
         if (targetValue instanceof Collection<?> collection) {
             return collection.stream().anyMatch(v -> matchesValue(v, associationValue));
         }
+        if (associationValue instanceof Collection<?> collection) {
+            return collection.stream().filter(Objects::nonNull)
+                    .anyMatch(v -> matchesValue(targetValue, v) || matchesListedId(targetValue, v));
+        }
         return Objects.equals(normalizeAssociationValue(targetValue), normalizeAssociationValue(associationValue));
+    }
+
+    /**
+     * Accepts listed IDs like the repository search does. A handler that is found but then rejected would leave the
+     * message ignored.
+     */
+    private static boolean matchesListedId(Object targetValue, Object listedValue) {
+        if (!(listedValue instanceof HasId listedId) || listedValue instanceof Enum<?>) {
+            return false;
+        }
+        String targetId = targetValue instanceof HasId id && !(targetValue instanceof Enum<?>) ? id.getId()
+                : Objects.toString(targetValue, null);
+        return listedId.matchExactly() ? listedId.getId().equals(targetId)
+                : listedId.getId().equalsIgnoreCase(targetId);
     }
 
     protected Object normalizeAssociationValue(Object value) {

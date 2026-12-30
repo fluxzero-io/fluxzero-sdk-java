@@ -15,8 +15,10 @@
 
 package io.fluxzero.sdk.tracking.handling;
 
+import com.fasterxml.jackson.annotation.JsonValue;
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.MessageType;
+import io.fluxzero.common.api.HasId;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.handling.HandlerConfiguration;
 import io.fluxzero.common.handling.HandlerInspector;
@@ -49,6 +51,7 @@ import java.lang.reflect.Executable;
 import java.lang.reflect.Parameter;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -567,7 +570,81 @@ public class StatefulHandlerTest {
                     .expectOnlyCommands("upper")
                     .andThen()
                     .whenEvent(new OrdersShipped(List.of(new OrderId("b2"))))
-                    .expectOnlyCommands("other");
+                    .expectOnlyCommands("other")
+                    .andThen()
+                    .whenEvent(new OrdersReturned(List.of(new OrderId("A1"), new OrderId("b2"))))
+                    .expectOnlyCommands("upper", "other");
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {false, true})
+        void listedIdsReachHandlersFoundByTheSearch(boolean async) {
+            var fixture = async ? TestFixture.createAsync(ReferenceHandler.class)
+                    : TestFixture.create(ReferenceHandler.class);
+            fixture.givenStateful(new ReferenceHandler("first", new AnyCaseId("owner"), "x1", 7L, List.of(
+                            new ReferenceItem("listed", "i1"), new ReferenceItem("empty", null))))
+                    .whenEvent(new OwnersChanged(List.of(new AnyCaseId("OWNER"))))
+                    .expectOnlyCommands("first")
+                    .andThen()
+                    .whenEvent(new CodesChanged(List.of(new Code("X1"))))
+                    .expectOnlyCommands("first")
+                    .andThen()
+                    .whenEvent(new NumbersChanged(List.of(new OrderId("7"))))
+                    .expectOnlyCommands("first")
+                    .andThen()
+                    .whenEvent(new ItemsChanged(Arrays.asList("i1", null)))
+                    .expectOnlyCommands("listed");
+        }
+
+        static class AnyCaseId extends Id<ReferenceHandler> {
+            AnyCaseId(String id) {
+                super(id, "any-", false);
+            }
+        }
+
+        record Code(@JsonValue String value) implements HasId {
+            @Override
+            public String getId() {
+                return value;
+            }
+        }
+
+        record OwnersChanged(List<AnyCaseId> ownerId) {
+        }
+
+        record CodesChanged(List<Code> code) {
+        }
+
+        record NumbersChanged(List<OrderId> number) {
+        }
+
+        record ItemsChanged(List<String> itemRef) {
+        }
+
+        @Stateful
+        record ReferenceHandler(@EntityId String id, @Association AnyCaseId ownerId, @Association String code,
+                                @Association Long number, @Member List<ReferenceItem> items) {
+            @HandleEvent
+            void handle(OwnersChanged event) {
+                Fluxzero.sendAndForgetCommand(id);
+            }
+
+            @HandleEvent
+            void handle(CodesChanged event) {
+                Fluxzero.sendAndForgetCommand(id);
+            }
+
+            @HandleEvent
+            void handle(NumbersChanged event) {
+                Fluxzero.sendAndForgetCommand(id);
+            }
+        }
+
+        record ReferenceItem(@EntityId String itemId, @Association String itemRef) {
+            @HandleEvent
+            void handle(ItemsChanged event) {
+                Fluxzero.sendAndForgetCommand(itemId);
+            }
         }
 
         static class OrderId extends Id<OrderHandler> {
@@ -582,6 +659,9 @@ public class StatefulHandlerTest {
         record OrdersShipped(List<OrderId> orderIds) {
         }
 
+        record OrdersReturned(List<OrderId> orderId) {
+        }
+
         @Stateful
         record OrderHandler(@EntityId String id, @Association OrderId orderId) {
             @HandleEvent
@@ -592,6 +672,11 @@ public class StatefulHandlerTest {
             @HandleEvent
             @Association("orderIds")
             void handle(OrdersShipped event) {
+                Fluxzero.sendAndForgetCommand(id);
+            }
+
+            @HandleEvent
+            void handle(OrdersReturned event) {
                 Fluxzero.sendAndForgetCommand(id);
             }
         }
