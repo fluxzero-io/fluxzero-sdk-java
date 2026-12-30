@@ -49,10 +49,22 @@ class OpenApiProcessorContractTest {
             import jakarta.validation.constraints.NotBlank;
             import jakarta.validation.constraints.Pattern;
             import jakarta.validation.constraints.Size;
+            import org.springframework.beans.factory.annotation.Autowired;
+            import java.lang.annotation.Retention;
+            import java.lang.annotation.RetentionPolicy;
             import java.util.Map;
 
             @ApiDoc
             public class ContractApi {
+                interface Service {}
+                record Input(long revision) {}
+                @Autowired @Retention(RetentionPolicy.RUNTIME) @interface Injected {}
+                @Autowired @interface CompileTimeOnly {}
+
+                @HandlePost("/service-first") void first(@Autowired Service service, Input input) {}
+                @HandlePost("/service-last") void last(@CompileTimeOnly Input input, @Autowired Service service) {}
+                @HandlePost("/service-only") void only(@Injected Service service) {}
+
                 @HandlePost("/required")
                 void required(@ApiDoc(required = true)
                         Map<@Pattern(regexp = "[a-z]{2}") @Size(min = 2, max = 2) String,
@@ -106,6 +118,12 @@ class OpenApiProcessorContractTest {
             JsonNode document = compile(version);
             assertEquals(version, document.path("openapi").asText());
             JsonNode paths = document.path("paths");
+            for (String route : List.of("/service-first", "/service-last")) {
+                assertEquals("#/components/schemas/Input", paths.path(route).path("post").path("requestBody")
+                        .path("content").path("application/json").path("schema").path("$ref").asText(), route);
+            }
+            assertTrue(paths.path("/service-only").has("post"));
+            assertFalse(paths.path("/service-only").path("post").has("requestBody"));
 
             JsonNode requiredBody = paths.path("/required").path("post").path("requestBody");
             assertTrue(requiredBody.path("required").asBoolean());
