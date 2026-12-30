@@ -40,9 +40,10 @@ public class GenericTypeResolver {
     public static ParameterizedType parameterize(Class<?> rawType, Type... actualTypeArguments) {
         Objects.requireNonNull(rawType, "rawType");
         Objects.requireNonNull(actualTypeArguments, "actualTypeArguments");
-        if (rawType.getTypeParameters().length != actualTypeArguments.length) {
+        int count = ReflectionUtils.getTypeMetadata(rawType).typeParameterCount();
+        if (count != actualTypeArguments.length) {
             throw new IllegalArgumentException("Expected %d type arguments for %s but got %d".formatted(
-                    rawType.getTypeParameters().length, rawType.getTypeName(), actualTypeArguments.length));
+                    count, rawType.getTypeName(), actualTypeArguments.length));
         }
         for (Type argument : actualTypeArguments) {
             if (argument == null) {

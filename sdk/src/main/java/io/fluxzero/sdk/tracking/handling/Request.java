@@ -55,17 +55,22 @@ public interface Request<R> {
     /**
      * Returns the expected response type associated with this request instance.
      * <p>
-     * This is resolved via reflective analysis of the request's declared generic type (i.e., {@code R} in
-     * {@code Request<R>}). If no concrete type is available, {@code Object.class} is returned as a fallback.
+     * The default implementation caches the declared {@code R} in {@code Request<R>} per request class.
+     * Override this method when the type depends on the individual request.
      *
      * @return the {@link Type} representing the expected response type, or {@code Object.class} if unknown
      */
     @Transient
     default Type responseType() {
-        Type genericType = ReflectionUtils.getGenericType(getClass(), Request.class);
-        if (genericType instanceof ParameterizedType pt && pt.getActualTypeArguments().length == 1) {
-            return pt.getActualTypeArguments()[0];
-        }
-        return Object.class;
+        return ReflectionUtils.getTypeMetadata(getClass())
+                .specializedMetadata(RequestResponseType.class, RequestResponseType::resolve).value();
+    }
+}
+
+record RequestResponseType(Type value) {
+    static RequestResponseType resolve(Class<?> requestClass) {
+        Type type = ReflectionUtils.getGenericType(requestClass, Request.class);
+        return new RequestResponseType(type instanceof ParameterizedType pt
+                                               ? pt.getActualTypeArguments()[0] : Object.class);
     }
 }

@@ -26,6 +26,7 @@ import java.lang.reflect.ParameterizedType;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -46,8 +47,10 @@ public class RequestAnnotationProcessorTest {
 
         @Test
         void testGenericListRequest() {
-            assertTrue(new GenericListRequest().responseType() instanceof ParameterizedType pt
+            var type = new GenericListRequest().responseType();
+            assertTrue(type instanceof ParameterizedType pt
                        && pt.getActualTypeArguments().length == 1 && pt.getActualTypeArguments()[0] == String.class);
+            assertSame(type, new GenericListRequest().responseType());
         }
 
         static abstract class AbstractClassRequest<R> implements Request<R> {
