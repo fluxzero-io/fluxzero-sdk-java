@@ -28,8 +28,10 @@ import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.publishing.client.GatewayClient;
 import io.fluxzero.sdk.tracking.handling.HandlerRegistry;
+import io.fluxzero.sdk.tracking.handling.Request;
 import io.fluxzero.sdk.tracking.handling.ResponseMapper;
 import io.fluxzero.sdk.web.WebResponse;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
@@ -59,6 +61,20 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class DefaultGenericGatewayResponseMappingTest {
+    @Test
+    void preservesCustomDeserializationOfRawGenericReplies() {
+        record Result<T>(T value) {}
+        record Query() implements Request<Result<String>> {}
+        var response = new Message(new Result<>("wire")).serialize(new JacksonSerializer());
+        var expected = new Result<>("decoded");
+        var gateway = gateway(MessageType.QUERY, CompletableFuture.completedFuture(response), response, () -> expected);
+        try {
+            assertSame(expected, gateway.send(new Query()).join());
+        } finally {
+            gateway.close();
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void successfulResponseRetainsMetadataNullPayloadAndCompletionContext(boolean completed)

@@ -15,6 +15,7 @@
 
 package io.fluxzero.sdk.publishing;
 
+import com.fasterxml.jackson.databind.exc.InvalidDefinitionException;
 import io.fluxzero.common.Guarantee;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.Data;
@@ -28,9 +29,12 @@ import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.ThreadLocalContext;
 import io.fluxzero.sdk.common.exception.FluxzeroErrors;
+import io.fluxzero.sdk.common.serialization.DeserializationException;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.common.serialization.UnknownSerializedTypeException;
+import io.fluxzero.sdk.common.serialization.UnknownTypeStrategy;
+import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
 import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.publishing.client.GatewayClient;
 import io.fluxzero.sdk.publishing.internal.AutomaticMetrics;
@@ -38,6 +42,7 @@ import io.fluxzero.sdk.tracking.handling.HandlerRegistry;
 import io.fluxzero.sdk.tracking.handling.LocalExecution;
 import io.fluxzero.sdk.tracking.handling.LocalHandlerRegistry;
 import io.fluxzero.sdk.tracking.handling.LocalHandlerResult;
+import io.fluxzero.sdk.tracking.handling.Request;
 import io.fluxzero.sdk.tracking.handling.ResponseMapper;
 import io.fluxzero.sdk.tracking.handling.TriggerParameterResolver;
 import io.fluxzero.sdk.web.WebResponse;
@@ -47,8 +52,12 @@ import lombok.SneakyThrows;
 import lombok.experimental.Delegate;
 import lombok.extern.slf4j.Slf4j;
 
+import java.lang.reflect.Modifier;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -59,7 +68,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
 
+import static io.fluxzero.common.reflection.GenericTypeResolver.parameterize;
 import static io.fluxzero.common.reflection.ReflectionUtils.getAnnotationAs;
 import static io.fluxzero.common.reflection.ReflectionUtils.getPackageAnnotations;
 import static io.fluxzero.common.reflection.ReflectionUtils.getTypeMetadata;
@@ -407,7 +418,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
                     requests[requestIndex] = PendingRequest.completed(emptyReturnMessage());
                 } else {
                     requests[requestIndex] = PendingRequest.external(
-                            updateRoute(serializedMessage), externalTimeouts[requestIndex]);
+                            updateRoute(serializedMessage), externalTimeouts[requestIndex], responseType(message));
                     externalPublished.set(i);
                 }
             }
@@ -693,7 +704,46 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
         SerializedMessage serializedMessage = dispatchInterceptor.modifySerializedMessage(
                 message.serialize(serializer), message, messageType, topic);
         return serializedMessage == null ? PendingRequest.completed(emptyReturnMessage())
-                : PendingRequest.external(updateRoute(serializedMessage), timeout);
+                : PendingRequest.external(updateRoute(serializedMessage), timeout, responseType(message));
+    }
+
+    // Keep only the declared type while the response is pending, not the request payload.
+    private ParameterizedType responseType(Message message) {
+        // A custom serializer may implement its own single-message decoding.
+        if (messageType == MessageType.WEBREQUEST || serializer.getClass() != JacksonSerializer.class
+            || !(message.getPayload() instanceof Request<?> request)) {
+            return null;
+        }
+        try {
+            if (!(request.responseType() instanceof ParameterizedType type)
+                || !(type.getRawType() instanceof Class<?> raw) || Modifier.isAbstract(raw.getModifiers())
+                || raw.getModule() == Object.class.getModule()
+                || !getTypeMetadata(raw).specializedMetadata(ResponseParameters.class, ResponseParameters::inspect)
+                        .unbounded()) {
+                return null;
+            }
+            // Wildcards can erase a tighter bound on the DTO. Interfaces may have no reader of their own.
+            Type[] arguments = type.getActualTypeArguments();
+            for (Type argument : arguments) {
+                if (!(argument instanceof Class<?> c) || Modifier.isAbstract(c.getModifiers())) {
+                    return null;
+                }
+            }
+            // An application-provided Type can capture the request. Only cache a detached type in Jackson.
+            return parameterize(raw, arguments);
+        } catch (Exception | LinkageError e) {
+            // An optional hint (including an application override) must not prevent dispatch.
+            log.debug("Could not resolve the response type for {}", request.getClass(), e);
+            return null;
+        }
+    }
+
+    private record ResponseParameters(boolean unbounded) {
+        static ResponseParameters inspect(Class<?> type) {
+            // A bound can provide its own creator. Only fill in parameters that erase to Object.
+            return new ResponseParameters(Arrays.stream(type.getTypeParameters())
+                    .allMatch(p -> p.getBounds().length == 1 && p.getBounds()[0] == Object.class));
+        }
     }
 
     private Message interceptDispatch(Message message) {
@@ -729,7 +779,12 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
     private CompletableFuture<Message> sendRequest(Guarantee guarantee, PendingRequest request) {
         SerializedMessage message = request.serializedMessage();
         CompletableFuture<SerializedMessage> result = sendRequest(guarantee, message, request.timeout());
-        return trackCallback(message.getMessageId(), result.thenApply(this::deserializeResponse));
+        return mapResponse(message, result, request.responseType());
+    }
+
+    private CompletableFuture<Message> mapResponse(SerializedMessage request, CompletableFuture<SerializedMessage> result,
+                                                    ParameterizedType responseType) {
+        return trackCallback(request.getMessageId(), result.thenApply(m -> deserializeResponse(m, responseType)));
     }
 
     private CompletableFuture<SerializedMessage> sendRequest(Guarantee guarantee, SerializedMessage message, Duration timeout) {
@@ -800,8 +855,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
         List<CompletableFuture<Message>> mappedResults = new ArrayList<>(results.size());
         for (int i = 0; i < results.size(); i++) {
             SerializedMessage request = serializedMessages.get(i);
-            mappedResults.add(trackCallback(
-                    request.getMessageId(), results.get(i).thenApply(this::deserializeResponse)));
+            mappedResults.add(mapResponse(request, results.get(i), requests.get(i).responseType()));
         }
         return mappedResults;
     }
@@ -835,7 +889,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
         return error instanceof CompletionException && error.getCause() != null ? error.getCause() : error;
     }
 
-    private Message deserializeResponse(SerializedMessage m) {
+    private Message deserializeResponse(SerializedMessage m, ParameterizedType responseType) {
         Object result;
         try {
             byte[] decodedBody = null;
@@ -862,7 +916,7 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
             // This also accepts chunks from older producers, which omit the serialized type and format.
             try {
                 result = messageType == MessageType.WEBREQUEST && m.chunked()
-                        ? m.getData().getValue() : serializer.deserialize(m);
+                        ? m.getData().getValue() : deserializePayload(m, responseType);
             } catch (UnknownSerializedTypeException e) {
                 if (messageType != MessageType.WEBREQUEST || m.chunked() || m.getData().getType() != null
                     || e.getSerializedType() != null) {
@@ -888,6 +942,32 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
             message = new WebResponse(message);
         }
         return message;
+    }
+
+    private Object deserializePayload(SerializedMessage message, ParameterizedType responseType) {
+        // A generic DTO often carries just its raw class name. Never replace a concrete subtype,
+        // an existing parameterization or an error with the type expected by the caller.
+        if (responseType == null || !responseType.getRawType().getTypeName().equals(message.getData().getType())
+            || !Data.JSON_FORMAT.equals(message.getData().getFormat())) {
+            return serializer.deserialize(message);
+        }
+        var values = serializer.deserialize(Stream.of(message), UnknownTypeStrategy.FAIL).toList();
+        if (values.size() != 1) {
+            throw new DeserializationException("Expected one response after upcasting, got " + values.size());
+        }
+        var value = values.getFirst();
+        if (message.getData().getType().equals(value.getType())) {
+            try {
+                return value.getPayloadAs(responseType);
+            } catch (DeserializationException e) {
+                // A concrete argument can still lack a contextual reader (e.g. a map key).
+                // Reuse the upcast value and keep malformed input errors visible.
+                if (!(e.getCause() instanceof InvalidDefinitionException)) {
+                    throw e;
+                }
+            }
+        }
+        return value.getPayload();
     }
 
     private static Message failedResponse(Throwable failure) {
@@ -922,13 +1002,14 @@ public class DefaultGenericGateway extends AbstractNamespaced<GenericGateway> im
     }
 
     private record PendingRequest(CompletableFuture<Message> result, SerializedMessage serializedMessage,
-                                  Duration timeout) {
+                                  Duration timeout, ParameterizedType responseType) {
         static PendingRequest completed(CompletableFuture<Message> result) {
-            return new PendingRequest(result, null, null);
+            return new PendingRequest(result, null, null, null);
         }
 
-        static PendingRequest external(SerializedMessage serializedMessage, Duration timeout) {
-            return new PendingRequest(null, serializedMessage, timeout);
+        static PendingRequest external(SerializedMessage serializedMessage, Duration timeout,
+                                       ParameterizedType responseType) {
+            return new PendingRequest(null, serializedMessage, timeout, responseType);
         }
 
         boolean isExternal() {
