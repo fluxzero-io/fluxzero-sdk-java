@@ -92,6 +92,19 @@ public interface HasMessage extends HasMetadata {
     }
 
     /**
+     * Retrieves the payload with a return type inferred from the requested class.
+     * Delegates to {@link #getPayloadAs(Type)}, preserving overridden conversion and caching behavior.
+     * For parameterized types, use the {@code Type} overload.
+     *
+     * @param type the desired target class
+     * @param <R> the requested payload type
+     * @return the payload converted to the requested type
+     */
+    default <R> R getPayloadAs(Class<R> type) {
+        return getPayloadAs((Type) type);
+    }
+
+    /**
      * Returns the runtime class of the payload object, or {@code Void.class} if the payload is {@code null}.
      *
      * @return the payload's class
