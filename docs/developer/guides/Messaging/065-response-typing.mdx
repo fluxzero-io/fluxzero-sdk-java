@@ -40,6 +40,16 @@ val greeting = Fluxzero.queryAndWait(GetGreeting("Alice"))
 
 The example keeps the handler on the query. Separate handlers can use the same request contract.
 
+## Generic responses
+
+For a query that returns a batch of orders, declare `Request<Batch<Order>>`. If a remote handler sends only
+the class name `Batch`, the default Jackson gateway uses the request's `Order` argument to read the items.
+A response that already identifies a concrete subclass such as `OrderBatch` keeps that type.
+
+The gateway fills in unbounded parameters such as `T` in `Batch<T>` when the request supplies concrete classes.
+A bound such as `T extends Asset` can have its own reader, so it retains its normal decoding. For a polymorphic
+result, use a concrete response class or supply type information in the data.
+
 ## Typed tests
 
 The fixture also knows the result type:

@@ -1,5 +1,12 @@
 Use this when a query can return no matching value or when a fixture result assertion is unclear. The generic argument of `Request<R>` is the unwrapped public result contract.
 
+## Generic results
+
+For `Request<Batch<Item>>`, the default Jackson gateway can recover the element type if an external reply
+carries only the raw name of `Batch`. The hint must supply concrete classes for unbounded parameters. An explicit type on
+the wire, a different concrete subclass, or a custom serializer retains its own decoding behavior.
+Exercise generic responses with `TestFixture.createAsync` because local handling can bypass serialization.
+
 ## Declare the value type, not `Optional`
 
 For a query whose successful value is `AssetJob`, declare `Request<AssetJob>`. A handler may return `AssetJob`, `null`, or `Optional<AssetJob>`; Fluxzero validates the handler's unwrapped type against `AssetJob` and unwraps `Optional.empty()` to a `null` result.
