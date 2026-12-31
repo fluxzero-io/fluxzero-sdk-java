@@ -347,6 +347,48 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "isSearchable",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.StatefulHandler#isSearchable",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "value",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "path",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "isSearchableText",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.StatefulHandler#isSearchableText",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "value",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "path",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "matchesParent",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.StatefulHandler#matchesParent",
     "returnType" : "boolean",
@@ -451,6 +493,32 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "searchableAssociations",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.StatefulHandler#searchableAssociations",
+    "returnType" : "java.util.Map<java.lang.Object,java.lang.String>",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "handlerAssociations",
+      "type" : "io.fluxzero.sdk.tracking.handling.HandlerAssociations",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "message",
+      "type" : "io.fluxzero.sdk.common.serialization.DeserializingMessage",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "matchingMethods",
+      "type" : "java.util.List<java.lang.reflect.Executable>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns the associations of the message without values that have nothing to search for, such as an empty list. The\n repository would search without a filter for these and find every handler.\n"
   }, {
     "name" : "toString",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.StatefulHandler#toString",
