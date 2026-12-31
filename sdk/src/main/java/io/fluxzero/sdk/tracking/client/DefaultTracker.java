@@ -132,6 +132,9 @@ public class DefaultTracker implements Runnable, Registration {
     private volatile boolean processing;
     /** The batch that is being processed, only set until its processing stack has unwound. */
     private volatile MessageBatch activeBatch;
+    // Accessed only on the tracker thread while the batch interceptor stack is active.
+    private boolean incompleteBatch;
+    private Long processedPrefix;
     private volatile long handlerRemovalsBeforeBatch;
     /** Set when a configured shutdown budget ran out for this tracker; later cancellations then no longer wait. */
     private volatile boolean stopBudgetExhausted;
@@ -149,6 +152,25 @@ public class DefaultTracker implements Runnable, Registration {
     public static Optional<Registration> currentTracker() {
         DefaultTracker worker = currentWorker.get();
         return worker == null ? Optional.empty() : Optional.of(worker::stopWithoutWaiting);
+    }
+
+    /**
+     * Returns the logically completed part of a batch for an interceptor running on the tracker thread.
+     * Null means processing stopped without completing any input. This describes handling, not a durable
+     * position acknowledgement. Interceptors running outside the matching tracker batch receive their original batch.
+     */
+    public static MessageBatch completedBatch(Tracker tracker, MessageBatch batch) {
+        DefaultTracker worker = currentWorker.get();
+        if (worker == null || worker.tracker != tracker || worker.activeBatch == null || !worker.incompleteBatch) {
+            return batch;
+        }
+        Long prefix = worker.processedPrefix;
+        if (prefix == null) {
+            return null;
+        }
+        return new MessageBatch(batch.getSegment(), batch.getMessages().stream()
+                .filter(m -> m.getIndex() != null && m.getIndex() <= prefix).toList(),
+                                prefix, batch.getPosition(), false);
     }
 
     private void stopWithoutWaiting() {
@@ -509,6 +531,8 @@ public class DefaultTracker implements Runnable, Registration {
         } finally {
             // Keep the original batch through interceptor unwind, but not during flow control or the next long poll.
             activeBatch = null;
+            incompleteBatch = false;
+            processedPrefix = null;
             Tracker.current.set(tracker);
             ThreadLocalContext.discardStaleSnapshot();
         }
@@ -622,6 +646,7 @@ public class DefaultTracker implements Runnable, Registration {
         try {
             processing = true;
             if (!running.get()) {
+                incompleteBatch = true;
                 return;
             }
             if (batch.getMessages().isEmpty()) {
@@ -691,14 +716,17 @@ public class DefaultTracker implements Runnable, Registration {
                         "Consumer {} failed to handle batch of {} messages at index {} and did not handle exception. "
                         + "Consumer will be updated to the last processed index and then stopped.",
                         tracker.getName(), messages.size(), e.getMessageIndex());
-                storePosition(messages.stream().map(SerializedMessage::getIndex)
-                                      .filter(i -> e.getMessageIndex() != null && i != null
-                                                   && i < e.getMessageIndex())
-                                      .max(naturalOrder()).orElse(null), messageBatch.getSegment());
+                incompleteBatch = true;
+                processedPrefix = messages.stream().map(SerializedMessage::getIndex)
+                        .filter(i -> e.getMessageIndex() != null && i != null && i < e.getMessageIndex())
+                        .max(naturalOrder()).orElse(null);
+                storePosition(processedPrefix, messageBatch.getSegment());
                 cancelAndDisconnect();
                 return;
             } catch (Exception e) {
                 diagnosticFailure = e;
+                incompleteBatch = true;
+                processedPrefix = null;
                 log.error("Consumer {} failed to handle batch of {} messages and did not handle exception. "
                           + "Tracker will be stopped.", tracker.getName(), messages.size(), e);
                 cancelAndDisconnect();
