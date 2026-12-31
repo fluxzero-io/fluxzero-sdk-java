@@ -54,8 +54,8 @@ public class GetModelEvents extends Request {
     /**
      * Maximum total bytes of unique complete serialized event messages. Zero disables the byte limit.
      * <p>
-     * Membership and head metadata are not counted. A response may exceed this value by one event message when the
-     * oldest selected event is larger than the limit.
+     * Outcomes of the selected events count as well; other membership and head metadata does not. A response may exceed
+     * this value by one event message when the oldest selected event is larger than the limit.
      */
     long maxBytes;
 

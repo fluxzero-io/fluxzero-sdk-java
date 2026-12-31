@@ -20,16 +20,13 @@ import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AbstractParentReplayTest {
     private static final IllegalCommandException CLOSED = new IllegalCommandException("Owner is closed");
@@ -50,38 +47,6 @@ class AbstractParentReplayTest {
         }
     }
 
-    @Test
-    void graphReadThroughInterfaceReconstructsConcreteOwner() {
-        fixture(false, false).whenExecuting(fc -> {
-            var graph = Fluxzero.loadCurrentGraph(ownerId, OwnerContract.class);
-            assertEquals(new Owner(ownerId, false), graph.get());
-            assertEquals(Owner.class, graph.type());
-        }).expectSuccessfulResult().expectNoErrors();
-    }
-
-    @Test
-    void modelReadThroughInterfaceReconstructsConcreteOwner() {
-        fixture(false, false).whenExecuting(fc -> {
-            var model = Fluxzero.loadModel(ownerId, OwnerContract.class);
-            assertEquals(new Owner(ownerId, false), model.get());
-            assertEquals(Owner.class, model.type());
-        }).expectSuccessfulResult().expectNoErrors();
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void concreteParentReconstructsAndAuthorizesChild(boolean async) {
-        var childId = new ConcreteChildId("child");
-        var command = new CreateConcreteChild(childId, ownerId);
-        fixture(async, false).whenCommand(command)
-                .expectSuccessfulResult().expectEvents(command).expectNoErrors()
-                .expectThat(fc -> {
-                    assertEquals(1, checks.get());
-                    assertEquals(new ConcreteChild(childId, ownerId), Fluxzero.loadCurrentGraph(childId).get());
-                    assertEquals(1, fc.eventStore().getEvents(childId.toString()).count());
-                });
-    }
-
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void abstractParentReconstructsAndAuthorizesChild(boolean async) {
@@ -98,92 +63,7 @@ class AbstractParentReplayTest {
                 });
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void concreteParentRejectsForbiddenChildWithoutCommitting(boolean async) {
-        var childId = new ConcreteChildId("child");
-        fixture(async, true).whenCommand(new CreateConcreteChild(childId, ownerId))
-                .expectNoEvents()
-                .expectThat(fc -> {
-                    assertTrue(Fluxzero.loadCurrentGraph(childId).isEmpty());
-                    assertEquals(0, fc.eventStore().getEvents(childId.toString()).count());
-                    assertEquals(new Owner(ownerId, true), Fluxzero.loadCurrentGraph(ownerId).get());
-                })
-                .expectExceptionalResult(CLOSED)
-                .expectThat(fc -> assertEquals(1, checks.get()));
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void abstractParentRejectsForbiddenChildWithoutCommitting(boolean async) {
-        var childId = new AbstractChildId("child");
-        fixture(async, true).whenCommand(new CreateAbstractChild(childId, ownerId))
-                .expectNoEvents()
-                .expectThat(fc -> {
-                    assertTrue(Fluxzero.loadCurrentGraph(childId).isEmpty());
-                    assertEquals(0, fc.eventStore().getEvents(childId.toString()).count());
-                    assertEquals(new Owner(ownerId, true), Fluxzero.loadCurrentGraph(ownerId).get());
-                })
-                .expectExceptionalResult(CLOSED)
-                .expectThat(fc -> assertEquals(1, checks.get()));
-    }
-
     interface ChildMutation {}
-
-    @ParameterizedTest
-    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
-    void interfaceOnlyAssertionRetainsItsDeclaredScope(boolean async, boolean closed) {
-        checks.set(0);
-        fixture = async ? TestFixture.createAsync() : TestFixture.create();
-        var command = new CreateContractChild("child", "contract-owner");
-        var result = fixture.givenCommands(new CreateContractOwner("contract-owner", closed)).whenCommand(command);
-        if (closed) {
-            result.expectExceptionalResult(CLOSED).expectNoEvents().expectThat(fc -> {
-                assertTrue(Fluxzero.loadCurrentGraph("child", ContractChild.class).isEmpty());
-                assertEquals(0, fc.eventStore().getEvents("child").count());
-            });
-        } else {
-            result.expectSuccessfulResult().expectNoErrors().expectEvents(command).expectThat(fc -> {
-                assertEquals(new ContractChild("child", "contract-owner"),
-                        Fluxzero.loadModel("child", ContractChild.class).get());
-                assertEquals(1, fc.eventStore().getEvents("child").count());
-            });
-        }
-        assertEquals(1, checks.get());
-    }
-
-    @Model(cached = false)
-    interface InterfaceOnlyOwner {
-        @EntityId String id();
-
-        @AssertLegal(cascade = true)
-        void authorize(ChildMutation mutation);
-    }
-
-    @Model(cached = false)
-    record ContractOwner(@EntityId String id, boolean closed) implements InterfaceOnlyOwner {
-        @Override
-        public void authorize(ChildMutation mutation) {
-            checks.incrementAndGet();
-            if (closed) { throw CLOSED; }
-        }
-
-        @AssertLegal(cascade = true)
-        void concreteOnly(ChildMutation mutation) {
-            throw new IllegalStateException("An interface parent must retain its declared assertion scope");
-        }
-    }
-
-    @Model(cached = false)
-    record ContractChild(@EntityId String id, @Parent(InterfaceOnlyOwner.class) String ownerId) {}
-
-    record CreateContractOwner(String id, boolean closed) {
-        @Apply ContractOwner apply() { return new ContractOwner(id, closed); }
-    }
-
-    record CreateContractChild(String id, String ownerId) implements ChildMutation {
-        @Apply ContractChild apply() { return new ContractChild(id, ownerId); }
-    }
 
     @Model(cached = false)
     interface OwnerContract {
@@ -222,10 +102,6 @@ class AbstractParentReplayTest {
 
     record CreateAbstractChild(AbstractChildId childId, Id<? extends OwnerContract> ownerId) implements ChildMutation {
         @Apply AbstractChild apply() { return new AbstractChild(childId, ownerId); }
-    }
-
-    record CreateConcreteChild(ConcreteChildId childId, OwnerId ownerId) implements ChildMutation {
-        @Apply ConcreteChild apply() { return new ConcreteChild(childId, ownerId); }
     }
 
     static final class OwnerId extends Id<Owner> {

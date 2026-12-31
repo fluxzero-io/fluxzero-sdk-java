@@ -23,6 +23,7 @@ import io.fluxzero.sdk.modeling.Aggregate;
 import io.fluxzero.sdk.modeling.Entity;
 import io.fluxzero.sdk.modeling.EntityId;
 import io.fluxzero.sdk.modeling.EventPublication;
+import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.modeling.Id;
 import io.fluxzero.sdk.modeling.AssertLegal;
 import io.fluxzero.sdk.modeling.SearchSettings;
@@ -33,6 +34,8 @@ import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.HandleCommand;
+import io.fluxzero.sdk.tracking.handling.HandleQuery;
+import io.fluxzero.sdk.tracking.handling.HandleSchedule;
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.Data;
@@ -55,9 +58,11 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
@@ -390,21 +395,31 @@ class TestFixtureModelApiTest {
     }
 
     @Test
-    void legacyEntityLoadFallsBackToAnIndependentModel() {
+    void aModelHasNoEntity() {
         TestFixture.create()
                 .givenCommands(new CreateModel("model-1"))
-                .whenApplying(ignored -> Fluxzero.<FixtureModel>loadEntity("model-1").get())
-                .expectResult(new FixtureModel("model-1"));
-    }
-
-    @Test
-    void legacyTypedAggregateLoadAppliesToAnIndependentModel() {
-        FixtureModelId id = new FixtureModelId("model-1");
-
-        TestFixture.create()
-                .given(ignored -> Fluxzero.loadAggregate(id).apply(new StoredModelEvent("model-1")))
-                .whenApplying(ignored -> Fluxzero.<FixtureModel>loadModel(id).get())
-                .expectResult(new FixtureModel("model-1"));
+                .whenExecuting(ignored -> {
+                    for (Runnable load : List.<Runnable>of(
+                            () -> Fluxzero.loadEntity("model-1"), () -> Fluxzero.loadEntity("model-1", FixtureModel.class),
+                            () -> Fluxzero.loadEntityValue("model-1", FixtureModel.class),
+                            () -> Fluxzero.loadAggregate(new FixtureModelId("model-1")),
+                            () -> Fluxzero.loadAggregate("model-1", FixtureModel.class))) {
+                        assertTrue(assertThrows(UnsupportedOperationException.class, load::run).getMessage()
+                                           .contains("Load it as a Graph with Fluxzero.loadModel()"));
+                    }
+                    var revision = Fluxzero.get().modelRepository().load("model-1", FixtureModel.class);
+                    assertThrows(UnsupportedOperationException.class, () -> revision.assertAndApply(new CreateModel("model-1")));
+                    assertThrows(UnsupportedOperationException.class, revision::commit);
+                    assertTrue(Fluxzero.loadEntity("unknown").isEmpty());
+                }).expectSuccessfulResult().expectNoErrors();
+        Predicate<Throwable> refused = failure -> failure.getMessage().contains("Use FixtureModel or Graph<FixtureModel> instead");
+        TestFixture.create().whenCommand(new UpdateWithEntity("model-1")).expectExceptionalResult(refused);
+        for (Object handler : List.of(
+                new Object() { @HandleEvent void handle(CreateModel event, Entity<FixtureModel> model) {} },
+                new Object() { @HandleQuery String handle(CreateModel query, Entity<FixtureModel> model) { return ""; } },
+                new Object() { @HandleSchedule void handle(CreateModel schedule, Entity<FixtureModel> model) {} })) {
+            assertTrue(refused.test(assertThrows(IllegalStateException.class, () -> TestFixture.create(handler))));
+        }
     }
 
     @Test
@@ -674,9 +689,13 @@ class TestFixtureModelApiTest {
 
     private record ModelDeletionEventHandler(AtomicReference<FixtureModel> previous) {
         @HandleEvent
-        void handle(DeleteFixtureModel event, Entity<FixtureModel> model) {
+        void handle(DeleteFixtureModel event, Graph<FixtureModel> model) {
             previous.set(model.previous().get());
         }
+    }
+
+    private record UpdateWithEntity(String id) {
+        @Apply FixtureModel apply(Entity<FixtureModel> model) { return model.get(); }
     }
 
     private record OrdinaryEvent(String id) {
@@ -684,7 +703,7 @@ class TestFixtureModelApiTest {
 
     private record OrdinaryEventModelHandler(AtomicReference<FixtureModel> observed) {
         @HandleEvent
-        void handle(OrdinaryEvent event, Entity<FixtureModel> model) {
+        void handle(OrdinaryEvent event, Graph<FixtureModel> model) {
             observed.set(model.get());
         }
     }

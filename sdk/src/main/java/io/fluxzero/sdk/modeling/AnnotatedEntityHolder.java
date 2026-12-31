@@ -33,20 +33,24 @@ import java.lang.reflect.RecordComponent;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static io.fluxzero.common.ObjectUtils.call;
+import static io.fluxzero.common.ObjectUtils.capitalize;
 import static io.fluxzero.common.reflection.ReflectionUtils.copyFields;
 import static io.fluxzero.common.reflection.ReflectionUtils.getAnnotatedProperties;
 import static io.fluxzero.common.reflection.ReflectionUtils.getAnnotatedProperty;
@@ -87,7 +91,7 @@ import static java.beans.Introspector.decapitalize;
  */
 @Slf4j
 public class AnnotatedEntityHolder {
-    private static final Map<AccessibleObject, AnnotatedEntityHolder> cache = new ConcurrentHashMap<>();
+    private static final Map<Location, AnnotatedEntityHolder> cache = new ConcurrentHashMap<>();
     /**
      * Replay-local cache for wrapper reuse while event sourcing an aggregate.
      * <p>
@@ -97,12 +101,11 @@ public class AnnotatedEntityHolder {
      */
     private static final ThreadLocal<Map<AnnotatedEntityHolder, IdentityHashMap<Object, ImmutableEntity<?>>>>
             loadingEntityCache = ThreadLocal.withInitial(IdentityHashMap::new);
-    private static final ThreadLocal<Map<AnnotatedEntityHolder, IdentityHashMap<Object, Collection<String>>>>
-            loadingRouteValuesCache = ThreadLocal.withInitial(IdentityHashMap::new);
     private static final Pattern getterPattern = Pattern.compile("(get|is)([A-Z].*)");
 
     private final AccessibleObject location;
     private final BiFunction<Object, Object, Object> wither;
+    private final BiFunction<Object, Object, Object> modelWither;
     private final Class<?> holderType;
     private final boolean collectionHolder;
     private final boolean mapHolder;
@@ -133,8 +136,12 @@ public class AnnotatedEntityHolder {
      */
     public static AnnotatedEntityHolder getEntityHolder(Class<?> ownerType, AccessibleObject location,
                                                         EntityHelper entityHelper, Serializer serializer) {
-        return cache.computeIfAbsent(location,
-                                     l -> new AnnotatedEntityHolder(ownerType, l, entityHelper, serializer));
+        return cache.computeIfAbsent(new Location(ownerType, location), ignored ->
+                new AnnotatedEntityHolder(ownerType, location, entityHelper, serializer));
+    }
+
+    /** Types that inherit a member from the same class each have their own way to update it. */
+    private record Location(Class<?> ownerType, AccessibleObject member) {
     }
 
     /**
@@ -166,35 +173,6 @@ public class AnnotatedEntityHolder {
         loadingEntityCache.get().clear();
     }
 
-    /**
-     * Copies the current thread's loading-route-value cache and its identity-keyed inner maps for later
-     * restoration.
-     */
-    public static Map<?, ?> snapshotLoadingRouteValuesCache() {
-        Map<AnnotatedEntityHolder, IdentityHashMap<Object, Collection<String>>> snapshot = new IdentityHashMap<>();
-        loadingRouteValuesCache.get().forEach((holder, routes) -> snapshot.put(holder, new IdentityHashMap<>(routes)));
-        return snapshot;
-    }
-
-    /**
-     * Replaces the current thread's loading-route-value cache from a snapshot obtained through {@link
-     * #snapshotLoadingRouteValuesCache()}.
-     */
-    @SuppressWarnings("unchecked")
-    public static void restoreLoadingRouteValuesCache(Map<?, ?> snapshot) {
-        Map<AnnotatedEntityHolder, IdentityHashMap<Object, Collection<String>>> target = loadingRouteValuesCache.get();
-        target.clear();
-        ((Map<AnnotatedEntityHolder, IdentityHashMap<Object, Collection<String>>>) snapshot)
-                .forEach((holder, routes) -> target.put(holder, new IdentityHashMap<>(routes)));
-    }
-
-    /**
-     * Clears the current thread's loading-route-value cache.
-     */
-    public static void clearLoadingRouteValuesCache() {
-        loadingRouteValuesCache.get().clear();
-    }
-
     private AnnotatedEntityHolder(Class<?> ownerType, AccessibleObject location,
                                   EntityHelper entityHelper, Serializer serializer) {
         this.entityHelper = entityHelper;
@@ -218,50 +196,115 @@ public class AnnotatedEntityHolder {
                             return new Id(null, null);
                         }) :
                 v -> new Id(readProperty(pathToId, v).orElse(null), pathToId);
-        this.wither = computeWither(ownerType, location, serializer, member);
+        this.wither = computeWither(ownerType, location, serializer, member, false);
+        this.modelWither = computeWither(ownerType, location, serializer, member, true);
     }
 
-    private static BiFunction<Object, Object, Object> computeWither(
-            Class<?> ownerType, AccessibleObject location, Serializer serializer, Member member) {
-        String propertyName = decapitalize(Optional.of(getName(location)).map(name -> Optional.of(
+    /**
+     * Refuses a Model, or an owner inside it, with a member that can only be replaced with a setter. A Model is
+     * immutable: its member is replaced in a copy, while a setter would change a value that can be cached.
+     */
+    static void requireWithers(Class<?> ownerType) {
+        for (AccessibleObject location : getAnnotatedProperties(ownerType, Member.class)) {
+            Member member = ReflectionUtils.getAnnotation(location, Member.class).orElseThrow();
+            onlySetter(ownerType, location, member).ifPresent(setter -> { throw changesModel(location, setter); });
+        }
+    }
+
+    private static Optional<Method> onlySetter(Class<?> ownerType, AccessibleObject location, Member member) {
+        String propertyName = propertyName(location);
+        List<Method> methods = updateMethods(ownerType, location, member)
+                .filter(method -> ReflectionUtils.getAnnotation(method, AssertLegal.class).isEmpty()).toList();
+        return methods.stream().anyMatch(method -> !isVoid(method))
+               || computeRecordWither(ownerType, propertyName).isPresent()
+               || computeCopyMethodWither(ownerType, propertyName, true).isPresent() ? Optional.empty()
+                : methods.stream().filter(method -> !member.wither().isBlank() || isSetter(ownerType, method, propertyName))
+                        .findFirst();
+    }
+
+    /** If the member has its own field, another method with this parameter only looks like a setter. */
+    private static boolean isSetter(Class<?> ownerType, Method method, String propertyName) {
+        String name = sourceName(method);
+        return ReflectionUtils.getField(ownerType, propertyName)
+                .filter(field -> field.getType().equals(method.getParameterTypes()[0]))
+                .map(field -> !Modifier.isFinal(field.getModifiers())
+                              && (name.equals("set" + capitalize(propertyName)) || name.equals(propertyName)))
+                .orElse(name.startsWith("set") || name.equals(propertyName));
+    }
+
+    private static IllegalStateException changesModel(AccessibleObject location, Method method) {
+        return new IllegalStateException(
+                ("@Member %s can only be updated with %s, which changes its own object. A Model must be immutable: use a "
+                 + "record, or a Kotlin data class with its properties in the constructor, or add a method that returns "
+                 + "a changed copy, such as with%s(...).")
+                        .formatted(location, method, capitalize(propertyName(location))));
+    }
+
+    private static boolean isVoid(Method method) { return method.getReturnType().equals(void.class); }
+
+    private static String propertyName(AccessibleObject location) {
+        return decapitalize(Optional.of(getName(location)).map(name -> Optional.of(
                         getterPattern.matcher(name)).map(matcher -> matcher.matches() ? matcher.group(2) : name)
                 .orElse(name)).orElseThrow());
+    }
+
+    private static Stream<Method> updateMethods(Class<?> ownerType, AccessibleObject location, Member member) {
+        String propertyName = propertyName(location);
         Class<?>[] witherParams = new Class<?>[]{ReflectionUtils.getPropertyType(location)};
-        Stream<Method> witherCandidates = ReflectionUtils.getAllMethods(ownerType).stream().filter(
-                m -> m.getReturnType().isAssignableFrom(ownerType) || m.getReturnType().equals(void.class));
-        witherCandidates = member.wither().isBlank() ?
-                witherCandidates.filter(m -> Arrays.equals(witherParams, m.getParameterTypes())
-                                             && m.getName().toLowerCase().contains(propertyName.toLowerCase())) :
-                witherCandidates.filter(m -> Objects.equals(member.wither(), m.getName()));
-        Optional<BiFunction<Object, Object, Object>> wither =
-                witherCandidates.findFirst()
-                        .map(ReflectionUtils::ensureAccessible)
-                        .map(m -> (o, h) -> call(() -> m.invoke(o, h)));
-        return wither
+        Stream<Method> candidates = ReflectionUtils.getAllMethods(ownerType).stream().filter(
+                m -> m.getReturnType().isAssignableFrom(ownerType) || isVoid(m));
+        return member.wither().isBlank() ?
+                candidates.filter(m -> Arrays.equals(witherParams, m.getParameterTypes())
+                                       && m.getName().toLowerCase().contains(propertyName.toLowerCase())) :
+                candidates.filter(m -> Objects.equals(member.wither(), m.getName()));
+    }
+
+    /**
+     * Returns how the owner gets another value for this member. Because a Model is immutable, that is a changed copy.
+     */
+    private static BiFunction<Object, Object, Object> computeWither(
+            Class<?> ownerType, AccessibleObject location, Serializer serializer, Member member, boolean ofModel) {
+        Optional<Method> setter = ofModel ? onlySetter(ownerType, location, member) : Optional.empty();
+        if (setter.isPresent()) {
+            // Only the value tells the type of an owner that is declared as an interface or open class.
+            return (o, h) -> { throw changesModel(location, setter.get()); };
+        }
+        String propertyName = propertyName(location);
+        Optional<Field> field = ReflectionUtils.getField(ownerType, propertyName);
+        return updateMethods(ownerType, location, member)
+                .filter(m -> !ofModel || !isVoid(m))
+                // In a Model a method that is not named like a setter is most likely to return a copy.
+                .min(Comparator.comparing(m -> ofModel && m.getName().startsWith("set")))
+                .map(ReflectionUtils::ensureAccessible)
+                .<BiFunction<Object, Object, Object>>map(m -> ofModel ? modelWither(ownerType, location, m)
+                        : (o, h) -> call(() -> m.invoke(o, h)))
                 .or(() -> computeRecordWither(ownerType, propertyName))
-                .or(() -> computeCopyMethodWither(ownerType, propertyName))
+                .or(() -> computeCopyMethodWither(ownerType, propertyName, ofModel))
                 .orElseGet(() -> {
                     AtomicBoolean warningIssued = new AtomicBoolean();
-                    MemberInvoker field = ReflectionUtils.getField(ownerType, propertyName)
-                            .map(DefaultMemberInvoker::asInvoker).orElse(null);
+                    MemberInvoker invoker = field.map(DefaultMemberInvoker::asInvoker).orElse(null);
                     Function<Object, Object> ownerCloner = computeOwnerCloner(ownerType, serializer);
                     return (o, h) -> {
-                        if (warningIssued.get()) {
+                        // Events that were stored before stay readable.
+                        boolean refuse = ofModel && !Entity.isLoading();
+                        if (warningIssued.get() && !refuse) {
                             return o;
                         }
-                        if (field == null) {
+                        if (invoker == null) {
+                            if (refuse) { throw notUpdatable(location, ownerType, propertyName, null); }
                             if (warningIssued.compareAndSet(false, true)) {
                                 log.warn("No update function found for @Member {}. {}",
-                                         location, updateFunctionAdvice(ownerType, propertyName));
+                                         location, updateFunctionAdvice(ownerType, propertyName, ofModel));
                             }
                         } else {
                             try {
                                 o = ownerCloner.apply(o);
-                                field.invoke(o, h);
+                                invoker.invoke(o, h);
                             } catch (Exception e) {
+                                if (refuse) { throw notUpdatable(location, ownerType, propertyName, e); }
                                 if (warningIssued.compareAndSet(false, true)) {
                                     log.warn("Not able to update @Member {}. {}", location,
-                                             updateFunctionAdvice(ownerType, propertyName), e);
+                                             updateFunctionAdvice(ownerType, propertyName, ofModel), e);
                                 }
                             }
                         }
@@ -270,8 +313,37 @@ public class AnnotatedEntityHolder {
                 });
     }
 
-    private static Optional<BiFunction<Object, Object, Object>> computeCopyMethodWither(Class<?> ownerType,
-                                                                                        String propertyName) {
+    /**
+     * Invokes a method that must return a changed copy of a Model or one of its members. If it changes its own object
+     * instead, the update is refused and the object gets its previous values back.
+     */
+    private static BiFunction<Object, Object, Object> modelWither(
+            Class<?> ownerType, AccessibleObject location, Method method) {
+        List<Field> changeable = ReflectionUtils.getTypeMetadata(ownerType).fields().stream()
+                .filter(field -> !Modifier.isStatic(field.getModifiers()) && !Modifier.isFinal(field.getModifiers()))
+                .map(ReflectionUtils::ensureAccessible).toList();
+        int member = changeable.stream().map(Field::getName).toList().indexOf(propertyName(location));
+        return (owner, holder) -> {
+            boolean changes = !Objects.equals(getValue(location, owner), holder);
+            Object[] values = changeable.stream().map(field -> getValue(field, owner)).toArray();
+            Object result = null;
+            try {
+                result = call(() -> method.invoke(owner, holder));
+            } finally {
+                if (member >= 0 && getValue(changeable.get(member), owner) != values[member]
+                    || changes && result == owner && Objects.equals(getValue(location, owner), holder)) {
+                    for (int i = 0; i < values.length; i++) {
+                        ReflectionUtils.setField(changeable.get(i), owner, values[i]);
+                    }
+                    throw changesModel(location, method);
+                }
+            }
+            return result;
+        };
+    }
+
+    private static Optional<BiFunction<Object, Object, Object>> computeCopyMethodWither(
+            Class<?> ownerType, String propertyName, boolean ofModel) {
         List<Field> fields = Arrays.stream(ownerType.getDeclaredFields())
                 .filter(field -> !Modifier.isStatic(field.getModifiers()))
                 .filter(field -> !field.isSynthetic())
@@ -288,24 +360,26 @@ public class AnnotatedEntityHolder {
             return Optional.empty();
         }
         int updateIndex = memberIndex;
-        return ReflectionUtils.getAllMethods(ownerType).stream()
-                .filter(method -> "copy".equals(method.getName()))
+        return Stream.concat(ReflectionUtils.getAllMethods(ownerType).stream(),
+                             ofModel ? Arrays.stream(ownerType.getDeclaredMethods()) : Stream.empty())
+                .filter(method -> !method.isSynthetic()
+                                  && "copy".equals(ofModel ? sourceName(method) : method.getName()))
                 .filter(method -> ownerType.isAssignableFrom(method.getReturnType()))
-                .filter(method -> matchesCopyParameters(method, fields))
+                .filter(method -> method.getParameterCount() > updateIndex && matchesCopyParameters(method, fields, ofModel))
                 .findFirst()
                 .map(ReflectionUtils::ensureAccessible)
                 .map(method -> (owner, holder) -> call(() -> {
-                    Object[] args = new Object[fields.size()];
-                    for (int i = 0; i < fields.size(); i++) {
+                    Object[] args = new Object[method.getParameterCount()];
+                    for (int i = 0; i < args.length; i++) {
                         args[i] = i == updateIndex ? holder : fields.get(i).get(owner);
                     }
                     return method.invoke(owner, args);
                 }));
     }
 
-    private static boolean matchesCopyParameters(Method method, List<Field> fields) {
+    private static boolean matchesCopyParameters(Method method, List<Field> fields, boolean ofModel) {
         Class<?>[] parameterTypes = method.getParameterTypes();
-        if (parameterTypes.length != fields.size()) {
+        if (parameterTypes.length != fields.size() && !(ofModel && copiesDataClass(method, fields))) {
             return false;
         }
         for (int i = 0; i < parameterTypes.length; i++) {
@@ -320,6 +394,23 @@ public class AnnotatedEntityHolder {
             }
         }
         return true;
+    }
+
+    /**
+     * Whether this is the generated {@code copy} of a Kotlin data class with only {@code by lazy} properties in its body.
+     * Those follow from the properties in the constructor, which are the only ones that are copied.
+     */
+    private static boolean copiesDataClass(Method method, List<Field> fields) {
+        int copied = method.getParameterCount();
+        Set<String> methods = Arrays.stream(method.getDeclaringClass().getDeclaredMethods())
+                .map(AnnotatedEntityHolder::sourceName).collect(Collectors.toSet());
+        return copied < fields.size() && methods.contains("component" + copied) && !methods.contains("component" + (copied + 1))
+               && fields.stream().skip(copied).allMatch(field -> field.getType().getName().equals("kotlin.Lazy"));
+    }
+
+    /** Kotlin extends the name of a method that is internal, or that has the value of an inline class as parameter. */
+    private static String sourceName(Method method) {
+        return method.getName().split("[-$]", 2)[0];
     }
 
     private static Optional<BiFunction<Object, Object, Object>> computeRecordWither(Class<?> ownerType,
@@ -364,13 +455,19 @@ public class AnnotatedEntityHolder {
     }
 
 
-    private static String updateFunctionAdvice(Class<?> ownerType, String propertyName) {
+    private static IllegalStateException notUpdatable(
+            AccessibleObject location, Class<?> ownerType, String propertyName, Exception cause) {
+        return new IllegalStateException("Not able to update @Member %s of %s. %s".formatted(
+                location, ownerType.getSimpleName(), updateFunctionAdvice(ownerType, propertyName, true)), cause);
+    }
+
+    private static String updateFunctionAdvice(Class<?> ownerType, String propertyName, boolean ofModel) {
         if (ownerType.isRecord()) {
             return "Record component '%s' could not be updated through the canonical constructor. Add an explicit wither such as with%s(...) or @Member(wither = \"...\")."
                     .formatted(propertyName,
-                               Character.toUpperCase(propertyName.charAt(0)) + propertyName.substring(1));
+                               capitalize(propertyName));
         }
-        return "Please add a wither or setter method.";
+        return ofModel ? "Please add a wither method." : "Please add a wither or setter method.";
     }
 
     /**
@@ -393,8 +490,9 @@ public class AnnotatedEntityHolder {
         if (collectionHolder) {
             Collection<?> collection = (Collection<?>) holderValue;
             List<ImmutableEntity<?>> result = new ArrayList<>(collection.size() + 1);
+            LoadedEntities loaded = loadedEntities(parent);
             for (Object value : collection) {
-                ImmutableEntity<?> entity = createEntity(value, idProvider, parent);
+                ImmutableEntity<?> entity = createEntity(value, idProvider, parent, loaded);
                 if (entity != null) {
                     result.add(entity);
                 }
@@ -407,7 +505,7 @@ public class AnnotatedEntityHolder {
             List<ImmutableEntity<?>> result = new ArrayList<>(map.size() + 1);
             for (Map.Entry<?, ?> entry : map.entrySet()) {
                 ImmutableEntity<?> entity = createEntity(
-                        entry.getValue(), v -> new Id(entry.getKey(), idProvider.apply(v).property()), parent);
+                        entry.getValue(), v -> new Id(entry.getKey(), idProvider.apply(v).property()), parent, loadedEntities(parent));
                 if (entity != null) {
                     result.add(entity);
                 }
@@ -415,7 +513,7 @@ public class AnnotatedEntityHolder {
             result.add(emptyEntity);
             return result;
         }
-        ImmutableEntity<?> entity = createEntity(holderValue, idProvider, parent);
+        ImmutableEntity<?> entity = createEntity(holderValue, idProvider, parent, loadedEntities(parent));
         return entity == null ? List.of(emptyEntity) : List.of(entity, emptyEntity);
     }
 
@@ -432,8 +530,9 @@ public class AnnotatedEntityHolder {
             return null;
         }
         if (collectionHolder) {
+            LoadedEntities loaded = loadedEntities(parent);
             for (Object value : (Collection<?>) holderValue) {
-                ImmutableEntity<?> entity = getEntityByRoute(value, idProvider, parent, routeValue);
+                ImmutableEntity<?> entity = getEntityByRoute(value, idProvider, parent, routeValue, loaded);
                 if (entity != null) {
                     return entity;
                 }
@@ -443,24 +542,29 @@ public class AnnotatedEntityHolder {
         if (mapHolder) {
             for (Map.Entry<?, ?> entry : ((Map<?, ?>) holderValue).entrySet()) {
                 ImmutableEntity<?> entity = getEntityByRoute(
-                        entry.getValue(), v -> new Id(entry.getKey(), idProvider.apply(v).property()), parent, routeValue);
+                        entry.getValue(), v -> new Id(entry.getKey(), idProvider.apply(v).property()), parent, routeValue, loadedEntities(parent));
                 if (entity != null) {
                     return entity;
                 }
             }
             return null;
         }
-        return getEntityByRoute(holderValue, idProvider, parent, routeValue);
+        return getEntityByRoute(holderValue, idProvider, parent, routeValue, loadedEntities(parent));
     }
 
     private ImmutableEntity<?> getEntityByRoute(Object member, Function<Object, Id> idProvider,
-                                                Entity<?> parent, String routeValue) {
+                                                Entity<?> parent, String routeValue,
+                                                LoadedEntities loaded) {
         if (member == null) {
             return null;
         }
+        if (loaded != null) {
+            ImmutableEntity<?> entity = createEntity(member, idProvider, parent, loaded);
+            return entity.matchesCurrentRoute(routeValue) ? entity : null;
+        }
         for (String candidate : routeValues(member, idProvider)) {
             if (routeValue.equals(candidate)) {
-                return createEntity(member, idProvider, parent);
+                return createNewEntity(member, idProvider, parent);
             }
         }
         return null;
@@ -470,21 +574,6 @@ public class AnnotatedEntityHolder {
         if (member == null) {
             return List.of();
         }
-        if (Entity.isLoading() && !mapHolder) {
-            IdentityHashMap<Object, Collection<String>> cache = loadingRouteValuesCache.get()
-                    .computeIfAbsent(this, ignored -> new IdentityHashMap<>());
-            Collection<String> cached = cache.get(member);
-            if (cached != null) {
-                return cached;
-            }
-            Collection<String> computed = computeRouteValues(member, idProvider);
-            cache.put(member, computed);
-            return computed;
-        }
-        return computeRouteValues(member, idProvider);
-    }
-
-    private Collection<String> computeRouteValues(Object member, Function<Object, Id> idProvider) {
         List<String> results = new ArrayList<>(4);
         Id id = idProvider.apply(member);
         if (id.value() != null) {
@@ -516,24 +605,56 @@ public class AnnotatedEntityHolder {
         }
     }
 
-    @SuppressWarnings({"unchecked"})
-    private ImmutableEntity<?> createEntity(Object member, Function<Object, Id> idProvider,
-                                            Entity<?> parent) {
+    private ImmutableEntity<?> createEntity(Object member, Function<Object, Id> idProvider, Entity<?> parent,
+                                            LoadedEntities loaded) {
         if (member == null) {
             return null;
         }
-        if (Entity.isLoading()) {
-            IdentityHashMap<Object, ImmutableEntity<?>> cache = loadingEntityCache.get()
-                    .computeIfAbsent(this, ignored -> new IdentityHashMap<>());
-            ImmutableEntity<?> cached = cache.get(member);
-            if (cached != null) {
-                return cached.replayParent(parent);
-            }
-            ImmutableEntity<?> created = createNewEntity(member, idProvider, parent);
-            cache.put(member, created);
-            return created;
+        ImmutableEntity<?> known = loaded == null ? null : loaded.find(member, idProvider);
+        if (known != null) {
+            return known;
         }
-        return createNewEntity(member, idProvider, parent);
+        ImmutableEntity<?> created = createNewEntity(member, idProvider, parent);
+        if (loaded != null) { loaded.entities.put(member, created); }
+        return created;
+    }
+
+    /** Returns the entities of members to use again while loading, or {@code null} if this is not loading. */
+    private LoadedEntities loadedEntities(Entity<?> owner) {
+        return Entity.isLoading() ? new LoadedEntities(
+                loadingEntityCache.get().computeIfAbsent(this, ignored -> new IdentityHashMap<>()), owner) : null;
+    }
+
+    /** The entities that were made for the members of an owner, until the value of the member changes. */
+    private final class LoadedEntities {
+        private final IdentityHashMap<Object, ImmutableEntity<?>> entities;
+        private final Entity<?> owner;
+        private Entity<?> previous;
+
+        private LoadedEntities(IdentityHashMap<Object, ImmutableEntity<?>> entities, Entity<?> owner) {
+            this.entities = entities;
+            this.owner = owner;
+            this.previous = owner;
+        }
+
+        /** Different owners, or keys of a map, can have the same object as a member. */
+        private ImmutableEntity<?> find(Object member, Function<Object, Id> idProvider) {
+            ImmutableEntity<?> result = entities.get(member);
+            if (result == null || mapHolder && !Objects.equals(result.id(), idProvider.apply(member).value())) {
+                return null;
+            }
+            if (result.parent() != previous) {
+                if (!isSame(result.parent(), owner)) { return null; }
+                previous = result.parent();
+            }
+            return result.replayParent(owner);
+        }
+
+        /** Whether these are versions of one entity. */
+        private static boolean isSame(Entity<?> first, Entity<?> second) {
+            return first == second || first != null && second != null && Objects.equals(first.id(), second.id())
+                                      && first.type() == second.type() && isSame(first.parent(), second.parent());
+        }
     }
 
     @SuppressWarnings({"unchecked"})
@@ -643,7 +764,8 @@ public class AnnotatedEntityHolder {
         } else {
             holder = updateList.getLast().after().get();
         }
-        Object result = wither.apply(owner, holder);
+        Object result = (updateList.getLast().before().root() instanceof ModelRoot<?> ? modelWither : wither)
+                .apply(owner, holder);
         return result == null ? owner : result;
     }
 

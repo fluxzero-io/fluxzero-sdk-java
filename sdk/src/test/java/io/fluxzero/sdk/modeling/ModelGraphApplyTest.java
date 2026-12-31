@@ -25,7 +25,6 @@ import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.test.TestFixture;
-import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import lombok.With;
 import org.junit.jupiter.api.AfterEach;
@@ -76,106 +75,6 @@ class ModelGraphApplyTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void deletesAllReturnedGraphsWithOneEvent(boolean async) {
-        RemoveShipments command = new RemoveShipments(order);
-        shipped(async).whenCommand(command)
-                .expectSuccessfulResult().expectNoErrors().expectOnlyEvents(command)
-                .expectThat(fc -> {
-                    fc.cache().clear();
-                    assertNull(Fluxzero.loadModel(a).get());
-                    assertNull(Fluxzero.loadModel(b).get());
-                    assertEquals(new Order(order, 0), Fluxzero.loadModel(order).get());
-                    assertTrue(Fluxzero.loadGraph(order).children(Shipment.class).isEmpty());
-                    for (ShipmentId id : List.of(a, b)) {
-                        var events = fc.eventStore().getEvents(id.toString()).toList();
-                        assertEquals(2, events.size());
-                        assertEquals(command, events.getLast().getPayload());
-                    }
-                    assertEquals(1, Stream.of(a, b).map(id -> fc.eventStore().getEvents(id.toString()).toList()
-                            .getLast().getMessageId()).distinct().count());
-                    assertEquals(1, fc.eventStore().getEvents(order.toString()).count());
-                });
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void emptyResultChangesNothing(boolean async) {
-        TestFixture fixture = async ? TestFixture.createAsync() : TestFixture.create();
-        fixtures.add(fixture);
-        fixture.givenCommands(new CreateOrder(order)).whenCommand(new RemoveShipments(order))
-                .expectSuccessfulResult().expectNoErrors().expectNoEvents();
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void appliesOnlyGraphsThatWereChanged(boolean async) {
-        ChangeSome command = new ChangeSome(order, a, b);
-        shipped(async).givenCommands(new CreateShipment(c, order)).whenCommand(command)
-                .expectSuccessfulResult().expectNoErrors().expectOnlyEvents(command)
-                .expectThat(fc -> {
-                    fc.cache().clear();
-                    assertNull(Fluxzero.loadModel(a).get());
-                    assertEquals(new Shipment(b, order, 2), Fluxzero.loadModel(b).get());
-                    assertEquals(new Shipment(c, order, 1), Fluxzero.loadModel(c).get());
-                    assertEquals(1, fc.eventStore().getEvents(c.toString()).count());
-                });
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void unchangedGraphsPublishNothing(boolean async) {
-        shipped(async).whenCommand(new ReturnUnchanged(order))
-                .expectSuccessfulResult().expectNoErrors().expectNoEvents();
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void acceptsOneGraph(boolean async) {
-        shipped(async).whenCommand(new RemoveOne(a))
-                .expectSuccessfulResult().expectNoErrors().expectOnlyEvents(new RemoveOne(a))
-                .expectThat(fc -> {
-                    fc.cache().clear();
-                    assertNull(Fluxzero.loadModel(a).get());
-                    assertEquals(new Shipment(b, order, 1), Fluxzero.loadModel(b).get());
-                })
-                .andThen().whenCommand(new RemoveFirst(order))
-                .expectSuccessfulResult().expectNoErrors().expectOnlyEvents(new RemoveFirst(order))
-                .expectThat(fc -> {
-                    fc.cache().clear();
-                    assertNull(Fluxzero.loadModel(b).get());
-                });
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void createsThroughAnEmptyGraph(boolean async) {
-        shipped(async).whenCommand(new Upsert(c, order))
-                .expectSuccessfulResult().expectNoErrors().expectOnlyEvents(new Upsert(c, order))
-                .andThen().whenCommand(new Upsert(c, order))
-                .expectSuccessfulResult().expectNoErrors()
-                .expectThat(fc -> {
-                    fc.cache().clear();
-                    assertEquals(new Shipment(c, order, 6), Fluxzero.loadModel(c).get());
-                });
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void mixesModelsAndGraphs(boolean async) {
-        ReplaceShipments command = new ReplaceShipments(order, c);
-        shipped(async).whenCommand(command)
-                .expectSuccessfulResult().expectNoErrors().expectOnlyEvents(command)
-                .expectThat(fc -> {
-                    fc.cache().clear();
-                    assertNull(Fluxzero.loadModel(a).get());
-                    assertNull(Fluxzero.loadModel(b).get());
-                    assertEquals(new Shipment(c, order, 1), Fluxzero.loadModel(c).get());
-                    assertEquals(new Order(order, 1), Fluxzero.loadModel(order).get());
-                });
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
     void sharedChangeOfDerivedGraphsAppliesOnce(boolean async) {
         CloseOrder command = new CloseOrder(order);
         shipped(async).whenCommand(command)
@@ -188,98 +87,59 @@ class ModelGraphApplyTest {
                 });
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void deletingAReturnedGraphCascades(boolean async) {
-        LabelId label = new LabelId("l");
-        shipped(async).givenCommands(new CreateLabel(label, a)).whenCommand(new RemoveShipments(order))
-                .expectSuccessfulResult().expectNoErrors()
-                .expectThat(fc -> {
-                    fc.cache().clear();
-                    assertNull(Fluxzero.loadModel(label).get());
-                })
-                .andThen().givenCommands(new CreateShipment(c, order)).whenCommand(new RemoveOrderAndShipments(order))
-                .expectSuccessfulResult().expectNoErrors()
-                .expectThat(fc -> {
-                    fc.cache().clear();
-                    assertNull(Fluxzero.loadModel(order).get());
-                    assertNull(Fluxzero.loadModel(c).get());
-                });
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void laterSubstepsSeeEarlierGraphChanges(boolean async) {
-        shipped(async).whenCommand(new Twice(order))
-                .expectSuccessfulResult().expectNoErrors()
-                .expectThat(fc -> {
-                    assertEquals(new Shipment(a, order, 3), Fluxzero.loadModel(a).get());
-                    fc.cache().clear();
-                    assertEquals(new Shipment(a, order, 3), Fluxzero.loadModel(a).get());
-                })
-                .andThen().whenCommand(new IncrementThenRemove(order))
-                .expectSuccessfulResult().expectNoErrors()
-                .expectThat(fc -> {
-                    fc.cache().clear();
-                    assertNull(Fluxzero.loadModel(a).get());
-                    assertNull(Fluxzero.loadModel(b).get());
-                });
-    }
-
     @Test
-    void coldReaderRebuildsTheSameStateAfterLaterChanges() {
-        LocalClient client = LocalClient.newInstance(null);
-        AtomicReference<Long> removed = new AtomicReference<>();
-        try (Fluxzero writer = app(client)) {
-            commit(writer, new CreateOrder(order), new CreateShipment(a, order), new CreateShipment(b, order),
-                   new IncrementShipments(order), new CreateShipment(c, order), new SetVersion(b, 10));
-            commit(writer, new RemoveSome(order, List.of(a, b)));
-            removed.set(writer.apply(fc -> Fluxzero.loadGraph(b).revisionStateIndex()));
-            // Children that arrive, change or return later must not alter the replayed decision.
-            commit(writer, new CreateShipment(new ShipmentId("d"), order), new SetVersion(c, 20),
-                   new CreateShipment(b, order), new IncrementShipments(order));
+    void changesOfOneModelKeepTheirOrder() {
+        TestFixture.create().givenCommands(new Count("counter", 1)).whenCommand(new CountInTurns("counter"))
+                .expectSuccessfulResult()
+                .expectThat(fc -> {
+                    assertEquals(1234, Fluxzero.loadModel("counter", Counter.class).get().value());
+                    fc.cache().clear();
+                    assertEquals(1234, Fluxzero.loadModel("counter", Counter.class).get().value());
+                });
+    }
+
+    /** Later parts of the commit build on the change that the equal one follows, and see each revision once. */
+    @Test
+    void aGraphChangeWithoutEffectKeepsTheEarlierChange() {
+        seen.clear();
+        TestFixture.create().givenCommands(new Count("counter", 1)).whenCommand(new CountOnce("counter"))
+                .expectSuccessfulResult()
+                .expectThat(fc -> {
+                    assertEquals(List.of(1234, 123, 12, 1), seen);
+                    assertEquals(12345, Fluxzero.loadModel("counter", Counter.class).get().value());
+                    fc.cache().clear();
+                    assertEquals(12345, Fluxzero.loadModel("counter", Counter.class).get().value());
+                });
+    }
+
+    private static final List<Integer> seen = new ArrayList<>();
+
+    record CountOnce(String counterId) {
+        @InterceptApply List<Object> count(Graph<Counter> counter) {
+            return List.of(new Count(counterId, 2), counter.update(c -> c), counter.update(c -> c.next(3)), counter.update(c -> c),
+                           new Count(counterId, 4), new CountSeen(counterId));
         }
-        try (Fluxzero reader = app(client)) {
-            reader.apply(fc -> {
-                assertNull(Fluxzero.loadModel(a).get());
-                assertEquals(new Shipment(b, order, 2), Fluxzero.loadModel(b).get());
-                assertEquals(new Shipment(c, order, 21), Fluxzero.loadModel(c).get());
-                assertEquals(new Shipment(new ShipmentId("d"), order, 2),
-                             Fluxzero.loadModel(new ShipmentId("d")).get());
-                Graph<Shipment> deleted = Fluxzero.loadGraph(a);
-                assertTrue(deleted.isEmpty());
-                assertEquals(new Shipment(a, order, 2), deleted.previous().get());
-                Graph<Shipment> revision = Fluxzero.loadGraph(b);
-                while (revision.revisionStateIndex() > removed.get()) { revision = revision.previous(); }
-                assertTrue(revision == null || revision.isEmpty());
-                return null;
-            });
+    }
+    record CountSeen(String counterId) {
+        @AssertLegal void check(Graph<Counter> counter) {
+            for (Graph<Counter> revision = counter; revision != null && revision.isPresent(); revision = revision.previous()) {
+                seen.add(revision.get().value());
+            }
+        }
+        @Apply Counter apply(Counter counter) { return counter.next(5); }
+    }
+
+    @Model(searchable = false) record Counter(@EntityId String counterId, int value) {
+        Counter next(int digit) { return new Counter(counterId, value * 10 + digit); }
+    }
+    record CountInTurns(String counterId) {
+        @InterceptApply List<Object> count(Graph<Counter> counter) {
+            return List.of(counter.update(c -> c.next(2)), new Count(counterId, 3), counter.update(c -> c.next(4)));
         }
     }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void rulesOfTheDeletedModelApply(boolean async) {
-        shipped(async).givenCommands(new SetVersion(b, 99)).whenCommand(new RemoveShipments(order))
-                .expectExceptionalResult(IllegalCommandException.class).expectNoEvents()
-                .expectThat(fc -> assertEquals(new Shipment(a, order, 1), Fluxzero.loadModel(a).get()));
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void cascadingRulesOfAncestorsApply(boolean async) {
-        shipped(async).givenCommands(new Lock(order)).whenCommand(new RemoveShipments(order))
-                .expectExceptionalResult(IllegalCommandException.class).expectNoEvents()
-                .expectThat(fc -> assertEquals(new Shipment(a, order, 1), Fluxzero.loadModel(a).get()));
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void afterHandlerRulesSeeTheDeletions(boolean async) {
-        shipped(async).whenCommand(new RemoveChecked(order, 1))
-                .expectExceptionalResult(IllegalCommandException.class).expectNoEvents()
-                .andThen().whenCommand(new RemoveChecked(order, 0))
-                .expectSuccessfulResult().expectNoErrors().expectOnlyEvents(new RemoveChecked(order, 0));
+    record Count(String counterId, int digit) {
+        @Apply Counter create() { return new Counter(counterId, digit); }
+        @Apply Counter apply(Counter counter) { return counter.next(digit); }
     }
 
     @ParameterizedTest
@@ -343,23 +203,6 @@ class ModelGraphApplyTest {
         refuse(async, new ReturnTwice(order), "is written by both");
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void refusesToChangeAnotherModelFromAModelApply(boolean async) {
-        TestFixture fixture = async ? TestFixture.createAsync(Order.class) : TestFixture.create(Order.class);
-        fixtures.add(fixture);
-        fixture.givenCommands(new CreateOrder(order), new CreateShipment(a, order))
-                .whenCommand(new RemoveFromOrder(order))
-                .expectExceptionalResult(message("declare the @Apply on the update")).expectNoEvents();
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void anUnsupportedResultNextToAnotherApplyIsIgnored(boolean async) {
-        shipped(async).whenCommand(new UpdateAndReturnOptional(a, 5))
-                .expectNoErrors().expectThat(fc -> assertEquals(5, Fluxzero.loadModel(a).get().version()));
-    }
-
     @Test
     void aMemberOfAJavaTypeIsUpdatedNextToAnInjectedModel() {
         LocalClient client = LocalClient.newInstance(null);
@@ -369,16 +212,6 @@ class ModelGraphApplyTest {
         }
         try (Fluxzero reader = app(client)) {
             reader.apply(fc -> { assertEquals("changed", Fluxzero.loadModel(id).get().text()); return null; });
-        }
-    }
-
-    @Test
-    void storedEventsAreNotRefused() {
-        try (Fluxzero app = app(LocalClient.newInstance(null))) {
-            commit(app, new CreateOrder(order), new CreateShipment(a, order));
-            app.apply(fc -> fc.executeStoredModelEvent(new Message(new ReturnStream(order))).join());
-            app.apply(fc -> fc.executeStoredModelEvent(new Message(new UpdateAndReturnOptional(a, 5))).join());
-            app.apply(fc -> { assertEquals(5, Fluxzero.loadModel(a).get().version()); return null; });
         }
     }
 
@@ -427,29 +260,49 @@ class ModelGraphApplyTest {
     }
 
     @Test
-    void unsupportedResultLeavesAnExplicitHandlerAlone() {
-        TestFixture fixture = TestFixture.createAsync(new Object() {
-            @HandleCommand String handle(ReturnStream command) { return "handled"; }
-        });
-        fixtures.add(fixture);
-        fixture.whenCommand(new ReturnStream(order)).expectResult("handled").expectNoErrors();
-    }
-
-    @Test
-    void refusesAGraphFromOutsideTheUpdate() {
-        TestFixture fixture = shipped(false);
-        fixture.getFluxzero().apply(fc -> {
-            ReturnForeign.graph = Fluxzero.loadGraph(b).delete();
-            return null;
-        });
-        fixture.whenCommand(new ReturnForeign(order))
-                .expectExceptionalResult(message("did not read")).expectNoEvents();
-    }
-
-    @Test
     void leavesLegacyAppliesAlone() {
         assertTrue(EntityMetadata.of(LegacyUpdate.class).handlerMethods().stream()
                            .noneMatch(EntityMetadata.HandlerMethod::unsupportedApplyResult));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void changesAreKeptWhenNavigatingToAnotherModel(boolean toParent, boolean typed) {
+        shipped(false).whenCommand(new ChangeBoth(order, a, toParent, typed)).expectSuccessfulResult()
+                .expectThat(fc -> {
+                    assertEquals(5, Fluxzero.loadModel(order).get().closed());
+                    assertEquals(5, Fluxzero.loadModel(a).get().version());
+                });
+    }
+
+    /** An apply only stores Models of its own type; events that were stored that way must stay readable. */
+    @Test
+    void anApplyLeavesOutTheChangeOfAParent() {
+        shipped(false).whenCommand(new UpdateShipmentsOfClosed(order)).expectSuccessfulResult()
+                .expectThat(fc -> {
+                    fc.cache().clear();
+                    assertEquals(0, Fluxzero.loadModel(order).get().closed());
+                    assertEquals(5, Fluxzero.loadModel(a).get().version());
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void deletingAReturnedGraphCascades(boolean async) {
+        LabelId label = new LabelId("l");
+        shipped(async).givenCommands(new CreateLabel(label, a)).whenCommand(new RemoveShipments(order))
+                .expectSuccessfulResult().expectNoErrors()
+                .expectThat(fc -> {
+                    fc.cache().clear();
+                    assertNull(Fluxzero.loadModel(label).get());
+                })
+                .andThen().givenCommands(new CreateShipment(c, order)).whenCommand(new RemoveOrderAndShipments(order))
+                .expectSuccessfulResult().expectNoErrors()
+                .expectThat(fc -> {
+                    fc.cache().clear();
+                    assertNull(Fluxzero.loadModel(order).get());
+                    assertNull(Fluxzero.loadModel(c).get());
+                });
     }
 
     private void refuse(boolean async, Object command, String expected) {
@@ -530,15 +383,11 @@ class ModelGraphApplyTest {
                                             @Parent(pathInParent = "labels") ShipmentId shipmentId) {}
 
     record CreateOrder(OrderId orderId) { @Apply Order apply() { return new Order(orderId, 0); } }
-    record Lock(OrderId orderId) { @Apply Order apply(Order current) { return new Order(orderId, -1); } }
     record CreateShipment(ShipmentId shipmentId, OrderId orderId) {
         @Apply Shipment apply() { return new Shipment(shipmentId, orderId, 1); }
     }
     record SetVersion(ShipmentId shipmentId, int version) {
         @Apply Shipment apply(Shipment current) { return new Shipment(shipmentId, current.orderId(), version); }
-    }
-    record CreateLabel(LabelId labelId, ShipmentId shipmentId) {
-        @Apply Label apply() { return new Label(labelId, shipmentId); }
     }
 
     record RemoveShipments(OrderId orderId) {
@@ -556,80 +405,10 @@ class ModelGraphApplyTest {
             return order.children(Shipment.class).stream().map(Graph::delete).toList();
         }
     }
-    record RemoveSome(OrderId orderId, List<ShipmentId> shipmentIds) {
-        @Apply List<Graph<Shipment>> apply(Graph<Order> order) {
-            return order.children(Shipment.class).stream()
-                    .filter(shipment -> shipmentIds.contains(shipment.get().shipmentId())).map(Graph::delete).toList();
-        }
-    }
-    record RemoveChecked(OrderId orderId, int remaining) {
-        @Apply List<Graph<Shipment>> apply(Graph<Order> order) {
-            return order.children(Shipment.class).stream().map(Graph::delete).toList();
-        }
-        @AssertLegal(afterHandler = true) void check(Graph<Order> order) {
-            if (order.children(Shipment.class).size() != remaining) {
-                throw new IllegalCommandException("Unexpected shipments");
-            }
-        }
-    }
-    record ChangeSome(OrderId orderId, ShipmentId delete, ShipmentId update) {
-        @Apply List<Graph<Shipment>> apply(Graph<Order> order) {
-            return order.children(Shipment.class).stream()
-                    .map(shipment -> shipment.get().shipmentId().equals(delete) ? shipment.delete()
-                            : shipment.get().shipmentId().equals(update) ? shipment.update(Shipment::next) : shipment)
-                    .toList();
-        }
-    }
-    record ReturnUnchanged(OrderId orderId) {
-        @Apply List<Graph<Shipment>> apply(Graph<Order> order) { return order.children(Shipment.class); }
-    }
-    record IncrementShipments(OrderId orderId) {
-        @Apply List<Graph<Shipment>> apply(Graph<Order> order) {
-            return order.children(Shipment.class).stream().map(shipment -> shipment.update(Shipment::next)).toList();
-        }
-    }
-    record Twice(OrderId orderId) {
-        @InterceptApply List<?> split() {
-            return List.of(new IncrementShipments(orderId), new IncrementShipments(orderId));
-        }
-    }
-    record IncrementThenRemove(OrderId orderId) {
-        @InterceptApply List<?> split() {
-            return List.of(new IncrementShipments(orderId), new RemoveShipments(orderId));
-        }
-    }
-    record RemoveOne(ShipmentId shipmentId) {
-        @Apply Graph<Shipment> apply(Graph<Shipment> shipment) { return shipment.delete(); }
-    }
-    record RemoveFirst(OrderId orderId) {
-        @Apply Graph<Shipment> apply(Graph<Order> order) {
-            return order.children(Shipment.class).getFirst().delete();
-        }
-    }
-    record Upsert(ShipmentId shipmentId, OrderId orderId) {
-        @Apply Graph<Shipment> apply(Graph<Shipment> shipment) {
-            return shipment.update(current -> current == null ? new Shipment(shipmentId, orderId, 5) : current.next());
-        }
-    }
-    record ReplaceShipments(OrderId orderId, ShipmentId replacement) {
-        @Apply List<Object> apply(Graph<Order> order) {
-            List<Object> result = new ArrayList<>();
-            result.add(new Order(orderId, order.get().closed() + 1));
-            order.children(Shipment.class).forEach(shipment -> result.add(shipment.delete()));
-            result.add(new Shipment(replacement, orderId, 1));
-            return result;
-        }
-    }
     record CloseOrder(OrderId orderId) {
         @Apply List<Graph<?>> apply(Graph<Order> order) {
             Graph<Order> closed = order.update(current -> new Order(orderId, current.closed() + 1));
             return closed.children(Shipment.class).stream().<Graph<?>>map(Graph::delete).toList();
-        }
-    }
-    record RemoveOrderAndShipments(OrderId orderId) {
-        @Apply List<Graph<?>> apply(Graph<Order> order) {
-            return Stream.concat(Stream.of(order.delete()), order.children(Shipment.class).stream().map(Graph::delete))
-                    .<Graph<?>>map(graph -> graph).toList();
         }
     }
 
@@ -643,7 +422,7 @@ class ModelGraphApplyTest {
     }
     record ReturnArray(OrderId orderId) { @Apply Shipment[] apply(Graph<Order> order) { return new Shipment[0]; } }
     record ReturnEntity(ShipmentId shipmentId) {
-        @Apply Entity<Shipment> apply(Entity<Shipment> shipment) { return shipment; }
+        @Apply Entity<Shipment> apply(Graph<Shipment> shipment) { return Fluxzero.asEntity(shipment.get()); }
     }
     @SuppressWarnings("rawtypes")
     record ReturnRawList(OrderId orderId) { @Apply List apply(Graph<Order> order) { return List.of(); } }
@@ -651,10 +430,6 @@ class ModelGraphApplyTest {
     interface Box<T> {}
     record ReturnBox(OrderId orderId) {
         @Apply Box<Graph<Shipment>> apply(Graph<Order> order) { return new Box<>() {}; }
-    }
-    record UpdateAndReturnOptional(ShipmentId shipmentId, int version) {
-        @Apply Shipment apply(Shipment current) { return new Shipment(shipmentId, current.orderId(), version); }
-        @Apply Optional<Label> other(Graph<Shipment> shipment) { return Optional.empty(); }
     }
 
     static class NoteId extends Id<Note> { NoteId(String id) { super(id, "note-"); } }
@@ -702,13 +477,42 @@ class ModelGraphApplyTest {
             return List.of(first.get().next(), first.delete());
         }
     }
-    record ReturnForeign(OrderId orderId) {
-        static Graph<Shipment> graph;
-        @Apply List<Graph<Shipment>> apply(Graph<Order> order) { return List.of(graph); }
-    }
     record LegacyUpdate(String id) {
         @Apply List<String> apply(List<String> current) { return current; }
         @Apply Optional<String> apply(Optional<String> current) { return current; }
         @Apply Integer apply(Integer current) { return current; }
+    }
+
+    record UpdateShipmentsOfClosed(OrderId orderId) {
+        @Apply List<Graph<Shipment>> apply(Graph<Order> order) {
+            return order.update(current -> new Order(current.orderId(), 1)).children().stream().map(ChangeBoth::ship).toList();
+        }
+    }
+    record ChangeBoth(OrderId orderId, ShipmentId shipmentId, boolean toParent, boolean typed) {
+        @InterceptApply Graph<?> change(Graph<Order> order, Graph<Shipment> shipment) {
+            if (toParent) {
+                Graph<Shipment> changed = ship(shipment);
+                return close(typed ? changed.parent(Order.class).orElseThrow() : changed.parents().getFirst());
+            }
+            Graph<Order> changed = close(order);
+            return ship((typed ? changed.children(Shipment.class) : changed.children()).stream()
+                                .filter(child -> child.id().toString().equals(shipmentId.toString())).findFirst().orElseThrow());
+        }
+        @SuppressWarnings("unchecked") private static Graph<Order> close(Graph<?> order) {
+            return ((Graph<Order>) order).update(current -> new Order(current.orderId(), 5));
+        }
+        @SuppressWarnings("unchecked") private static Graph<Shipment> ship(Graph<?> shipment) {
+            return ((Graph<Shipment>) shipment).update(current -> new Shipment(current.shipmentId(), current.orderId(), 5));
+        }
+    }
+
+    record CreateLabel(LabelId labelId, ShipmentId shipmentId) {
+        @Apply Label apply() { return new Label(labelId, shipmentId); }
+    }
+    record RemoveOrderAndShipments(OrderId orderId) {
+        @Apply List<Graph<?>> apply(Graph<Order> order) {
+            return Stream.concat(Stream.of(order.delete()), order.children(Shipment.class).stream().map(Graph::delete))
+                    .<Graph<?>>map(graph -> graph).toList();
+        }
     }
 }

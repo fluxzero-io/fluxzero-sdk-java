@@ -21,9 +21,11 @@ import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.api.modeling.CommitModels;
+import io.fluxzero.common.api.modeling.CommitModelsResult;
 import io.fluxzero.common.api.modeling.ModelCommitStep;
 import io.fluxzero.common.api.modeling.ModelCommitTarget;
 import io.fluxzero.common.api.modeling.ModelConflictPolicy;
+import io.fluxzero.common.api.modeling.ModelUpdate;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -34,6 +36,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -80,6 +83,26 @@ class ModelCommitAssignmentTest {
         assertEquals(42L, result.result().getUpdates().getFirst().getEventIndex());
         assertFalse(result.result().getUpdates().getLast().getTargets().getFirst()
                             .isHistoryComplete());
+    }
+
+    @Test
+    void anEventWithoutAChangeKeepsTheHeadOfItsModel() {
+        ModelCommitTarget changed = target("model", true, false, false);
+        ModelCommitTarget mentioned = changed.toBuilder().storeEvent(false).updateState(false).build();
+        List<TestHead> heads = new ArrayList<>();
+
+        CommitModelsResult result = assign(
+                ModelCommitAssignment.session(id -> null, HEAD_FACTORY, 100L),
+                commit(step(mentioned), step(changed), step(mentioned)),
+                (step, target, substep, head) -> heads.add(head)).result();
+
+        assertNull(heads.getFirst());
+        assertEquals(101L, heads.get(1).stateIndex());
+        assertSame(heads.get(1), heads.getLast());
+        assertEquals(List.of(-1L, 0L, 0L), result.getUpdates().stream()
+                .map(update -> update.getTargets().getFirst().getSequenceNumber()).toList());
+        assertEquals(List.of(100L, 101L, 102L), result.getUpdates().stream()
+                .map(ModelUpdate::getStateIndex).toList());
     }
 
     @Test

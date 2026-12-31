@@ -124,9 +124,10 @@ final class ParentConstraintPlan {
             for (Change change : step.changes()) {
                 result.compute(change.modelId(), (ignored, previous) -> previous == null
                         ? new FinalChange(change.modelId(), change.modelType(), change.metadata(),
-                                          change.existedBefore(), change.after())
+                                          change.existedBefore(), RelationshipChange.NONE.then(change), change.after())
                         : new FinalChange(change.modelId(), change.modelType(), change.metadata(),
-                                          previous.existedBefore(), change.after()));
+                                          previous.existedBefore(), previous.relationships().then(change),
+                                          change.after()));
             }
         }
         return result;
@@ -225,7 +226,8 @@ final class ParentConstraintPlan {
                         .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
                 LinkedHashSet<String> result = new LinkedHashSet<>(baseline);
                 for (FinalChange child : changes.values()) {
-                    if (!modelName.equals(repository.modelName(child.type()))) { continue; }
+                    if (!child.relationships().parents()
+                        || !modelName.equals(repository.modelName(child.type()))) { continue; }
                     result.remove(child.id());
                     if (related(child.id(), child.type(), child.after(), key)) {
                         result.add(child.id());
@@ -266,7 +268,8 @@ final class ParentConstraintPlan {
     }
 
     private record FinalChange(
-            String id, Class<?> type, EntityMetadata metadata, boolean existedBefore, Object after) {}
+            String id, Class<?> type, EntityMetadata metadata, boolean existedBefore,
+            RelationshipChange relationships, Object after) {}
     private record ParentKey(String id, Class<?> type) {}
     private record Scope(String parentId, Class<?> parentType, Class<?> childType, String path) {}
     private record ScopeState(int baselineCount, Set<String> finalIds) {}

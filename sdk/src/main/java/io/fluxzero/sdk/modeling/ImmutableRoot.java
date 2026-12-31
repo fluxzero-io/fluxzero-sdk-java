@@ -30,8 +30,6 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Optional;
 
-import static io.fluxzero.sdk.Fluxzero.currentTime;
-
 /**
  * Shared immutable revision state of persisted Aggregate and Model roots.
  * <p>
@@ -112,7 +110,7 @@ public abstract class ImmutableRoot<T> extends ImmutableEntity<T> implements Per
     @JsonProperty
     @Builder.Default
     @EqualsAndHashCode.Include
-    private final Instant timestamp = currentTime();
+    private final Instant timestamp = ApplyReads.now();
     @JsonProperty
     @Builder.Default
     @EqualsAndHashCode.Include
@@ -137,9 +135,7 @@ public abstract class ImmutableRoot<T> extends ImmutableEntity<T> implements Per
             Transition<S, E> transition,
             ReplayFailure<S, E> failure) {
         boolean wasLoading = Entity.isLoading();
-        var previousRoutes = new LinkedHashMap<>(ImmutableEntity.snapshotLoadingRouteCache());
         var previousEntities = new LinkedHashMap<>(AnnotatedEntityHolder.snapshotLoadingEntityCache());
-        var previousRouteValues = new LinkedHashMap<>(AnnotatedEntityHolder.snapshotLoadingRouteValuesCache());
         boolean ownsReplayTrigger = replayTrigger.get() == null;
         Object replayToken = enterReplay(initial);
         try {
@@ -147,9 +143,7 @@ public abstract class ImmutableRoot<T> extends ImmutableEntity<T> implements Per
                 replayTrigger.set(Optional.ofNullable(DeserializingMessage.getCurrent()));
             }
             Entity.loading.set(true);
-            ImmutableEntity.clearLoadingRouteCache();
             AnnotatedEntityHolder.clearLoadingEntityCache();
-            AnnotatedEntityHolder.clearLoadingRouteValuesCache();
             S state = initial;
             while (events.hasNext()) {
                 E event = events.next();
@@ -164,9 +158,7 @@ public abstract class ImmutableRoot<T> extends ImmutableEntity<T> implements Per
             }
             return state;
         } finally {
-            AnnotatedEntityHolder.restoreLoadingRouteValuesCache(previousRouteValues);
             AnnotatedEntityHolder.restoreLoadingEntityCache(previousEntities);
-            ImmutableEntity.restoreLoadingRouteCache(previousRoutes);
             Entity.loading.set(wasLoading);
             exitReplay(replayToken);
             if (ownsReplayTrigger) { replayTrigger.remove(); }

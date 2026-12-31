@@ -88,8 +88,13 @@ Register the model class as a handler when receiver methods are used. Payload-si
 registered command payload. When a payload handler returns or injects one Model that the payload identifies,
 that Model's own `@AssertLegal`, `@InterceptApply` and `@Apply` methods also take part without registration. The
 payload may carry a plain or a typed ID, under the name of the Model's `@EntityId` or under the single
-`@Association` property its handlers use for that Model. Models returned in a collection run their own `@AssertLegal`
-and `@Apply` methods per returned instance.
+`@Association` property its handlers use for that Model. Any other Model that the update changes, such as an
+injected parent or a Model in a returned collection, runs its own `@AssertLegal` and `@Apply` methods on the result.
+
+Fluxzero refuses the update with an `IllegalStateException` if one of these methods matches it but declares a parameter
+that nothing can supply, such as a `UUID`, or a service without a `ParameterResolver` in a method of the Model. The
+method would otherwise be skipped silently. A payload method that declares a parameter of an application type without a
+value is skipped, as it can be meant for another Model or aggregate.
 
 An `@Apply` method only computes the Model's next state. It must not publish commands, events, queries, metrics, web
 requests, custom messages or schedules: it runs again whenever a Model that is not cached is rebuilt from its events,
@@ -100,6 +105,11 @@ handler instead, or use `@Deadline` for delayed work. Reading other Models and l
 Put checks in an `@AssertLegal` rule, not in the `@Apply` method. If an `@Apply` method does call
 `Fluxzero.assertLegal(...)` or `graph.assertLegal(...)`, the check runs only for the live update. A rebuild skips it,
 because the update was accepted before. So do not catch its error to choose the new state: a rebuild would choose differently.
+
+An `@Apply` method can start another update with `Fluxzero.assertAndApply(...)`. That update joins the same commit: it is
+checked and applied after the method returns, and a refusal refuses both. It has its own event, so a rebuild does not
+start it again. [Returning several updates](#split-an-update-into-several) from `@InterceptApply` does the same more
+visibly. An update that a rule or interceptor starts itself is a separate commit, which stays if the first is refused.
 
 Your own interceptors and other hooks can check this scope too: `Graph.isApplying()` is `true` while a Model's
 `@Apply` method runs, and `Graph.isLoading()` while a Model that is not cached is rebuilt from its stored events.
@@ -158,6 +168,82 @@ Fluxzero.assertAndApply(command, Metadata.of("source", "admin"))
 
 </TabItem>
 </Tabs>
+
+### Change a loaded Model
+
+`Fluxzero.loadModel` returns the Model with its relationships as a Graph. Every change you make on it is stored before
+the call returns:
+
+<Tabs>
+<TabItem label="Java">
+
+```java
+Graph<Product> product = Fluxzero.loadModel(productId);
+product.assertAndApply(new RenameProduct(productId, "Chair")); // checks the rules, then stores the change
+product.apply(new RenameProduct(productId, "Table"));          // stores the change without checking the rules
+product.update(value -> value.withDetails(details));           // stores the new value
+product.delete();                                              // deletes the Product
+```
+
+</TabItem>
+<TabItem label="Kotlin">
+
+```kotlin
+val product = Fluxzero.loadModel(productId)
+product.assertAndApply(RenameProduct(productId, "Chair")) // checks the rules, then stores the change
+product.apply(RenameProduct(productId, "Table"))          // stores the change without checking the rules
+product.update { it.copy(details = details) }             // stores the new value
+product.delete()                                          // deletes the Product
+```
+
+</TabItem>
+</Tabs>
+
+Each call returns the Graph as stored. The Graph you called it on keeps showing the state it was loaded with. A handler
+that fails later does not undo a change that was already stored.
+
+The function of `product.update(...)` can run again when the Product changed in the meantime. Only compute the new value
+there: it can read other Models, but storing another change inside it is refused.
+
+`product.assertAndApply(update)` only changes a Product. If the `@Apply` methods of the update also change other Model types,
+use `Fluxzero.assertAndApply(update)` to store all changes.
+
+Use `stageChanges()` to look at the result first, or to store several changes together:
+
+<Tabs>
+<TabItem label="Java">
+
+```java
+Graph<Product> staged = Fluxzero.loadModel(productId).stageChanges()
+        .assertAndApply(new RenameProduct(productId, "Chair"))
+        .assertAndApply(new ChangePrice(productId, price)); // nothing is stored yet
+
+Product preview = staged.get(); // shows both changes
+staged.commit();                // stores both changes at once
+```
+
+</TabItem>
+<TabItem label="Kotlin">
+
+```kotlin
+val staged = Fluxzero.loadModel(productId).stageChanges()
+    .assertAndApply(RenameProduct(productId, "Chair"))
+    .assertAndApply(ChangePrice(productId, price)) // nothing is stored yet
+
+val preview = staged.get() // shows both changes
+staged.commit()            // stores both changes at once
+```
+
+</TabItem>
+</Tabs>
+
+Changes to children and other Models that you reach through the staged Graph belong to the same commit. If one of the
+Models changed in the meantime, the commit repeats all staged changes in order on the current state, including the rules
+of `assertAndApply`. A condition in your own code on the preview is not repeated. Put it in an `@AssertLegal` rule if it must
+hold when the changes are stored. Without `commit()` nothing is stored.
+
+Inside an `@Apply`, `@AssertLegal` or `@InterceptApply` method, `apply`, `update` and `delete` only change the Graph in
+memory, while `assertAndApply` still stores; see [Dynamic write targets](#dynamic-write-targets) and [Apply interceptors](#apply-interceptors).
 
 ## Creating and deleting
 
@@ -435,10 +521,10 @@ Roots used to select an apply ancestor remain dependencies, even if an assertion
 ancestor is nullable and currently missing. Rebase reloads those selection roots without rerunning assertions.
 Conflict-free eligible commits use the same cached-head/atomic-boundary Runtime optimization for all policies.
 
-A concurrent claim of the same new model identity fails under implicit defaults, including the new RETRY default,
-and is never silently `ACCEPT`-rebased into an overwrite. An explicit
-`RETRY` instead reevaluates the complete action at the conflict boundary: create-only assertions still reject the
-existing identity, while deliberate upserts may continue from its freshly reconstructed value.
+A concurrent claim of the same new model identity is never overwritten. `RETRY`, also as the default, reevaluates the
+complete action at the conflict boundary: create-only applies and assertions reject the existing identity, while
+deliberate upserts continue from its freshly reconstructed value. `ACCEPT` fails, and only keeps a creation when
+another Model that it read changed.
 
 Configure a default through `FluxzeroBuilder` or `fluxzero.model.conflictPolicy`, and override it on `@Model` or an
 individual `@Apply`.
@@ -510,19 +596,19 @@ already handled failure again as a whole-batch error or retry unrelated commands
 aborts remain failures. Disabling `fluxzero.model.awaitAfterHandlerCommitsBeforeResults` keeps deferred commit errors
 at the batch boundary; an early successful response does not promise a successful commit.
 
-With ASYNC consumer handling, automatic Model commits that start after the handler also coordinate overlapping
-readsets within the tracking batch. Evaluation stays parallel; a ready commit first waits for earlier evaluations to
-discover their readsets, then waits only for overlapping predecessors in the same namespace and reevaluates before
-committing. Disjoint scopes can commit concurrently. A Model command that read pending state waits for its producer
-to finish, then reevaluates even if that producer failed. Its own assertions determine its result; it does not inherit
-another command's rejection. A validation failure against pending state is provisional too: partial changes are never
-staged, and evaluation resumes after the discovered predecessors settle. This dependency coordination does not consume
-or increase the configured conflict retry budget. External writers and newly discovered readsets still require atomic
-conflict validation. Ordinary handlers that return results based on pending state retain their producer-success barrier;
-they cannot publish a successful result from state that was rejected.
+With ASYNC consumer handling, commands with different routing keys are evaluated in parallel. Commands with the same
+routing key are evaluated one after another, with the same result as if each had been stored before the next one was
+handled. A commit waits only for commits that were evaluated earlier in the batch and changed what it read or changed,
+or read what it changes; all others are stored concurrently. A Model command that read pending state waits for its
+producer to finish, then reevaluates even if that producer failed. Its own assertions determine its result; it does not
+inherit another command's rejection. A validation failure against pending state is provisional too: partial changes are
+never staged, and evaluation resumes after the predecessors settle. This coordination does not consume or increase the
+configured conflict retry budget. Commits by other consumers and applications still require atomic conflict validation.
 
-An ordinary handler that explicitly reads pending state also delays its result until the producing commit completes.
-This prevents a success response from escaping for state that is subsequently rejected.
+An ordinary handler only sees stored state. When it loads a Model or Graph that an earlier message of the batch changes,
+it waits until that change is stored or refused, so its result never shows a change that is refused later on. It does not
+fail with the refused command. A local handler of an event sees the change that the event describes, and never waits for
+later messages of the batch.
 
 This mechanism does **not** combine several commands into one transaction. Each command keeps its own atomic model
 commit, result and conflict policy. It also does not create ordering across different consumers or routing segments;
@@ -749,10 +835,9 @@ Return a Graph changed with `graph.update(...)` to store a new value. A Graph th
 Declare `List<Graph<?>>` (Kotlin: `List<Graph<*>>`) to change several Model types, or `List<Object>` (`List<Any>`) to
 mix Models and Graphs.
 
-Rebuilding one of these Models runs the apply again, which reads the other Models too. For hundreds of Models at once,
-return the changed Graphs from an `@InterceptApply` method instead: the new values are then stored directly, so that
-rebuilding does not run the update again. Every application that rebuilds the Models needs an SDK version that supports
-Graph results from `@Apply`.
+Each changed Model stores its [resulting value](../model-persistence#updates-that-use-other-models), so rebuilding one of them does not run
+the apply again. With a Runtime that does not support stored results it does, and then every application that rebuilds the
+Models needs an SDK version that supports Graph results from `@Apply`.
 
 ### Split an update into several
 
@@ -798,6 +883,6 @@ future. Repeated calls observe the same completion. The normal automatic boundar
 changes twice.
 
 When the current handling context has not produced Model changes, the returned future is already complete and no
-Runtime request is sent. Use `Fluxzero.assertAndApply(...)`, `Graph.assertAndApply(...)` or `Graph.commit()` to produce
+Runtime request is sent. Use `Fluxzero.assertAndApply(...)` or [change a loaded Model](#change-a-loaded-model) to produce
 an explicit change; `Fluxzero.commit()` is only an early durability boundary for changes that already exist. Never
 block on it from inside `@Apply`: applies must remain pure and have not returned their change yet.

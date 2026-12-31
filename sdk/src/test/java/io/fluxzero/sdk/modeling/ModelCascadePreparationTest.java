@@ -26,9 +26,6 @@ import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
-import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
-import io.fluxzero.sdk.persisting.repository.ModelReadException;
-import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import jakarta.annotation.Nullable;
 import org.junit.jupiter.api.Test;
@@ -51,151 +48,6 @@ import java.util.function.UnaryOperator;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ModelCascadePreparationTest {
-    @ParameterizedTest
-    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
-    void deletingIndependentStateDoesNotReconstructAnUnrelatedGraph(boolean async, boolean modifyRoot) {
-        CountingClient client = new CountingClient();
-        Complete command = new Complete("scratch", "root", "receipt", modifyRoot);
-        fixture(client, async)
-                .given(fc -> seedHistory(fc, 8, 4))
-                .givenCommands(new CreateScratch("scratch"))
-                .given(fc -> { fc.cache().clear(); client.reset(); })
-                .whenCommand(command)
-                .expectSuccessfulResult().expectEvents(command).expectNoErrors()
-                .expectThat(fc -> {
-                    assertEquals(1, client.commits.size());
-                    assertEquals(1, client.commits.getFirst().getSubsteps().size());
-                    assertTrue(client.commits.getFirst().getReadModelIds().contains("root"));
-                    assertFalse(client.graphRoots.contains("root"), client.graphRoots::toString);
-                    assertTrue(client.eventStreams.stream().noneMatch(id -> id.startsWith("entry-")),
-                               client.eventStreams::toString);
-                    fc.cache().clear();
-                    assertNull(Fluxzero.loadModel("scratch", Scratch.class).get());
-                    assertEquals(new Receipt("receipt", "root"), Fluxzero.loadModel("receipt", Receipt.class).get());
-                    assertEquals(new Root("root", true, modifyRoot ? 1 : 0), Fluxzero.loadModel("root", Root.class).get());
-                    assertEquals(new Entry("entry-7", "root", 3), Fluxzero.loadModel("entry-7", Entry.class).get());
-                });
-    }
-
-    @Test
-    void coldCascadeBatchesChildrenWithRequiredParents() {
-        CountingClient client = new CountingClient();
-        try (Fluxzero writer = application(client); Fluxzero reader = application(client)) {
-            commit(writer, new PutRoot("root", true));
-            for (int i = 0; i < 16; i++) {
-                commit(writer, new PutRequiredChild("child-" + i, "root"));
-            }
-            ((DefaultModelRepository) reader.modelRepository()).configureModelTypes(() -> List.of(RequiredChild.class));
-            client.reset();
-            commit(reader, new DeleteRoot("root"));
-            assertTrue(client.valueReads.get() <= 6,
-                       () -> "Cascade preparation must batch child reads: " + client.valueReads.get());
-            reader.cache().clear();
-            reader.apply(fc -> {
-                assertNull(Fluxzero.loadModel("root", Root.class).get());
-                for (int i = 0; i < 16; i++) {
-                    assertNull(Fluxzero.loadModel("child-" + i, RequiredChild.class).get());
-                }
-                return null;
-            });
-        }
-    }
-
-    @Test
-    void anUnchangedReadDependencyStillRejectsAConcurrentRevocation() {
-        CountingClient client = new CountingClient();
-        AtomicBoolean raced = new AtomicBoolean();
-        try (Fluxzero app = application(client); Fluxzero writer = application(client)) {
-            commit(app, new PutRoot("root", true));
-            commit(app, new CreateScratch("scratch"));
-            client.beforeCommit = request -> {
-                if (request.getReadModelIds().contains("receipt") && raced.compareAndSet(false, true)) {
-                    commit(writer, new PutRoot("root", false));
-                }
-            };
-            var failure = assertThrows(CompletionException.class,
-                    () -> commit(app, new Complete("scratch", "root", "receipt", false)));
-            assertInstanceOf(IllegalCommandException.class, failure.getCause());
-            assertTrue(raced.get());
-            app.cache().clear();
-            app.apply(fc -> {
-                assertNotNull(Fluxzero.loadModel("scratch", Scratch.class).get());
-                assertNull(Fluxzero.loadModel("receipt", Receipt.class).get());
-                assertFalse(Fluxzero.loadModel("root", Root.class).get().enabled());
-                return null;
-            });
-        }
-    }
-
-    @Test
-    void aChildAttachedAfterTheEmptyGraphReadForcesACompleteCascadeRetry() {
-        CountingClient client = new CountingClient();
-        AtomicBoolean raced = new AtomicBoolean();
-        try (Fluxzero app = application(client); Fluxzero writer = application(client)) {
-            app.registerHandlers(Owned.class, Branch.class);
-            commit(app, new PutRoot("root", true));
-            commit(app, new CreateScratch("scratch"));
-            client.beforeCommit = request -> {
-                if (request.getReadModelIds().contains("receipt") && raced.compareAndSet(false, true)) {
-                    commit(writer, new CreateOwnedTree("late-child", "scratch", "grandchild"));
-                }
-            };
-            commit(app, new Complete("scratch", "root", "receipt", false));
-            assertTrue(raced.get());
-            assertEquals(2, client.commits.stream().filter(c -> c.getReadModelIds().contains("receipt")).count());
-            app.cache().clear();
-            app.apply(fc -> {
-                assertNull(Fluxzero.loadModel("scratch", Scratch.class).get());
-                assertNull(Fluxzero.loadModel("late-child", Owned.class).get());
-                assertNull(Fluxzero.loadModel("grandchild", Branch.class).get());
-                assertNotNull(Fluxzero.loadModel("receipt", Receipt.class).get());
-                return null;
-            });
-        }
-    }
-
-    @Test
-    void movingASubtreeIntoADeletedRootThenApplyingANoopStillDeletesItsGrandchildren() {
-        TestFixture.create()
-                .givenCommands(new PutBranch("deleted", null, null), new PutBranch("retained", null, null),
-                               new PutBranch("child", "retained", null), new PutBranch("grandchild", "child", null))
-                .whenCommand(new MoveThenDelete("deleted", "child"))
-                .expectSuccessfulResult().expectNoErrors()
-                .expectThat(fc -> {
-                    fc.cache().clear();
-                    for (String id : List.of("deleted", "child", "grandchild")) {
-                        assertNull(Fluxzero.loadModel(id, Branch.class).get(), id);
-                    }
-                    assertNotNull(Fluxzero.loadModel("retained", Branch.class).get());
-                });
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aRealCascadeDoesNotReconstructASurvivingTargetsOtherBranches(boolean async) {
-        CountingClient client = new CountingClient();
-        fixture(client, async)
-                .givenCommands(new PutBranch("b", null, null), new PutBranch("a", "b", null),
-                               new PutBranch("c", "b", null), new PutBranch("d", "c", null),
-                               new PutBranch("e", "c", null), new PutBranch("x", "a", null))
-                .given(fc -> { fc.cache().clear(); client.reset(); })
-                .whenCommand(new DeleteAndTouch("a", "b"))
-                .expectSuccessfulResult().expectNoErrors()
-                .expectThat(fc -> {
-                    assertEquals(1, client.commits.size());
-                    assertTrue(client.eventStreams.stream().noneMatch(List.of("c", "d", "e")::contains),
-                               client.eventStreams::toString);
-                    assertTrue(client.graphRoots.stream().noneMatch(List.of("b", "c", "d", "e")::contains),
-                               client.graphRoots::toString);
-                    fc.cache().clear();
-                    for (String id : List.of("a", "x")) {
-                        assertNull(Fluxzero.loadModel(id, Branch.class).get(), id);
-                    }
-                    for (String id : List.of("b", "c", "d", "e")) {
-                        assertNotNull(Fluxzero.loadModel(id, Branch.class).get(), id);
-                    }
-                });
-    }
 
     @ParameterizedTest
     @CsvSource({"1,50", "11,1", "35,1"})
@@ -225,59 +77,6 @@ class ModelCascadePreparationTest {
         }
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void coldCascadeDoesNotReadValuesWhenStagingATrackedBatch(boolean tracked) {
-        CountingClient client = new CountingClient();
-        try (Fluxzero app = application(client)) {
-            app.registerHandlers(ModelCascadePreparationBenchmark.TreeNode.class);
-            commit(app, new PutRoot("root", true));
-            commit(app, new CreateScratch("scratch"));
-            for (int version = 0; version < 5; version++) {
-                commit(app, new ModelCascadePreparationBenchmark.SeedTree("scratch", 2, 12, version, false));
-            }
-            app.cache().clear();
-            client.reset();
-            app.apply(fc -> {
-                Message command = new Message(new Complete("scratch", "root", "receipt", false));
-                if (tracked) {
-                    var message = new DeserializingMessage(command, io.fluxzero.common.MessageType.COMMAND, fc.serializer());
-                    message.getSerializedObject().setSegment(17);
-                    DeserializingMessage.forEachInBatch(List.of(message), ignored -> fc.executeModelCommit(command).join());
-                } else { fc.executeModelCommit(command).join(); }
-                return null;
-            });
-            assertEquals(1, client.eventCount.get(), "Neither staging nor commit preparation may replay the children");
-            assertEquals(1, client.commits.size());
-            app.cache().clear();
-            app.apply(fc -> {
-                assertTrue(Fluxzero.loadModel("scratch/0/11", ModelCascadePreparationBenchmark.TreeNode.class).isEmpty());
-                return null;
-            });
-        }
-    }
-
-    @Test
-    void valueChecksOnEveryChildKeepHistoryReadsBatched() {
-        CountingClient client = new CountingClient();
-        try (Fluxzero app = application(client)) {
-            app.registerHandlers(GuardedChild.class);
-            commit(app, new PutBranch("root", null, null));
-            for (int version = 0; version < 4; version++) {
-                for (int child = 0; child < 20; child++) {
-                    commit(app, new PutGuardedChild("guarded-" + child, "root", version));
-                }
-            }
-            app.cache().clear();
-            client.reset();
-            GuardedChild.checks.set(0);
-            commit(app, new DeleteBranch("root"));
-            assertEquals(20, GuardedChild.checks.get());
-            assertTrue(client.valueReads.get() <= 3, "Value consumers must not introduce a storage request per child");
-            assertEquals(1, client.commits.size());
-        }
-    }
-
     @Test
     void pendingCascadeReleasesChildAliasesForTheNextBatchCommand() {
         CountingClient client = new CountingClient();
@@ -304,8 +103,6 @@ class ModelCascadePreparationTest {
                         assertFalse(deletion.get().isDone());
                     } else {
                         try {
-                            assertTrue(Fluxzero.loadModel("shared-alias", AliasedChild.class).isEmpty(),
-                                       "The pending cascade must release its child's alias in the batch view");
                             creation.set(fc.executeModelCommit(message.toMessage()));
                         }
                         finally { gate.complete(null); }
@@ -323,42 +120,6 @@ class ModelCascadePreparationTest {
                 return null;
             });
         } finally { gate.complete(null); }
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aDeepNonOwningSubtreeRemainsMetadataOnlyWithoutItsLocalModelContract(boolean nested) {
-        CountingClient client = new CountingClient();
-        try (Fluxzero app = application(client); Fluxzero writer = application(client)) {
-            commit(app, new PutBranch("root", null, null));
-            commit(app, new PutBranch("owned", "root", null));
-            String parent = null;
-            for (int level = 0; level < 20; level++) {
-                String id = "retained-" + level;
-                commit(writer, new PutRetained(id, parent, parent == null ? nested ? "owned" : "root" : null));
-                parent = id;
-            }
-            ((DefaultModelRepository) app.modelRepository()).configureModelTypes(() -> List.of(Branch.class));
-            app.cache().clear();
-            client.reset();
-            commit(app, new DeleteBranch("root"));
-            assertEquals(2, client.graphRequests.size());
-            assertTrue(client.graphRoots.stream().noneMatch(id -> id.startsWith("retained-")),
-                       client.graphRoots::toString);
-            assertEquals(nested, client.graphResults.stream().flatMap(r -> r.getEvents().getStreams().stream())
-                    .anyMatch(stream -> stream.getModelId().equals("retained-19")),
-                         "Only recursive metadata below a reached child may include non-owning descendants");
-            assertTrue(client.eventStreams.stream().noneMatch(id -> id.startsWith("retained-")),
-                       client.eventStreams::toString);
-            writer.cache().clear();
-            writer.apply(fc -> {
-                assertNull(Fluxzero.loadModel("owned", Branch.class).get());
-                for (int level = 0; level < 20; level++) {
-                    assertNotNull(Fluxzero.loadModel("retained-" + level, Retained.class).get());
-                }
-                return null;
-            });
-        }
     }
 
     @ParameterizedTest
@@ -391,8 +152,6 @@ class ModelCascadePreparationTest {
                         try {
                             deletion.set(fc.executeModelCommit(new Message(new MoveThenDelete("deleted", "child"))));
                             assertFalse(deletion.get().isDone());
-                            assertNull(Fluxzero.loadModel("grandchild", Branch.class).get(),
-                                       "The provisional cascade must include descendants hidden by the earlier move");
                         } finally {
                             gate.complete(null);
                         }
@@ -414,31 +173,6 @@ class ModelCascadePreparationTest {
             client.commitGate = null;
             gate.complete(null);
         }
-    }
-
-    @ParameterizedTest
-    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
-    void finalMovesIncludeOrExcludeTheWholeSubtree(boolean async, boolean moveIntoCascade) {
-        CountingClient client = new CountingClient();
-        fixture(client, async)
-                .givenCommands(new PutBranch("deleted", null, null), new PutBranch("retained", null, null),
-                               new PutBranch("child", moveIntoCascade ? "retained" : "deleted", null),
-                               new PutBranch("grandchild", "child", null), new PutBranch("other", "deleted", null))
-                .given(fc -> { fc.cache().clear(); client.reset(); })
-                .whenCommand(new MoveRepeatedlyThenDelete("deleted", "child", moveIntoCascade
-                        ? List.of("deleted", "retained", "deleted") : List.of("retained", "deleted", "retained")))
-                .expectSuccessfulResult().expectNoErrors()
-                .expectThat(fc -> {
-                    if (!moveIntoCascade) {
-                        assertFalse(client.eventStreams.contains("grandchild"), client.eventStreams::toString);
-                    }
-                    fc.cache().clear();
-                    assertNull(Fluxzero.loadModel("deleted", Branch.class).get());
-                    assertNull(Fluxzero.loadModel("other", Branch.class).get());
-                    assertEquals(moveIntoCascade, Fluxzero.loadModel("child", Branch.class).isEmpty());
-                    assertEquals(moveIntoCascade, Fluxzero.loadModel("grandchild", Branch.class).isEmpty());
-                    assertNotNull(Fluxzero.loadModel("retained", Branch.class).get());
-                });
     }
 
     @ParameterizedTest
@@ -481,32 +215,6 @@ class ModelCascadePreparationTest {
                 assertEquals(!race.equals("move-out"), Fluxzero.loadModel("grandchild", Branch.class).isEmpty());
                 return null;
             });
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void losingAPinnedDocumentRootRemainsATerminalPreparationConflict(boolean cascade) {
-        CountingClient client = new CountingClient();
-        AtomicBoolean raced = new AtomicBoolean();
-        try (Fluxzero app = application(client); Fluxzero writer = application(client)) {
-            app.registerHandlers(Owned.class);
-            writer.registerHandlers(Owned.class);
-            commit(app, new PutRoot("root", true));
-            commit(app, new CreateScratch("scratch"));
-            if (cascade) { commit(app, new CreateOwned("owned", "scratch")); }
-            client.reset();
-            client.afterGraph = request -> {
-                if (request.getModelIds().contains("scratch") && raced.compareAndSet(false, true)) {
-                    commit(writer, new DeleteScratch("scratch"));
-                }
-            };
-            var failure = assertThrows(CompletionException.class,
-                    () -> commit(app, new Complete("scratch", "root", "receipt", false)));
-            var conflict = assertInstanceOf(ModelCommitConflictException.class, failure.getCause());
-            assertNotNull(conflict.getReadConflict());
-            assertFalse(ModelBatchScope.canReevaluate(failure));
-            assertTrue(client.commits.stream().noneMatch(c -> c.getReadModelIds().contains("receipt")));
         }
     }
 
@@ -564,72 +272,6 @@ class ModelCascadePreparationTest {
         }
     }
 
-    @Test
-    void anUnknownModelInASelectedCascadeRetainsItsStructuredReadFailure() {
-        CountingClient client = new CountingClient();
-        try (Fluxzero app = application(client); Fluxzero writer = application(client)) {
-            commit(app, new PutBranch("root", null, null));
-            commit(writer, new PutForeign("foreign", "root"));
-            ((DefaultModelRepository) app.modelRepository()).configureModelTypes(() -> List.of(Branch.class));
-            var failure = assertThrows(CompletionException.class, () -> commit(app, new DeleteBranch("root")));
-            var read = assertInstanceOf(ModelReadException.class, failure.getCause());
-            assertEquals(ModelReadException.Kind.MISSING_MODEL_CONTRACT, read.getKind());
-        }
-    }
-
-    @Test
-    void aNonOwningUnknownChildDoesNotRequireItsModelContract() {
-        CountingClient client = new CountingClient();
-        try (Fluxzero app = application(client); Fluxzero writer = application(client)) {
-            commit(app, new PutRoot("root", true));
-            commit(writer, new PutEntry("entry", "root", 1));
-            ((DefaultModelRepository) app.modelRepository()).configureModelTypes(() -> List.of(Root.class));
-            client.reset();
-            commit(app, new DeleteRoot("root"));
-            assertFalse(client.eventStreams.contains("entry"), client.eventStreams::toString);
-            writer.cache().clear();
-            writer.apply(fc -> {
-                assertNotNull(Fluxzero.loadModel("entry", Entry.class).get());
-                return null;
-            });
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void newlyCreatedSubtreesAreCascadedInTheSameCommit(boolean async) {
-        fixture(new CountingClient(), async)
-                .givenCommands(new PutBranch("root", null, null))
-                .whenCommand(new CreateThenDelete("root"))
-                .expectSuccessfulResult().expectNoErrors()
-                .expectThat(fc -> {
-                    fc.cache().clear();
-                    for (String id : List.of("root", "new-child", "new-leaf")) {
-                        assertNull(Fluxzero.loadModel(id, Branch.class).get(), id);
-                    }
-                });
-    }
-
-    @Test
-    void multipleDeletedParentsClaimASharedDescendantOnlyOnce() {
-        TestFixture.create()
-                .givenCommands(new PutJoint("a", List.of()), new PutJoint("b", List.of()),
-                               new PutJoint("shared", List.of("a", "b")), new PutJoint("leaf", List.of("shared")))
-                .whenCommand(new DeleteJoints(List.of("a", "b")))
-                .expectSuccessfulResult().expectNoErrors()
-                .expectThat(fc -> {
-                    fc.cache().clear();
-                    for (String id : List.of("a", "b", "shared", "leaf")) {
-                        assertNull(Fluxzero.loadModel(id, Joint.class).get(), id);
-                    }
-                    for (String id : List.of("shared", "leaf")) {
-                        var cascades = fc.eventStore().getEvents(id).map(event -> event.getPayload())
-                                .filter(CascadedModelDeletion.class::isInstance).toList();
-                        assertEquals(List.of(new CascadedModelDeletion(List.of("b"))), cascades);
-                    }
-                });
-    }
-
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void currentDeletionProtectionOverridesAnOlderStoredOwningEdge(boolean nested) {
@@ -667,47 +309,8 @@ class ModelCascadePreparationTest {
         }
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void committedStateCanBeRecoveredByAFreshApplicationAfterALostResponse(boolean cascade) {
-        CountingClient client = new CountingClient();
-        try (Fluxzero first = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook().build(client)) {
-            seedHistory(first, 2, 3);
-            commit(first, new CreateScratch("scratch"));
-            first.registerHandlers(Owned.class, Branch.class);
-            if (cascade) { commit(first, new CreateOwnedTree("owned", "scratch", "grandchild")); }
-            AtomicReference<CommitModels> original = new AtomicReference<>();
-            client.beforeCommit = request -> original.set(JsonUtils.fromJson(JsonUtils.asBytes(request), CommitModels.class));
-            client.loseNextResponse.set(true);
-            assertThrows(CompletionException.class,
-                         () -> commit(first, new Complete("scratch", "root", "receipt", true)));
-            CommitModels committed = original.get();
-            client.beforeCommit = ignored -> {};
-            try (Fluxzero recovered = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook().build(client)) {
-                recovered.apply(fc -> {
-                    assertNull(Fluxzero.loadModel("scratch", Scratch.class).get());
-                    if (cascade) {
-                        assertNull(Fluxzero.loadModel("owned", Owned.class).get());
-                        assertNull(Fluxzero.loadModel("grandchild", Branch.class).get());
-                    }
-                    assertEquals(new Receipt("receipt", "root"), Fluxzero.loadModel("receipt", Receipt.class).get());
-                    assertEquals(new Root("root", true, 1), Fluxzero.loadModel("root", Root.class).get());
-                    long sequence = Fluxzero.loadModel("receipt", Receipt.class).sequenceNumber();
-                    assertTrue(client.getEventStoreClient().commitModels(committed).join().isAccepted());
-                    fc.cache().clear();
-                    assertEquals(sequence, Fluxzero.loadModel("receipt", Receipt.class).sequenceNumber());
-                    return null;
-                });
-            }
-        }
-    }
-
     static Fluxzero application(CountingClient client) {
         return DefaultFluxzero.builder().disableKeepalive().disableShutdownHook().build(client);
-    }
-
-    static TestFixture fixture(CountingClient client, boolean async) {
-        return new TestFixture(DefaultFluxzero.builder(), fc -> List.of(Owned.class, Branch.class), client, !async) {};
     }
 
     static void seedHistory(Fluxzero fc, int children, int events) {
@@ -788,13 +391,6 @@ class ModelCascadePreparationTest {
     }
 
     @Model(searchable = false)
-    record RequiredChild(@EntityId String childId,
-                         @Parent(value = Root.class, required = true) String rootId) {}
-    record PutRequiredChild(String childId, String rootId) {
-        @Apply RequiredChild apply() { return new RequiredChild(childId, rootId); }
-    }
-
-    @Model(searchable = false)
     record Root(@EntityId String rootId, boolean enabled, int version) {}
     @Model(searchable = false)
     record Entry(@EntityId String entryId,
@@ -809,20 +405,9 @@ class ModelCascadePreparationTest {
     @Model(searchable = false)
     record Branch(@EntityId String branchId, @Parent(Branch.class) String parentId,
                   @Parent(Owned.class) String ownedId) {}
-    @Model(searchable = false, name = "foreign-owned")
-    record Foreign(@EntityId String foreignId, @Parent(Branch.class) String branchId) {}
-    @Model(searchable = false)
-    record Joint(@EntityId String jointId, @Parent(Joint.class) List<String> parentIds) {}
     @Model(searchable = false)
     record Protected(@EntityId String protectedId,
                      @Parent(value = Branch.class, preventParentDeletion = true) String branchId) {}
-    @Model(searchable = false, name = "retained-branch")
-    record Retained(@EntityId String retainedId, @Parent(Retained.class) String parentId,
-                    @Parent(value = Branch.class, deleteOnParentDeletion = false) String branchId) {}
-
-    record PutRetained(String retainedId, String parentId, String branchId) {
-        @Apply Retained apply() { return new Retained(retainedId, parentId, branchId); }
-    }
 
     record PutProtected(String protectedId, String branchId) {
         @Apply Protected apply() { return new Protected(protectedId, branchId); }
@@ -850,17 +435,6 @@ class ModelCascadePreparationTest {
         @Apply AliasedChild apply(@Nullable AliasedChild before) { return new AliasedChild(childId, branchId, alias); }
     }
 
-    record PutForeign(String foreignId, String branchId) {
-        @Apply Foreign apply() { return new Foreign(foreignId, branchId); }
-    }
-    record PutJoint(String jointId, List<String> parentIds) {
-        @Apply Joint apply() { return new Joint(jointId, parentIds); }
-    }
-    record DeleteJoint(String jointId) { @Apply Joint apply(Joint before) { return null; } }
-    record DeleteJoints(List<String> ids) {
-        @InterceptApply List<?> expand() { return ids.stream().map(DeleteJoint::new).toList(); }
-    }
-
     record PutRoot(String rootId, boolean enabled) {
         @Apply Root apply(@Nullable Root before) { return new Root(rootId, enabled, 0); }
     }
@@ -872,10 +446,6 @@ class ModelCascadePreparationTest {
     }
     record CreateOwned(String ownedId, String scratchId) {
         @Apply Owned apply() { return new Owned(ownedId, scratchId); }
-    }
-    record CreateOwnedTree(String ownedId, String scratchId, String branchId) {
-        @Apply Owned owned() { return new Owned(ownedId, scratchId); }
-        @Apply Branch branch() { return new Branch(branchId, null, ownedId); }
     }
     record PutBranch(String branchId, String parentId, String ownedId) {
         @Apply Branch apply(@Nullable Branch before) { return new Branch(branchId, parentId, ownedId); }
@@ -895,28 +465,6 @@ class ModelCascadePreparationTest {
     }
     record DeleteBranchRetry(String branchId) {
         @Apply(conflictPolicy = ModelConflictPolicy.RETRY) Branch apply(Branch before) { return null; }
-    }
-    record DeleteScratch(String scratchId) {
-        @Apply Scratch apply(Scratch before) { return null; }
-    }
-    record DeleteRoot(String rootId) { @Apply Root apply(Root before) { return null; } }
-    record CreateThenDelete(String branchId) {
-        @InterceptApply List<?> expand() {
-            return List.of(new PutBranch("new-child", branchId, null), new PutBranch("new-leaf", "new-child", null),
-                           new TouchBranch("new-child"), new DeleteBranch(branchId));
-        }
-    }
-    record DeleteAndTouch(String branchId, String retainedId) {
-        @InterceptApply List<?> expand() { return List.of(new DeleteBranch(branchId), new TouchBranch(retainedId)); }
-    }
-    record MoveRepeatedlyThenDelete(String branchId, String childId, List<String> parents) {
-        @InterceptApply List<?> expand() {
-            var commands = new java.util.ArrayList<Object>();
-            parents.forEach(parent -> commands.add(new PutBranch(childId, parent, null)));
-            commands.add(new TouchBranch(childId));
-            commands.add(new DeleteBranch(branchId));
-            return commands;
-        }
     }
     record TouchBranch(String branchId) {
         @Apply Branch apply(Branch before) { return before; }

@@ -23,6 +23,7 @@ import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.scheduling.Deadline;
 import io.fluxzero.sdk.scheduling.Schedule;
 import io.fluxzero.sdk.scheduling.ScheduledCommand;
@@ -38,6 +39,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Instant;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -90,6 +93,29 @@ class ModelDeadlineTest {
                 .andThen().whenTimeAdvancesTo(DUE.plusSeconds(1))
                 .expectOnlyEvents(new Alarm("second")).expectNoErrors().expectNoSchedules();
     }
+
+    /** One commit has the result of separate ones, whatever it does with the Model before it reaches that state. */
+    @ParameterizedTest
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void severalChangesInOneCommitKeepTheDeadline(boolean async, boolean recreated) {
+        SetAlarm set = new SetAlarm("alarm", DUE, "first");
+        var fixture = async ? TestFixture.createAsync(ExplicitAlarm.class, new Alarms())
+                : TestFixture.create(ExplicitAlarm.class, new Alarms());
+        fixture.atFixedTime(START).givenCommands(recreated ? new Object[]{set} : new Object[0])
+                .whenCommand(new SetAlarms(recreated ? List.of(new SetAlarm("alarm", null, null), set) : List.of(set, set)))
+                .expectSuccessfulResult().expectNoErrors().expectOnlyActiveScheduledCommands(new Alarm("first"))
+                .expectThat(fc -> assertEquals(Set.of("default"),
+                        Fluxzero.loadGraph("alarm", ExplicitAlarm.class).deadlines().keySet()))
+                .andThen().whenTimeAdvancesTo(DUE).expectOnlyEvents(new Alarm("first")).expectNoErrors();
+    }
+
+    /** Without a payload, an alarm is removed before it is set. */
+    record SetAlarms(List<SetAlarm> alarms) {
+        @InterceptApply List<Object> split() {
+            return alarms.stream().map(alarm -> alarm.payload() == null ? new RemoveAlarm(alarm.alarmId()) : (Object) alarm).toList();
+        }
+    }
+    record RemoveAlarm(String alarmId) { @Apply ExplicitAlarm apply(ExplicitAlarm alarm) { return null; } }
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
@@ -414,6 +440,68 @@ class ModelDeadlineTest {
                 .expectOnlyActiveScheduledCommands();
     }
 
+    /** The deletion of the parent carries nothing about its children, and nothing in the commit reads them. */
+    @ParameterizedTest
+    @CsvSource({"false, false", "false, true", "true, false", "true, true"})
+    void deletionOfAParentCancelsTheDeadlinesOfItsChildren(boolean async, boolean contextual) {
+        Class<?> child = contextual ? Entry.class : Task.class;
+        (async ? TestFixture.createAsync(Group.class, child) : TestFixture.create(Group.class, child))
+                .atFixedTime(START)
+                .givenCommands(new CreateGroup("group"), contextual
+                        ? new PutEntry("child", "group", 1) : new PutTask("child", "group"))
+                .whenCommand(new DeleteGroup("group"))
+                .expectSuccessfulResult().expectNoErrors().expectNoSchedules()
+                .expectThat(fc -> assertNull(Fluxzero.loadModel("child", child).get()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void deletionOfAParentKeepsADeadlineOfItsChildThatOutlivesIt(boolean async) {
+        (async ? TestFixture.createAsync(Group.class, Notice.class, new Reminders())
+                : TestFixture.create(Group.class, Notice.class, new Reminders()))
+                .atFixedTime(START)
+                .givenCommands(new CreateGroup("group"), new PutNotice("notice", "group"), new DeleteGroup("group"))
+                .whenTimeAdvancesTo(DUE)
+                .expectEvents("reminded").expectNoErrors().expectNoSchedules();
+    }
+
+    @Model(searchable = false)
+    record Notice(@EntityId String noticeId, @Parent(Group.class) String groupId) {
+        @Deadline(command = false, cancelOnDeletion = false)
+        Schedule reminder() {
+            return new Schedule("remind", DUE);
+        }
+    }
+
+    record PutNotice(String noticeId, String groupId) {
+        @Apply
+        Notice apply() {
+            return new Notice(noticeId, groupId);
+        }
+    }
+
+    @Model(searchable = false)
+    record Task(@EntityId String taskId, @Parent(Group.class) String groupId) {
+        @Deadline
+        Schedule expiry() {
+            return new Schedule("task expired", DUE);
+        }
+    }
+
+    record PutTask(String taskId, String groupId) {
+        @Apply
+        Task apply() {
+            return new Task(taskId, groupId);
+        }
+    }
+
+    record DeleteGroup(String groupId) {
+        @Apply
+        Group apply(Group group) {
+            return null;
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void firesThroughExistingCommandScheduler(boolean async) {
@@ -460,6 +548,33 @@ class ModelDeadlineTest {
                 .expectOnlyActiveScheduledCommands(
                         (Predicate<Schedule>)
                                 schedule -> schedule.getDeadline().equals(DUE.plusSeconds(60)));
+    }
+
+    /** The office between them is moved first, and changed again in the same commit. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void recalculatesWhenAnAncestorMovesBeforeItsLastChange(boolean async) {
+        (async ? TestFixture.createAsync(Policy.class, Office.class, Desk.class)
+                : TestFixture.create(Policy.class, Office.class, Desk.class)).atFixedTime(START)
+                .givenCommands(new SetPolicy("first", DUE), new SetPolicy("second", DUE.plusSeconds(60)),
+                               new PutOffice("office", "first", 1), new PutDesk("desk", "office"))
+                .whenCommand(new MoveOffice("office", "second", 2)).expectSuccessfulResult().expectNoErrors()
+                .expectOnlyActiveScheduledCommands(
+                        (Predicate<Schedule>) schedule -> schedule.getDeadline().equals(DUE.plusSeconds(60)));
+    }
+
+    @Model(searchable = false) record Office(@EntityId String officeId, @Parent(Policy.class) String policyId, int seats) {}
+    @Model(searchable = false) record Desk(@EntityId String deskId, @Parent(Office.class) String officeId) {
+        @Deadline Schedule expiry(Policy policy) { return new Schedule("expired", policy.deadline()); }
+    }
+    record PutOffice(String officeId, String policyId, int seats) {
+        @Apply Office apply(@jakarta.annotation.Nullable Office previous) { return new Office(officeId, policyId, seats); }
+    }
+    record PutDesk(String deskId, String officeId) { @Apply Desk apply() { return new Desk(deskId, officeId); } }
+    record MoveOffice(String officeId, String policyId, int seats) {
+        @InterceptApply List<PutOffice> split() {
+            return List.of(new PutOffice(officeId, policyId, 0), new PutOffice(officeId, policyId, seats));
+        }
     }
 
     @ParameterizedTest

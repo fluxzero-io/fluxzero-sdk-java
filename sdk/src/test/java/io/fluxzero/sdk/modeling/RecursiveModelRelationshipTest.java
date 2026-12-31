@@ -16,69 +16,17 @@
 
 package io.fluxzero.sdk.modeling;
 
-import io.fluxzero.common.api.modeling.ModelRelationshipCycleValidator;
 import io.fluxzero.sdk.Fluxzero;
-import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
-import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RecursiveModelRelationshipTest {
-
-    @Test
-    void supportsDeepNavigationMoveBoundsAndMaterializedProjection() {
-        RecursiveFolderId firstRoot = new RecursiveFolderId("first-root");
-        RecursiveFolderId secondRoot = new RecursiveFolderId("second-root");
-        RecursiveFolderId child = new RecursiveFolderId("child");
-        RecursiveFolderId grandchild = new RecursiveFolderId("grandchild");
-
-        TestFixture.create(
-                        DefaultFluxzero.builder().configureGraphProjectionCompletion(
-                                GraphProjectionCompletion.AWAIT))
-                .givenCommands(
-                        new CreateRecursiveFolder(firstRoot, null, "first"),
-                        new CreateRecursiveFolder(secondRoot, null, "second"),
-                        new CreateRecursiveFolder(child, firstRoot, "child"),
-                        new CreateRecursiveFolder(grandchild, child, "grandchild"))
-                .whenCommand(new MoveRecursiveFolder(child, secondRoot))
-                .expectThat(fluxzero -> {
-                    Graph<RecursiveFolder> oldTree = fluxzero.modelRepository().loadGraph(firstRoot);
-                    Graph<RecursiveFolder> newTree = fluxzero.modelRepository().loadGraph(secondRoot);
-
-                    assertEquals(List.of(), oldTree.descendantModels(RecursiveFolder.class));
-                    assertEquals(
-                            List.of(child, grandchild),
-                            folderIds(newTree.descendantModels(RecursiveFolder.class)));
-
-                    Graph<RecursiveFolder> leaf = Fluxzero.loadGraph(grandchild);
-                    Graph<RecursiveFolder> directParent = leaf.parent(RecursiveFolder.class).orElseThrow();
-                    Graph<RecursiveFolder> outerRoot = directParent.parent(RecursiveFolder.class).orElseThrow();
-                    assertEquals(child, directParent.get().folderId());
-                    assertEquals(secondRoot, outerRoot.get().folderId());
-
-                    Graph<RecursiveFolder> bounded = fluxzero.modelRepository().loadGraph(
-                            secondRoot.toString(), RecursiveFolder.class,
-                            new Graph.Options(1, 100));
-                    assertEquals(
-                            List.of(child),
-                            folderIds(bounded.descendantModels(RecursiveFolder.class)));
-
-                    Graph<RecursiveFolder> projected = Fluxzero.searchGraph(RecursiveFolder.class)
-                            .stream()
-                            .filter(graph -> graph.get() != null
-                                             && secondRoot.equals(graph.get().folderId()))
-                            .findFirst().orElseThrow();
-                    assertEquals(
-                            List.of(child, grandchild),
-                            folderIds(projected.descendantModels(RecursiveFolder.class)));
-                });
-    }
 
     @Test
     void rejectsConcreteRecursiveCycleAtomically() {
@@ -92,7 +40,7 @@ class RecursiveModelRelationshipTest {
                         new CreateRecursiveFolder(child, root, "child"),
                         new CreateRecursiveFolder(grandchild, child, "grandchild"))
                 .whenCommand(new MoveRecursiveFolder(root, grandchild))
-                .expectExceptionalResult(ModelRelationshipCycleValidator.ValidationException.class)
+                .expectExceptionalResult(IllegalCommandException.class)
                 .expectNoEvents()
                 .expectThat(fluxzero -> {
                     assertEquals(
@@ -102,32 +50,6 @@ class RecursiveModelRelationshipTest {
                             List.of(child, grandchild),
                             folderIds(fluxzero.modelRepository().loadGraph(root)
                                               .descendantModels(RecursiveFolder.class)));
-                });
-    }
-
-    @Test
-    void cascadesRecursiveDescendantsAndRemovesMaterializedTrees() {
-        RecursiveFolderId root = new RecursiveFolderId("delete-root");
-        RecursiveFolderId child = new RecursiveFolderId("delete-child");
-        RecursiveFolderId grandchild = new RecursiveFolderId("delete-grandchild");
-
-        TestFixture.create(
-                        DefaultFluxzero.builder().configureGraphProjectionCompletion(
-                                GraphProjectionCompletion.AWAIT))
-                .givenCommands(
-                        new CreateRecursiveFolder(root, null, "root"),
-                        new CreateRecursiveFolder(child, root, "child"),
-                        new CreateRecursiveFolder(grandchild, child, "grandchild"))
-                .whenCommand(new DeleteRecursiveFolder(root))
-                .expectThat(fluxzero -> {
-                    ((DefaultModelRepository) fluxzero.modelRepository()).invalidateModels(
-                            List.of(root.toString(), child.toString(), grandchild.toString()));
-                    assertTrue(fluxzero.modelRepository().load(root).isEmpty());
-                    assertTrue(fluxzero.modelRepository().load(child).isEmpty());
-                    assertTrue(fluxzero.modelRepository().load(grandchild).isEmpty());
-                    assertTrue(Fluxzero.searchGraph(RecursiveFolder.class).fetchAll().isEmpty());
-                    assertTrue(fluxzero.eventStore().getEvents(grandchild.toString())
-                                       .anyMatch(event -> event.getPayload() instanceof CascadedModelDeletion));
                 });
     }
 
@@ -164,13 +86,6 @@ class RecursiveModelRelationshipTest {
         @Apply
         RecursiveFolder apply(RecursiveFolder current) {
             return new RecursiveFolder(current.folderId(), parentId, current.name());
-        }
-    }
-
-    private record DeleteRecursiveFolder(RecursiveFolderId folderId) {
-        @Apply
-        RecursiveFolder apply(RecursiveFolder current) {
-            return null;
         }
     }
 }

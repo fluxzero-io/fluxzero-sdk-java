@@ -16,18 +16,22 @@ package io.fluxzero.sdk.common.serialization.jackson;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonFilter;
+import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.core.util.JsonParserDelegate;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.deser.DefaultDeserializationContext;
+import com.fasterxml.jackson.databind.deser.std.StringDeserializer;
 import com.fasterxml.jackson.databind.exc.InvalidDefinitionException;
 import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.ser.BeanPropertyWriter;
 import com.fasterxml.jackson.databind.ser.BeanSerializer;
 import com.fasterxml.jackson.databind.ser.impl.UnwrappingBeanPropertyWriter;
@@ -41,6 +45,8 @@ import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.common.search.Inverter;
 import io.fluxzero.common.search.JacksonInverter;
 import io.fluxzero.common.serialization.JsonUtils;
+import io.fluxzero.common.serialization.NullCollectionsAsEmptyModule;
+import io.fluxzero.common.serialization.StripStringsModule;
 import io.fluxzero.sdk.common.serialization.AbstractSerializer;
 import io.fluxzero.sdk.common.serialization.ContentFilter;
 import io.fluxzero.sdk.common.serialization.DeserializationException;
@@ -62,8 +68,11 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import static io.fluxzero.common.ObjectUtils.memoize;
@@ -115,6 +124,9 @@ public class JacksonSerializer extends AbstractSerializer<JsonNode> implements D
     private final Function<String, JavaType> typeCache = memoize(this::getJavaType);
     private final Function<Type, String> typeStringCache = memoize(this::getCanonicalType);
     private final Inverter<JsonNode> inverter;
+    /** Set on a thread that restores a value as it was serialized. */
+    private static final ThreadLocal<Boolean> unchanged = new ThreadLocal<>();
+    private final Supplier<ObjectMapper> unchangedMapper = memoize(this::createUnchangedMapper);
 
     /**
      * Constructs a default JacksonSerializer with no up/downcasters.
@@ -289,12 +301,46 @@ public class JacksonSerializer extends AbstractSerializer<JsonNode> implements D
         return object == null ? NULL_BYTES.clone() : objectMapper.writeValueAsBytes(object);
     }
 
+    @Override
+    public <T> T deserializeUnchanged(SerializedObject<byte[]> data) {
+        Boolean previous = unchanged.get();
+        unchanged.set(true);
+        try {
+            return deserialize(data);
+        } finally {
+            if (previous == null) { unchanged.remove(); }
+        }
+    }
+
+    /**
+     * This serializer's mapper without the conversions of {@link StripStringsModule} and its companion, if it has these.
+     * It keeps the order of sets.
+     */
+    private ObjectMapper createUnchangedMapper() {
+        if (objectMapper.getClass() != JsonMapper.class) { return objectMapper; }
+        Set<Object> modules = objectMapper.getRegisteredModuleIds();
+        JsonMapper.Builder builder = ((JsonMapper) objectMapper).rebuild()
+                .disable(DeserializationFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE)
+                .addModule(new SimpleModule("ordered-sets").addAbstractTypeMapping(Set.class, LinkedHashSet.class));
+        if (modules.contains(StripStringsModule.class.getName())) {
+            builder.addModule(new SimpleModule("unchanged-strings")
+                                      .addDeserializer(String.class, StringDeserializer.instance));
+        }
+        if (modules.contains(NullCollectionsAsEmptyModule.class.getName())) {
+            for (Class<?> type : NullCollectionsAsEmptyModule.TYPES) {
+                builder.withConfigOverride(type, override -> override.setSetterInfo(JsonSetter.Value.empty()));
+            }
+        }
+        return builder.build();
+    }
+
     /**
      * Deserializes a {@link Data} instance into an object of the given type using the Jackson object mapper. Supports
      * {@link JsonNode}, byte arrays and strings as serialized input.
      */
     @Override
     protected Object doDeserialize(Data<?> data, String type) throws Exception {
+        ObjectMapper mapper = unchanged.get() == null ? objectMapper : unchangedMapper.get();
         Data.ByteArrayView byteArrayView = data.byteArrayView();
         if (byteArrayView != null) {
             byte[] bytes = byteArrayView.array();
@@ -307,28 +353,28 @@ public class JacksonSerializer extends AbstractSerializer<JsonNode> implements D
                 return null;
             }
             if (mayContainClassProperty(bytes, offset, length)) {
-                return deserializeWithTypeResolution(objectMapper.createParser(bytes, offset, length),
+                return deserializeWithTypeResolution(mapper, mapper.createParser(bytes, offset, length),
                                                      typeCache.apply(type));
             }
-            return objectMapper.readValue(bytes, offset, length, typeCache.apply(type));
+            return mapper.readValue(bytes, offset, length, typeCache.apply(type));
         }
         Object value = data.getValue();
         if (mayContainClassProperty(value)) {
             JavaType javaType = typeCache.apply(type);
             return switch (value) {
-                case JsonNode v -> deserializeWithTypeResolution(objectMapper.treeAsTokens(v), javaType);
-                case byte[] v -> deserializeWithTypeResolution(objectMapper.createParser(v), javaType);
-                case String v -> deserializeWithTypeResolution(objectMapper.createParser(v), javaType);
+                case JsonNode v -> deserializeWithTypeResolution(mapper, mapper.treeAsTokens(v), javaType);
+                case byte[] v -> deserializeWithTypeResolution(mapper, mapper.createParser(v), javaType);
+                case String v -> deserializeWithTypeResolution(mapper, mapper.createParser(v), javaType);
                 case null -> null;
                 default ->
                         throw new IllegalArgumentException("Incompatible data value type: " + value.getClass());
             };
         }
         return switch (value) {
-            case JsonNode v -> objectMapper.convertValue(v, typeCache.apply(type));
+            case JsonNode v -> mapper.convertValue(v, typeCache.apply(type));
             case byte[] v when Void.class.getName().equals(type) && Arrays.equals(v, NULL_BYTES) -> null;
-            case byte[] v -> objectMapper.readValue(v, typeCache.apply(type));
-            case String v -> objectMapper.readValue(v, typeCache.apply(type));
+            case byte[] v -> mapper.readValue(v, typeCache.apply(type));
+            case String v -> mapper.readValue(v, typeCache.apply(type));
             case null -> null;
             default ->
                     throw new IllegalArgumentException("Incompatible data value type: " + value.getClass());
@@ -383,9 +429,10 @@ public class JacksonSerializer extends AbstractSerializer<JsonNode> implements D
         return ((value - 0x0101010101010101L) & ~value & 0x8080808080808080L) != 0;
     }
 
-    private Object deserializeWithTypeResolution(JsonParser parser, JavaType type) throws IOException {
+    private Object deserializeWithTypeResolution(
+            ObjectMapper mapper, JsonParser parser, JavaType type) throws IOException {
         try (JsonParser resolvingParser = new TypeResolvingJsonParser(parser)) {
-            return objectMapper.readValue(resolvingParser, type);
+            return mapper.readValue(resolvingParser, type);
         }
     }
 

@@ -441,7 +441,7 @@ public interface ModelRepository extends Namespaced<ModelRepository> {
     /**
      * Reconstructs a model and every related descendant at one state boundary. Pathless relationships participate in
      * typed traversal but remain absent from serialized graph documents.
-     * Pending changes from earlier messages in the same ordered tracking segment are included. Use
+     * Changes by earlier messages in the same ordered tracking segment are included: a handler waits for them. Use
      * {@link #loadGraphAt(Id, long)} when an exact durable historical boundary is required.
      */
     default <T> Graph<T> loadGraph(@NonNull Id<T> rootId) {
@@ -475,7 +475,7 @@ public interface ModelRepository extends Namespaced<ModelRepository> {
 
     /**
      * Reconstructs a model graph using exact persisted identity, root type, and optional caller-imposed limits.
-     * Pending changes from earlier messages in the same ordered tracking segment are included.
+     * Changes by earlier messages in the same ordered tracking segment are included: a handler waits for them.
      */
     default <T> Graph<T> loadGraph(
             @NonNull String rootId,

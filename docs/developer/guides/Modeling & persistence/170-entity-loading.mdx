@@ -9,12 +9,13 @@ sidebar:
 import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
 import Jdoclink from '~/components/jdoclink.astro';
 
-`Fluxzero.loadModel(...)` loads one Model by identity. `Fluxzero.loadGraph(...)` provides a lazy Graph for reads that
-also depend on related Models or history.
+`Fluxzero.loadModel(...)` loads one Model by identity and returns it as a `Graph<T>`: the value together with access to
+its related Models and history.
 
 ## Load one Model
 
-Loading a Model does not load its parents or children.
+Loading a Model reads only its own value, from the cache when possible. Its parents and children are read when you ask
+for them.
 
 With an `OrderId extends Id<Order>`, the ID supplies the Model type:
 
@@ -54,15 +55,15 @@ val order: Order? = Fluxzero.loadModel("order-123", Order::class.java).get()
 A typed `Id<Order>` lets Fluxzero infer the Model type.
 </Aside>
 
-## Follow relationships with a Graph
+## Follow relationships
 
-Load a `Graph<T>` when the answer also depends on related state, history or a transition:
+Use the same Graph when the answer also depends on related state, history or a transition:
 
 <Tabs>
 <TabItem label="Java">
 
 ```java
-Graph<Order> graph = Fluxzero.loadGraph(orderId);
+Graph<Order> graph = Fluxzero.loadModel(orderId);
 Order order = graph.get();
 Graph<Order> previous = graph.previous();
 List<LineItem> lines = graph.childModels("lines", LineItem.class);
@@ -72,7 +73,7 @@ List<LineItem> lines = graph.childModels("lines", LineItem.class);
 <TabItem label="Kotlin">
 
 ```kotlin
-val graph: Graph<Order> = Fluxzero.loadGraph(orderId)
+val graph: Graph<Order> = Fluxzero.loadModel(orderId)
 val order: Order? = graph.get()
 val previous: Graph<Order>? = graph.previous()
 val lines: List<LineItem> = graph.childModels("lines", LineItem::class.java)
@@ -85,8 +86,11 @@ val lines: List<LineItem> = graph.childModels("lines", LineItem::class.java)
 Exact historical values require retained event-sourced history. Use `isPresent()` when you need to distinguish an absent node
 before reading it.
 
-Graph navigation is lazy: creating a typed Graph does not load the whole tree. Once its read boundary is established,
-later navigation stays at that boundary. To open a new current view, use `current()`.
+Navigation is lazy and coherent. A value never appears with relationships of a later version: if the Order changed after
+you loaded it, its lines are those of the Order you hold. Once relationships are read, later navigation stays at that
+moment. To open a new current view, use `current()`.
+
+`Fluxzero.loadGraph(...)` returns the same Graph without reading the value first, for code that may not need it.
 The [temporal Graph guide](../temporal-graphs) explains history and navigation;
 <Jdoclink className="Graph" /> lists identity, revision, traversal and update methods.
 
@@ -256,7 +260,8 @@ data class Order(@EntityId val orderId: OrderId, val status: OrderStatus)
 </Tabs>
 
 Fluxzero first checks the model cache, then an applicable snapshot or checkpoint, and finally reads only the required
-suffix of that model's stream. Events are replayed through their `@Apply` methods.
+suffix of that model's stream. Events are replayed through their `@Apply` methods, except where an update
+[used other Models](../model-persistence#updates-that-use-other-models): its result was stored with the event.
 
 ```mermaid
 flowchart LR
@@ -349,7 +354,9 @@ Both `T` and `Graph<T>` are supported. A deleted target can be injected as an em
 requires an existing model. When it does not exist, an event, notification or schedule handler is skipped and a command
 or query is answered with the functional "Not found." error (`ModelErrors.notFound()`); a command or query that carries no ID for
 the model is rejected with a `ValidationException`, also when the model is received by an `@Apply` or rule method
-of that payload. Mark the parameter `@Nullable` to receive `null` instead. `@Association` first checks metadata unless `excludeMetadata = true`.
+of that payload. Mark the parameter `@Nullable` to receive `null` instead. An event, notification or schedule handler
+that asks for one type of a Model hierarchy, such as a record of a sealed interface, is skipped when the Model has another
+type, so a class can have a handler method per type. `@Association` first checks metadata unless `excludeMetadata = true`.
 
 An ordinary event without a Model-commit boundary resolves directly addressed Models at one current pinned boundary. Complete graph-change subscriptions still require durable Model commit
 metadata because they discover every affected root rather than only IDs addressed by the event.
@@ -503,14 +510,14 @@ boundary:
 <TabItem label="Java">
 
 ```java
-Graph<Order> graph = Fluxzero.loadGraph(orderId);
+Graph<Order> graph = Fluxzero.loadModel(orderId);
 ```
 
 </TabItem>
 <TabItem label="Kotlin">
 
 ```kotlin
-val graph: Graph<Order> = Fluxzero.loadGraph(orderId)
+val graph: Graph<Order> = Fluxzero.loadModel(orderId)
 ```
 
 </TabItem>
@@ -554,10 +561,10 @@ attach that response-only value once with `graph.withContext(value)` and read it
 `graph.context(ValueType.class)`. The context is shared by the immutable graph view and is never persisted as Model
 state.
 
-A current graph load inside an ordered tracking batch includes pending model state produced by earlier messages in the
-same routing segment. This includes newly created nodes, changed values and `@Parent` moves. Moving an existing node
+A current graph load inside an ordered tracking batch includes the changes of earlier messages in the same routing
+segment, for which it waits if they are not stored yet. This includes newly created nodes, changed values and `@Parent` moves. Moving an existing node
 into the graph also brings along its durable descendants. `loadGraphAt(...)` is deliberately different: it always
-returns the exact requested historical boundary and never overlays pending batch state.
+returns the exact requested historical boundary and does not wait for earlier messages.
 
 
 For a worked before/after example and the distinction between root revisions and descendant changes, see

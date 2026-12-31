@@ -20,11 +20,11 @@ import io.fluxzero.common.ThrowingConsumer;
 import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.SerializedMessage;
-import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.ThreadLocalContext;
+import io.fluxzero.sdk.modeling.ApplyReads;
 import io.fluxzero.sdk.scheduling.Schedule;
 import io.fluxzero.sdk.tracking.IndexUtils;
 import io.fluxzero.sdk.tracking.handling.LocalExecution;
@@ -346,7 +346,7 @@ public class DeserializingMessage implements HasMessage {
             case SCHEDULE -> new Schedule(
                     m.getPayload(), m.getMetadata(), m.getMessageId(), m.getTimestamp(),
                     m.getMetadata().get(Schedule.scheduleIdMetadataKey),
-                    index == null ? Fluxzero.currentTime() : IndexUtils.timestampFromIndex(index));
+                    index == null ? ApplyReads.now() : IndexUtils.timestampFromIndex(index));
             case WEBREQUEST -> new WebRequest(
                     m, delegate instanceof RestoredPayload ? null : ReceivedJsonBody.of(delegate.getSerializedObject()));
             case WEBRESPONSE -> new WebResponse(m);
@@ -970,6 +970,14 @@ public class DeserializingMessage implements HasMessage {
                 ? null
                 : (V) batchMessage.activeMessageBatchResources
                         .values().get(key);
+    }
+
+    /**
+     * Returns the message at the current position of the tracking batch, or {@code null} outside a batch. While that
+     * message is handled, this is also the result for messages that are handled locally as a consequence.
+     */
+    public static DeserializingMessage getMessageBatchMessage() {
+        return messageBatchMessage.get();
     }
 
     /**

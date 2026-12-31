@@ -21,6 +21,8 @@ import io.fluxzero.common.api.modeling.UpdateRelationships;
 import io.fluxzero.common.caching.Cache;
 import io.fluxzero.common.caching.NoOpCache;
 import io.fluxzero.common.reflection.ReflectionUtils;
+import io.fluxzero.sdk.modeling.ApplyReads;
+import io.fluxzero.sdk.modeling.CommitAttempt;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.AbstractNamespaced;
 import io.fluxzero.sdk.common.Message;
@@ -242,6 +244,7 @@ public class DefaultAggregateRepository extends AbstractNamespaced<AggregateRepo
     @Override
     @SuppressWarnings("unchecked")
     public <T> Entity<T> load(@NonNull Object aggregateId, Class<T> type) {
+        ApplyReads.noteOther();
         Class<?> knownType;
         if (Object.class.equals(type)) {
             Class<?> mappedType = getAggregatesFor(aggregateId).getOrDefault(aggregateId.toString(), Object.class);
@@ -379,6 +382,7 @@ public class DefaultAggregateRepository extends AbstractNamespaced<AggregateRepo
     @SuppressWarnings("unchecked")
     @Override
     public <T> Entity<T> loadFor(@NonNull Object entityId, Class<?> defaultType) {
+        ApplyReads.noteOther();
         Map<String, Class<?>> aggregates = getAggregatesFor(entityId);
         if (aggregates.isEmpty()) {
             return (Entity<T>) load(entityId, defaultType);
@@ -424,6 +428,7 @@ public class DefaultAggregateRepository extends AbstractNamespaced<AggregateRepo
 
     @Override
     public CompletableFuture<Void> deleteAggregate(Object aggregateId) {
+        CommitAttempt.beforeEffect();
         var type = getAggregatesFor(aggregateId).getOrDefault(aggregateId.toString(), Void.class);
         return delegates.apply(type).delete(aggregateId);
     }

@@ -31,8 +31,6 @@ public class GetModelGraphResult extends AbstractRequestResult {
     long requestId;
     List<ModelGraphEdge> edges;
 
-    /** Replacing the page, for example with its expanded form, keeps the edges and the period they cover. */
-    @lombok.With
     GetModelEventsResult events;
 
     /**
@@ -61,6 +59,15 @@ public class GetModelGraphResult extends AbstractRequestResult {
         this.edges = edges;
         this.events = events;
         this.sinceStateIndex = sinceStateIndex;
+    }
+
+    /** Replaces the page, for example with its expanded form, and keeps everything else, including the measured times. */
+    public GetModelGraphResult withEvents(GetModelEventsResult events) {
+        GetModelGraphResult result = new GetModelGraphResult(requestId, edges, events, sinceStateIndex);
+        result.setRequestReceivedTimestamp(getRequestReceivedTimestamp());
+        result.setResponseQueuedTimestamp(getResponseQueuedTimestamp());
+        result.setResponseSendStartTimestamp(getResponseSendStartTimestamp());
+        return result;
     }
 
     @Override

@@ -35,10 +35,10 @@ public class ParentConstraintFastPathBenchmark {
     public static void main(String[] args) {
         Plain before = new Plain("plain", 0);
         Plain after = new Plain("plain", 1);
-        Change change = Change.applied("plain", Plain.class, 0L, null, before, after, null, null, false);
+        Change change = Change.applied("plain", Plain.class, 0L, before, after, null, null, false);
         CommitAttempt attempt = CommitAttempt.fromChanges(
                 0L, List.of("plain"), Map.of("plain", Plain.class), null, List.of(change));
-        Change deletion = Change.applied("plain", Plain.class, 0L, null, before, null, null, null, false);
+        Change deletion = Change.applied("plain", Plain.class, 0L, before, null, null, null, false);
         CommitAttempt deletionAttempt = CommitAttempt.fromChanges(
                 0L, List.of("plain"), Map.of("plain", Plain.class), null, List.of(deletion));
         try (var fluxzero = DefaultFluxzero.builder()

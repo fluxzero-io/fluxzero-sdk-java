@@ -242,6 +242,33 @@ class ModelCommitValidatorTest {
     }
 
     @Test
+    void outcomesRequireAStoredEventAndFollowTheDeletion() {
+        var value = new ModelOutcome(new Data<>(new byte[]{1}, "order", 0));
+        var deletion = new ModelOutcome(null);
+        CommitModels base = publishedCommit(-1L);
+        ModelCommitTarget update = base.getSubsteps().getFirst().getTargets().getFirst();
+        ModelCommitTarget delete = update.toBuilder().delete(true).updateRelationships(true).build();
+        for (ModelCommitTarget valid : List.of(update.toBuilder().outcome(value).build(),
+                                               delete.toBuilder().outcome(deletion).build())) {
+            assertDoesNotThrow(() -> ModelCommitValidator.validate(withTarget(base, valid)));
+        }
+        for (ModelCommitTarget invalid : List.of(
+                update.toBuilder().outcome(deletion).build(), delete.toBuilder().outcome(value).build(),
+                update.toBuilder().outcome(new ModelOutcome(new Data<>((byte[]) null, "order", 0))).build(),
+                update.toBuilder().storeEvent(false).outcome(value).build(),
+                update.toBuilder().updateState(false).outcome(value).build())) {
+            assertThrows(IllegalArgumentException.class,
+                         () -> ModelCommitValidator.validate(withTarget(base, invalid)));
+        }
+    }
+
+    private static CommitModels withTarget(CommitModels base, ModelCommitTarget target) {
+        return new CommitModels(base.getCommitId(), base.getReadStateIndex(), base.getReadModelIds(),
+                List.of(base.getSubsteps().getFirst().toBuilder().targets(List.of(target)).build()),
+                base.getConflictPolicy(), base.getGuarantee(), true);
+    }
+
+    @Test
     void validatesCompleteAliasReplacement() {
         assertDoesNotThrow(() -> ModelCommitValidator.validate(commit(
                 List.of("order-1"),

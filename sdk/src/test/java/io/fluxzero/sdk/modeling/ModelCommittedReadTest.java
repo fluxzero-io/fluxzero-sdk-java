@@ -16,8 +16,16 @@
 
 package io.fluxzero.sdk.modeling;
 
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+import io.fluxzero.sdk.publishing.dataprotection.ProtectData;
+import io.fluxzero.sdk.persisting.keyvalue.client.InMemoryKeyValueStore;
+import io.fluxzero.sdk.persisting.keyvalue.client.KeyValueClient;
+import io.fluxzero.sdk.configuration.ApplicationProperties;
 import io.fluxzero.common.api.modeling.TrackModelUpdates;
 import io.fluxzero.common.api.modeling.TrackModelUpdatesResult;
+import io.fluxzero.common.api.modeling.ModelConflictPolicy;
+import io.fluxzero.common.api.modeling.ModelDeletionCascade;
 import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
@@ -26,24 +34,36 @@ import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.handling.Association;
+import io.fluxzero.sdk.tracking.handling.HandleCommand;
+import io.fluxzero.sdk.tracking.handling.HandleEvent;
+import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import jakarta.annotation.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
@@ -60,6 +80,7 @@ class ModelCommittedReadTest {
 
     final LaggingClient client = new LaggingClient();
     Map<String, String> properties = Map.of();
+    ModelConflictPolicy conflictPolicy = ModelConflictPolicy.RETRY;
     TestFixture fixture;
 
     @AfterEach void close() { if (fixture != null) { fixture.getFluxzero().close(); } }
@@ -71,7 +92,8 @@ class ModelCommittedReadTest {
     void holdCacheAfterFirst(boolean async) throws Exception {
         // The constructor is protected: only an asynchronous fixture has a factory method that takes a client.
         fixture = new TestFixture(DefaultFluxzero.builder().replacePropertySource(
-                source -> new SimplePropertySource(properties)), fluxzero -> List.of(), client, !async) {};
+                source -> new SimplePropertySource(properties)).configureModelConflictHandling(
+                        conflictPolicy, DefaultModelConflictResolver.INSTANCE, 10), fluxzero -> List.of(), client, !async) {};
         fixture.givenCommands(new AddCard("first"));
         awaitCacheTracker();
         // The tracker only knows Models that were loaded after it started.
@@ -87,10 +109,21 @@ class ModelCommittedReadTest {
     static class LaggingClient extends LocalClient {
         final List<String> requests = new CopyOnWriteArrayList<>();
         final Semaphore polling = new Semaphore(0);
+        final BlockingQueue<List<String>> released = new LinkedBlockingQueue<>();
         volatile Runnable beforeCommit;
         volatile boolean unavailable;
 
         LaggingClient() { super(null); }
+
+        @Override
+        protected KeyValueClient createKeyValueClient() {
+            return new InMemoryKeyValueStore() {
+                @Override
+                public CompletableFuture<Void> releaseProtectedValues(String owner, List<String> keys) {
+                    return super.releaseProtectedValues(owner, keys).thenRun(() -> released.add(keys));
+                }
+            };
+        }
 
         @Override
         protected EventStoreClient createEventStoreClient() {
@@ -141,84 +174,19 @@ class ModelCommittedReadTest {
                 .expectNoEventsLike(command.getClass());
     }
 
+    /** Also if it found none in the state that the cache still showed. */
     @ParameterizedTest @ValueSource(booleans = {false, true})
-    void aRuleSeesAModelThatWasJustCommitted(boolean async) throws Exception {
+    void aStagedFunctionSeesAJustCommittedChild(boolean async) throws Exception {
         holdCacheAfterFirst(async);
-        assertRefused(new LinkByRule("first", "second"));
-        fixture.givenCommands(new AddCard("second"));
-        fixture.whenCommand(new LinkByRule("first", "second")).expectSuccessfulResult()
-                .expectEvents(LinkByRule.class);
-        assertEquals(1, links("first"));
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void anApplySeesAModelThatWasJustCommitted(boolean async) throws Exception {
-        holdCacheAfterFirst(async);
-        fixture.whenCommand(new LinkByApply("first", "second")).expectExceptionalResult().expectNoEvents();
-        fixture.givenCommands(new AddCard("second"));
-        fixture.whenCommand(new LinkByApply("first", "second")).expectSuccessfulResult()
-                .expectEvents(LinkByApply.class);
-        assertEquals(1, links("first"));
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void anApplyInterceptorSeesAModelThatWasJustCommitted(boolean async) throws Exception {
-        holdCacheAfterFirst(async);
-        assertRefused(new LinkByInterceptor("first", "second"));
-        fixture.givenCommands(new AddCard("second"));
-        fixture.whenCommand(new LinkByInterceptor("first", "second")).expectSuccessfulResult();
-        assertEquals(1, links("first"));
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void anAfterHandlerRuleSeesAModelThatWasJustCommitted(boolean async) throws Exception {
-        holdCacheAfterFirst(async);
-        assertRefused(new LinkByAfterHandlerRule("first", "second"));
-        fixture.givenCommands(new AddCard("second"));
-        fixture.whenCommand(new LinkByAfterHandlerRule("first", "second")).expectSuccessfulResult();
-        assertEquals(1, links("first"));
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void aRuleSeesTheJustCommittedValueOfAModelThatExistedBefore(boolean async) throws Exception {
-        holdCacheAfterFirst(async);
-        assertRefused(new LinkToLinked("first", "second"));
-        fixture.givenCommands(new AddCard("second"));
-        assertRefused(new LinkToLinked("first", "second"));
-        fixture.givenCommands(new Link("second"));
-        fixture.whenCommand(new LinkToLinked("first", "second")).expectSuccessfulResult();
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void aRuleSeesAJustCommittedChild(boolean async) throws Exception {
-        holdCacheAfterFirst(async);
-        assertRefused(new LinkWithNote("first"));
         fixture.givenCommands(new AddNote("note", "first"));
-        fixture.whenCommand(new LinkWithNote("first")).expectSuccessfulResult();
-        assertEquals(1, links("first"));
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void aRuleSeesAJustCommittedAlias(boolean async) throws Exception {
-        holdCacheAfterFirst(async);
-        assertRefused(new LinkByLabel("first", "blue"));
-        fixture.givenCommands(new AddLabel("label", "blue"));
-        fixture.whenCommand(new LinkByLabel("first", "blue")).expectSuccessfulResult();
-        assertEquals(1, links("first"));
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void rulesAndAppliesSeeAJustCommittedDocument(boolean async) throws Exception {
-        holdCacheAfterFirst(async);
-        assertRefused(new LinkByDocument("first", "document", 1));
-        fixture.givenCommands(new PutDocument("document", 1));
-        fixture.whenCommand(new LinkByDocument("first", "document", 1)).expectSuccessfulResult();
-        fixture.givenCommands(new PutDocument("document", 2));
-        fixture.whenCommand(new LinkByDocument("first", "document", 2)).expectSuccessfulResult();
-        fixture.givenCommands(new PutDocument("document", 3));
-        fixture.whenCommand(new LinkByDocumentInApply("first", "document")).expectSuccessfulResult();
-        fixture.givenCommands(new PutDocument("document", 4));
-        fixture.whenCommand(new LinkByDocumentCheck("first", "document", 4)).expectSuccessfulResult();
+        fixture.whenExecuting(fc -> {
+            Graph<Card> card = Fluxzero.loadModel("first", Card.class).stageChanges();
+            card.update(value -> new Card("first", 5 + card.children(Note.class).size()));
+            assertEquals(6, card.get().links());
+            Fluxzero.assertAndApply(new AddNote("later", "first"));
+            card.commit();
+        }).expectSuccessfulResult();
+        assertEquals(7, links("first"));
     }
 
     /** A document has no earlier state: the read at the cached boundary fails, and a rule can hide that failure. */
@@ -244,36 +212,19 @@ class ModelCommittedReadTest {
         }
     }
 
-    /** Also when the nested check depends on nothing but the changed Model. */
+    /** What the first evaluation refused is not stored, and the repeated one that changes nothing does not need it either. */
     @ParameterizedTest @ValueSource(booleans = {false, true})
-    void aNestedCheckSeesWhatAnotherInstanceChanged(boolean async) throws Exception {
-        holdCacheAfterFirst(async);
-        assertRefused(new LinkIfLinkedByCheck("first"));
-        try (Fluxzero other = otherInstance()) {
-            other.apply(fc -> { Fluxzero.assertAndApply(new Link("first")); return null; });
-            fixture.whenCommand(new LinkIfLinkedByCheck("first")).expectSuccessfulResult();
-            assertEquals(2, links("first"));
-        }
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void aNestedCheckSelectsAJustCommittedAliasTarget(boolean async) throws Exception {
-        properties = Map.of("fluxzero.model.aliasTargets", "true");
-        holdCacheAfterFirst(async);
-        fixture.givenCommands(new AddLabel("label", "blue"));
-        fixture.whenCommand(new LinkByAliasTargetCheck("first", "blue")).expectSuccessfulResult();
-        assertEquals(1, links("first"));
-    }
-
-    /** Replay uses the Model that the alias selected in the evaluation that was committed. */
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void anApplyThatSeesAJustCommittedAliasReplaysTheSameSelection(boolean async) throws Exception {
-        holdCacheAfterFirst(async);
-        fixture.whenCommand(new LinkByLabelInApply("first", "blue")).expectExceptionalResult();
-        fixture.givenCommands(new AddLabel("label", "blue"));
-        fixture.whenCommand(new LinkByLabelInApply("first", "blue")).expectSuccessfulResult();
-        fixture.givenCommands(new RenameLabel("label", "red"));
-        assertEquals("label".length(), links("first"));
+    void aRepeatedUpdateReleasesTheProtectedValuesThatItDoesNotUse(boolean refusedAgain) throws Exception {
+        properties = Map.of(ApplicationProperties.MANAGE_PROTECTED_DATA_LIFECYCLE_PROPERTY, "true");
+        holdCacheAfterFirst(true);
+        fixture.givenCommands(new AddCard("second"), new Link("second"));
+        checks.set(0);
+        var then = fixture.whenCommand(new CheckCode("first", "second", refusedAgain ? 2 : 1, "secret"));
+        if (refusedAgain) { then.expectExceptionalResult(IllegalCommandException.class); } else { then.expectSuccessfulResult(); }
+        assertEquals(2, checks.get());
+        List<String> released = client.released.poll(5, TimeUnit.SECONDS);
+        assertEquals(1, released.size());
+        assertNull(client.getKeyValueClient().getValue(released.getFirst()));
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
@@ -289,67 +240,15 @@ class ModelCommittedReadTest {
             fixture.whenExecuting(fc -> entryPoint.accept(update)).expectSuccessfulResult();
         }
         assertEquals(1, links("first"));
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void aRuleSeesAModelThatAnotherInstanceCommitted(boolean async) throws Exception {
-        holdCacheAfterFirst(async);
-        try (Fluxzero other = otherInstance()) {
-            other.apply(fc -> { Fluxzero.assertAndApply(new AddCard("second")); return null; });
-            fixture.whenCommand(new LinkByRule("first", "second")).expectSuccessfulResult();
-            assertEquals(1, links("first"));
-        }
-    }
-
-    /** The conflict is on "first" alone, so its boundary precedes the commit of "third". */
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void aRetryAfterAConflictSeesAModelThatWasCommittedSince(boolean async) throws Exception {
-        holdCacheAfterFirst(async);
-        try (Fluxzero other = otherInstance()) {
-            for (Object command : List.of(new LinkOnceLinked("first", "third"), new LinkOnceLinkedByCheck("first", "fourth"))) {
-                client.beforeCommit = () -> other.apply(fc -> {
-                    Fluxzero.assertAndApply(new Link("first"));
-                    Fluxzero.assertAndApply(new AddCard(((Linking) command).other()));
-                    return null;
-                });
-                fixture.whenCommand(command).expectSuccessfulResult();
-            }
-            assertEquals(4, links("first"));
-        }
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void aRefusalOnTheChangedModelAfterAConflictMakesNoRequest(boolean async) throws Exception {
-        holdCacheAfterFirst(async);
-        try (Fluxzero other = otherInstance()) {
-            // The first commit of the other instance starts its own cache.
-            other.apply(fc -> { Fluxzero.assertAndApply(new AddCard("other")); return null; });
-            awaitCacheTracker();
-            client.beforeCommit = () -> other.apply(fc -> { Fluxzero.assertAndApply(new Link("first")); return null; });
-            client.requests.clear();
-            assertRefused(new LinkUnlinked("first"));
-            assertEquals(0, Collections.frequency(client.requests, "updates"));
-        }
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void aNestedCheckOfADocumentOnlyVerifiesThatDocument(boolean async) throws Exception {
-        holdCacheAfterFirst(async);
-        fixture.givenCommands(new PutDocument("document", 1));
-        for (int i = 0; i < 300; i++) { fixture.givenCommands(new AddCard("card" + i)); }
-        // More commits than one request returns do not cause another evaluation.
-        for (String documentId : List.of("document", "missing")) {
-            checks.set(0);
-            client.requests.clear();
-            assertRefused(new RaiseDocumentByCheck(documentId, 2));
-            assertEquals(1, checks.get());
-            assertEquals(0, Collections.frequency(client.requests, "updates"));
-        }
-        fixture.whenCommand(new RaiseDocumentByCheck("document", 1)).expectSuccessfulResult();
-        try (Fluxzero other = otherInstance()) {
-            other.apply(fc -> { Fluxzero.assertAndApply(new PutDocument("document", 5)); return null; });
-            fixture.whenCommand(new RaiseDocumentByCheck("document", 5)).expectSuccessfulResult();
-        }
+        fixture.whenExecuting(fc -> Fluxzero.loadModel("first", Card.class).stageChanges()
+                .apply(new LinkToExisting("first", "second")).commit()).expectSuccessfulResult();
+        assertEquals(2, links("first"));
+        // An earlier state is only computed on.
+        fixture.givenCommands(new Link("second")).whenExecuting(fc -> {
+            Graph<Card> first = Fluxzero.loadModel("first", Card.class);
+            assertEquals(2, first.get().links());
+            assertEquals(1, first.atStateIndex(first.stateIndex()).apply(new CopyLinks("first", "second")).get().links());
+        }).expectSuccessfulResult();
     }
 
     /** A command on a parent that children protect only verifies its cached value when it reads another Model. */
@@ -384,28 +283,169 @@ class ModelCommittedReadTest {
         expectChecksAndRequests(1, List.of("events"), new LinkByRule("first", "second"));
     }
 
-    void expectChecksAndRequests(int expectedChecks, List<String> expectedRequests, Object command) {
-        checks.set(0);
-        client.requests.clear();
-        try {
-            fixture.getFluxzero().apply(fc -> Fluxzero.sendCommandAndWait(command));
-        } catch (IllegalCommandException refused) {
-            // Only the work it took matters here.
-        }
-        assertEquals(expectedChecks, checks.get());
-        assertEquals(expectedRequests, client.requests);
+    /** Nothing is committed for such an update, so no conflict tells that it missed a commit. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void anUpdateWithoutChangesIsEvaluatedAgainWhenItMissedACommit(boolean async) throws Exception {
+        holdCacheAfterFirst(async);
+        fixture.givenCommands(new AddCard("second"), new CopyLinks("first", "second"));
+        assertEquals(0, links("first"));
+        assertRefused(new Refuse("first"));
+        fixture.givenCommands(new Link("second"));
+        fixture.whenCommand(new CopyLinks("first", "second")).expectSuccessfulResult();
+        assertEquals(1, links("first"));
+        assertRefused(new Refuse("first"));
+        fixture.givenCommands(new AddCard("third"), new Link("third"), new Link("third"));
+        fixture.whenCommand(new CopyLinksIfPresent("first", "third")).expectSuccessfulResult();
+        assertEquals(2, links("first"));
+        assertRefused(new Refuse("first"));
+        // Commits that the result does not depend on do not cause another evaluation.
+        expectChecksAndRequests(1, List.of("events", "updates"), new CopyLinks("first", "third"));
+        expectChecksAndRequests(1, List.of(), new KeepLinks("first"));
+    }
+
+    /** The evaluation on its own last commit can still miss a later one by another application. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void anUpdateThatCannotBeRetriedAlsoSeesWhatAnotherInstanceChanged(boolean async) throws Exception {
+        conflictPolicy = ModelConflictPolicy.FAIL;
+        otherInstance().execute(fc -> Fluxzero.assertAndApply(new AddCard("other")));
+        holdCacheAfterFirst(async);
+        fixture.givenCommands(new AddCard("later"));
+        otherInstance().execute(fc -> Fluxzero.assertAndApply(new Link("other")));
+        fixture.whenCommand(new CopyLinks("first", "other")).expectSuccessfulResult();
+        assertEquals(1, links("first"));
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
-    void aRefusalStandsWhenTheStorageCannotTellWhatWasCommitted(boolean async) throws Exception {
+    void aRuleOfAnUpdateWithoutChangesSendsOnce(boolean async) throws Exception {
         holdCacheAfterFirst(async);
-        fixture.givenCommands(new AddCard("second"));
-        client.unavailable = true;
-        assertRefused(new LinkByRule("first", "second"));
+        List<Object> sent = new CopyOnWriteArrayList<>();
+        fixture.registerHandlers(new Object() {
+            @LocalHandler @HandleEvent void handle(String event) { sent.add(event); }
+        }).givenCommands(new AddCard("second"));
+        assertFalse(isRefused(new SendAndKeep("first", "second")));
+        assertEquals(List.of("checked"), sent);
     }
 
-    interface Linking {
-        String other();
+    static Stream<Arguments> commitsByRules() {
+        return Stream.of(false, true).flatMap(async -> Arrays.stream(LinkBy.values())
+                .map(how -> Arguments.of(async, how)));
+    }
+
+    /** What a rule commits itself, also indirectly, is not a commit that its update missed. */
+    @ParameterizedTest @MethodSource("commitsByRules")
+    void anEvaluationThatStoredSomethingIsNotRepeated(boolean async, LinkBy how) throws Exception {
+        otherInstance().execute(fc -> Stream.of("second", "third", "wrapper").forEach(
+                id -> Fluxzero.assertAndApply(new AddCard(id))));
+        holdCacheAfterFirst(async);
+        checks.set(0);
+        assertTrue(isRefused(new LinkInRule("first", "second", how, true)));
+        assertEquals(1, checks.get());
+        assertEquals(1, links("second"));
+        assertFalse(isRefused(new LinkInRule("first", "second", how, false)));
+        assertFalse(isRefused(new LinkInRuleAndApply("first", "second", "third", how)));
+        assertEquals(3, links("second"));
+        assertEquals(1, links("third"));
+    }
+
+    /** A rule only commits something itself on a state that misses no other commit, so that this happens once. */
+    @ParameterizedTest @MethodSource("commitsByRules")
+    void aRuleStoresNothingOnAnOldState(boolean async, LinkBy how) throws Exception {
+        Fluxzero other = otherInstance();
+        other.execute(fc -> Stream.of("second", "wrapper").forEach(id -> Fluxzero.assertAndApply(new AddCard(id))));
+        holdCacheAfterFirst(async);
+        fixture.givenCommands(new AddCard("third"));
+        assertFalse(isRefused(new LinkAndRequire("first", "second", "third", how)));
+        assertEquals(1, links("second"));
+        other.execute(fc -> Fluxzero.assertAndApply(new Link("first")));
+        assertTrue(isRefused(new LinkAndRequire("first", "second", "absent", how)));
+        assertEquals(2, links("second"));
+        assertEquals(2, links("first"));
+    }
+
+    /** The cached parent that children protect is only compared with the storage when something else is read or stored. */
+    @ParameterizedTest @MethodSource("commitsByRules")
+    void aRuleStoresNothingOnAnOldProtectedParent(boolean async, LinkBy how) throws Exception {
+        Fluxzero other = otherInstance();
+        other.execute(fc -> Stream.of("second", "wrapper").forEach(id -> Fluxzero.assertAndApply(new AddCard(id))));
+        holdCacheAfterFirst(async);
+        fixture.givenCommands(new PutShelf("shelf", 1), new AddBook("book", "shelf"));
+        assertRefused(new RaiseShelfByCheck("shelf", 2));
+        other.execute(fc -> Fluxzero.assertAndApply(new PutShelf("shelf", 5)));
+        assertTrue(isRefused(new RaiseShelfAndRequire("shelf", "second", "absent", how)));
+        assertEquals(1, links("second"));
+    }
+
+    /** A handler that a rule calls by sending something is a part of its evaluation, which stops there if it is old. */
+    @ParameterizedTest @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void aLocalHandlerThatARuleCallsStoresNothingOnAnOldState(boolean async, boolean event) throws Exception {
+        holdCacheAfterFirst(async);
+        fixture.registerHandlers(new Object() {
+            @LocalHandler @HandleCommand void handle(LinkLater command) { Fluxzero.assertAndApply(new Link(command.cardId())); }
+            @LocalHandler @HandleEvent void on(LinkLater event) { Fluxzero.assertAndApply(new Link(event.cardId())); }
+        }).givenCommands(new AddCard("second"));
+        checks.set(0);
+        assertFalse(isRefused(new LinkByLocalHandler("first", "second", event)));
+        assertEquals(1, checks.get());
+        assertEquals(1, links("second"));
+        assertEquals(1, links("first"));
+    }
+
+    @ParameterizedTest @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void anUpdateOfWhichARuleSentSomethingIsNotRefusedOnAnOldState(boolean async, boolean inApply) throws Exception {
+        holdCacheAfterFirst(async);
+        fixture.givenCommands(new AddCard("second"));
+        assertFalse(isRefused(new SendAndLink("first", "second", inApply)));
+        assertEquals(1, links("first"));
+    }
+
+    /** What the rule stores itself does not hide that it missed the commit of another Model. */
+    @ParameterizedTest @CsvSource({"false,COMMIT", "false,COMMIT_ASYNC", "false,COMMIT_ALL",
+                                   "true,COMMIT", "true,COMMIT_ASYNC", "true,COMMIT_ALL"})
+    void anUpdateOfWhichARuleStoredSomethingIsNotRefusedOnAnOldState(boolean async, LinkBy how) throws Exception {
+        holdCacheAfterFirst(async);
+        fixture.givenCommands(new AddCard("second"), new AddCard("third"));
+        assertFalse(isRefused(new LinkAndRequire("first", "second", "third", how)));
+        assertEquals(1, links("first"));
+        assertTrue(isRefused(new LinkAndRequire("first", "second", "absent", how)));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void aRuleChangesAnAggregateOnce(boolean async) throws Exception {
+        holdCacheAfterFirst(async);
+        fixture.givenCommands(new AddCard("second"));
+        assertFalse(isRefused(new TotalInRule("first", "second")));
+        int count = fixture.getFluxzero().apply(fc -> Fluxzero.loadAggregate("total", Total.class).get().count());
+        assertEquals(1, count);
+    }
+
+    /** The interceptor lets this command read the current state, although the cache holds an earlier one. */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void theHistoryOfAModelIncludesWhatAnotherInstanceChanged(boolean async) throws Exception {
+        holdCacheAfterFirst(async);
+        try (Fluxzero other = otherInstance()) {
+            other.apply(fc -> { Fluxzero.assertAndApply(new Link("first")); return null; });
+            fixture.givenCommands(new LinkByInterceptor("first", "first"))
+                    .whenApplying(fc -> Stream.iterate(Fluxzero.loadGraph("first", Card.class), Objects::nonNull, Graph::previous)
+                            .map(card -> card.get().links()).toList())
+                    .expectResult(List.of(2, 1, 0));
+        }
+    }
+
+    private boolean isRefused(Object command) {
+        try {
+            fixture.getFluxzero().apply(fc -> Fluxzero.sendCommandAndWait(command));
+            return false;
+        } catch (IllegalCommandException refused) {
+            return true;
+        }
+    }
+
+    void expectChecksAndRequests(int expectedChecks, List<String> expectedRequests, Object command) {
+        checks.set(0);
+        client.requests.clear();
+        isRefused(command); // Only the work it took matters here.
+        assertEquals(expectedChecks, checks.get());
+        assertEquals(expectedRequests, client.requests);
     }
 
     @Model(searchable = false)
@@ -416,37 +456,11 @@ class ModelCommittedReadTest {
     @Model(searchable = false)
     record Note(@EntityId String noteId, @Parent(Card.class) String cardId) {}
 
-    @Model(searchable = false)
-    record Label(@EntityId String labelId, @Alias String name) {}
-
     @Model(persistence = ModelPersistence.DOCUMENT)
     record Document(@EntityId String documentId, int version) {}
 
     record PutDocument(String documentId, int version) {
         @Apply Document apply(@Nullable Document current) { return new Document(documentId, version); }
-    }
-
-    record LinkByDocument(String cardId, String documentId, int version) {
-        @AssertLegal void check() {
-            Document document = Fluxzero.loadGraph(documentId, Document.class).get();
-            require(document != null && document.version() == version);
-        }
-        @Apply Card apply(Card card) { return card.link(); }
-    }
-
-    record LinkByDocumentInApply(String cardId, String documentId) {
-        @Apply Card apply(Card card) {
-            return new Card(cardId, card.links() + Fluxzero.loadModel(documentId, Document.class).get().version());
-        }
-    }
-
-    record LinkByDocumentCheck(String cardId, String documentId, int version) {
-        @AssertLegal void check() { Fluxzero.assertLegal(new CheckDocument(documentId, version)); }
-        @Apply Card apply(Card card) { return card.link(); }
-    }
-
-    record CheckDocument(String documentId, int version) {
-        @AssertLegal void check(Document document) { require(document.version() == version); }
     }
 
     record LinkByHiddenRead(String cardId, String documentId, int version, boolean untyped, boolean nested) {
@@ -461,23 +475,12 @@ class ModelCommittedReadTest {
         @AssertLegal void check() {
             Object value;
             try {
-                value = untyped ? Fluxzero.loadEntity((Object) readId).get()
+                value = untyped ? Fluxzero.loadModel((Object) readId).get()
                         : Fluxzero.loadModel(readId, Document.class).get();
             } catch (RuntimeException failure) {
                 throw new IllegalCommandException("Refused");
             }
             require(value instanceof Document document && document.version() == version);
-        }
-    }
-
-    record RaiseDocumentByCheck(String documentId, int version) {
-        @AssertLegal void check() { Fluxzero.assertLegal(new CheckVersion(documentId, version)); }
-        @Apply Document apply(@Nullable Document current) { return new Document(documentId, version + 1); }
-    }
-
-    record CheckVersion(String documentId, int version) {
-        @AssertLegal void check(@Nullable Document document) {
-            require(document != null && document.version() == version);
         }
     }
 
@@ -502,30 +505,8 @@ class ModelCommittedReadTest {
         @AssertLegal void check(Shelf shelf) { require(shelf.version() == version); }
     }
 
-    record LinkIfLinkedByCheck(String cardId) {
-        @AssertLegal void check() { Fluxzero.assertLegal(new CheckLinked(cardId)); }
-        @Apply Card apply(Card card) { return card.link(); }
-    }
-
-    record CheckLinked(String cardId) {
-        @AssertLegal void check(Card card) { require(card.links() > 0); }
-    }
-
-    record LinkByAliasTargetCheck(String cardId, String name) {
-        @AssertLegal void check() { Fluxzero.assertLegal(new CheckLabel(name)); }
-        @Apply Card apply(Card card) { return card.link(); }
-    }
-
-    record CheckLabel(String name) {
-        @AssertLegal void check(Label label) { require(label != null); }
-    }
-
     record AddCard(String cardId) { @Apply Card apply() { return new Card(cardId, 0); } }
     record AddNote(String noteId, String cardId) { @Apply Note apply() { return new Note(noteId, cardId); } }
-    record AddLabel(String labelId, String name) { @Apply Label apply() { return new Label(labelId, name); } }
-    record RenameLabel(String labelId, String name) {
-        @Apply Label apply(Label label) { return new Label(labelId, name); }
-    }
     record Link(String cardId) { @Apply Card apply(Card card) { return card.link(); } }
 
     static void require(boolean condition) {
@@ -533,13 +514,17 @@ class ModelCommittedReadTest {
         if (!condition) { throw new IllegalCommandException("Refused"); }
     }
 
-    record Refuse(String cardId) {
-        @AssertLegal void check(Card card) { require(card.links() < 0); }
-        @Apply Card apply(Card card) { return card.link(); }
+    record CheckCode(String cardId, String other, int links, @ProtectData String code) {
+        @AssertLegal void check() {
+            checks.incrementAndGet();
+            Graph<Card> card = Fluxzero.loadModel(other, Card.class);
+            if (card.isEmpty() || card.get().links() != links) { throw new IllegalCommandException("Not " + code); }
+        }
+        @Apply Card apply(Card card) { return card; }
     }
 
-    record LinkUnlinked(String cardId) {
-        @AssertLegal void check(Card card) { require(card.links() == 0); }
+    record Refuse(String cardId) {
+        @AssertLegal void check(Card card) { require(card.links() < 0); }
         @Apply Card apply(Card card) { return card.link(); }
     }
 
@@ -548,65 +533,136 @@ class ModelCommittedReadTest {
         @Apply Card apply(Card card) { return card.link(); }
     }
 
-    record LinkByApply(String cardId, String other) {
+    record CopyLinks(String cardId, String other) {
         @Apply Card apply(Card card) {
-            return new Card(cardId, card.links() + Fluxzero.loadModel(other, Card.class).get().links() + 1);
+            checks.incrementAndGet();
+            return new Card(cardId, Fluxzero.loadModel(other, Card.class).get().links());
         }
     }
 
+    record CopyLinksIfPresent(String cardId, String other) {
+        @InterceptApply Object intercept() {
+            return Fluxzero.loadModel(other, Card.class).isPresent() ? new CopyLinks(cardId, other) : List.of();
+        }
+    }
+
+    record SendAndKeep(String cardId, String other) {
+        @AssertLegal void check(Card card) {
+            checks.incrementAndGet();
+            Fluxzero.loadModel(other, Card.class).get();
+            Fluxzero.publishEvent("checked");
+        }
+        @Apply Card apply(Card card) { return card; }
+    }
+
+    enum LinkBy {
+        COMMIT, COMMIT_ASYNC, COMMIT_ALL, INDIRECT, IN_CHECK, DELETE_FIRST;
+
+        void link(String cardId) {
+            switch (this) {
+                case COMMIT -> Fluxzero.assertAndApply(new Link(cardId));
+                case COMMIT_ASYNC -> Fluxzero.assertAndApplyAsync(new Link(cardId)).join();
+                case COMMIT_ALL -> Fluxzero.assertAndApplyAllAsync(List.of(new Link(cardId))).join();
+                case INDIRECT -> Fluxzero.assertAndApply(new LinkInRule("wrapper", cardId, COMMIT, false));
+                case IN_CHECK -> Fluxzero.assertLegal(new LinkInRule("wrapper", cardId, COMMIT, false));
+                case DELETE_FIRST -> {
+                    Fluxzero.get().modelRepository().deleteModel("wrapper", ModelDeletionCascade.NONE).join();
+                    COMMIT.link(cardId);
+                }
+            }
+        }
+    }
+
+    record LinkAndRequire(String cardId, String linked, String required, LinkBy how) {
+        @AssertLegal void check(Card card) {
+            Fluxzero.publishEvent("checked");
+            how.link(linked);
+            require(Fluxzero.loadModel(required, Card.class).isPresent());
+        }
+        @Apply Card apply(Card card) { return card.link(); }
+    }
+
+    record RaiseShelfAndRequire(String shelfId, String linked, String required, LinkBy how) {
+        @AssertLegal void check() {
+            how.link(linked);
+            require(Fluxzero.loadModel(required, Card.class).isPresent());
+        }
+        @Apply Shelf apply(Shelf shelf) { return new Shelf(shelfId, shelf.version() + 1); }
+    }
+
+    record LinkLater(String cardId) {}
+
+    record LinkByLocalHandler(String cardId, String other, boolean event) {
+        @AssertLegal void check(Card card) {
+            if (event) { Fluxzero.publishEvent(new LinkLater(other)); }
+            else { Fluxzero.sendAndForgetCommand(new LinkLater(other)); }
+            checks.incrementAndGet();
+        }
+        @Apply Card apply(Card card) { return card.link(); }
+    }
+
+    record LinkInRuleAndApply(String cardId, String inRule, String inApply, LinkBy how) {
+        @AssertLegal void check(Card card) { how.link(inRule); }
+        @Apply Card apply(Card card) {
+            Fluxzero.assertAndApply(new Link(inApply));
+            return card.link();
+        }
+    }
+
+    record LinkInRule(String cardId, String other, LinkBy how, boolean refuse) {
+        @AssertLegal void check(Card card) {
+            if (refuse) {
+                checks.incrementAndGet();
+                Fluxzero.loadModel(other, Card.class).get();
+            }
+            how.link(other);
+            if (refuse) {
+                Fluxzero.loadModel(other, Card.class).get();
+                throw new IllegalCommandException("refused");
+            }
+        }
+        @Apply Card apply(Card card) { return card; }
+    }
+
+    record KeepLinks(String cardId) {
+        @Apply Card apply(Card card) {
+            checks.incrementAndGet();
+            return card;
+        }
+    }
+
+    record LinkToExisting(String cardId, String other) {
+        @Apply Card apply(Card card, @Association("other") Card other) { return card.link(); }
+    }
+
+    // Stored before the result, unlike with the default policy.
+    @Aggregate(commitPolicy = AggregateCommitPolicy.SYNC_AFTER_HANDLER) record Total(@EntityId String totalId, int count) {}
+    record AddTotal(String totalId) {
+        @Apply Total create() { return new Total(totalId, 1); }
+        @Apply Total apply(Total total) { return new Total(totalId, total.count() + 1); }
+    }
+    record TotalInRule(String cardId, String other) {
+        @AssertLegal void check(Card card) {
+            checks.incrementAndGet();
+            Fluxzero.loadModel(other, Card.class).get();
+            Fluxzero.loadAggregate("total", Total.class).apply(new AddTotal("total"));
+        }
+        @Apply Card apply(Card card) { return card; }
+    }
+    record SendAndLink(String cardId, String other, boolean inApply) {
+        @AssertLegal void check() {
+            Fluxzero.publishEvent("checked");
+            if (!inApply) { require(Fluxzero.loadModel(other, Card.class).isPresent()); }
+        }
+        @Apply Card apply(Card card) {
+            if (inApply) { Fluxzero.assertAndApply(new Link(other)); }
+            return card.link();
+        }
+    }
     record LinkByInterceptor(String cardId, String other) {
         @InterceptApply Link intercept() {
             require(Fluxzero.loadGraph(other, Card.class).get() != null);
             return new Link(cardId);
         }
     }
-
-    record LinkByAfterHandlerRule(String cardId, String other) {
-        @AssertLegal(afterHandler = true) void check() {
-            require(Fluxzero.loadGraph(other, Card.class).get() != null);
-        }
-        @Apply Card apply(Card card) { return card.link(); }
-    }
-
-    record LinkToLinked(String cardId, String other) {
-        @AssertLegal void check() {
-            Card value = Fluxzero.loadGraph(other, Card.class).get();
-            require(value != null && value.links() > 0);
-        }
-        @Apply Card apply(Card card) { return card.link(); }
-    }
-
-    record LinkWithNote(String cardId) {
-        @AssertLegal void check() {
-            require(!Fluxzero.loadGraph(cardId, Card.class).children(Note.class).isEmpty());
-        }
-        @Apply Card apply(Card card) { return card.link(); }
-    }
-
-    record LinkByLabel(String cardId, String name) {
-        @AssertLegal void check() { require(Fluxzero.loadGraph(name, Label.class).get() != null); }
-        @Apply Card apply(Card card) { return card.link(); }
-    }
-
-    record LinkByLabelInApply(String cardId, String name) {
-        @Apply Card apply(Card card) {
-            return new Card(cardId, card.links() + Fluxzero.loadGraph(name, Label.class).get().labelId().length());
-        }
-    }
-
-    /** Reads the other Card only in the retry, when the Card already has the link of the conflicting commit. */
-    record LinkOnceLinked(String cardId, String other) implements Linking {
-        @AssertLegal void check(Card card) {
-            if (card.links() == 1) { require(Fluxzero.loadGraph(other, Card.class).get() != null); }
-        }
-        @Apply Card apply(Card card) { return card.link(); }
-    }
-
-    record LinkOnceLinkedByCheck(String cardId, String other) implements Linking {
-        @AssertLegal void check(Card card) {
-            if (card.links() == 3) { Fluxzero.assertLegal(new Link(other)); }
-        }
-        @Apply Card apply(Card card) { return card.link(); }
-    }
-
 }

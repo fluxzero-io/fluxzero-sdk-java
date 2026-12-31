@@ -22,7 +22,11 @@ import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.core.util.JsonParserDelegate;
+import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import com.fasterxml.jackson.databind.deser.std.StdDeserializer;
+import com.fasterxml.jackson.databind.deser.std.StringDeserializer;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import io.fluxzero.common.api.internal.BinaryWire;
 import io.fluxzero.common.serialization.NullCollectionsAsEmptyModule;
@@ -35,6 +39,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -371,10 +376,10 @@ public final class Metadata {
      * for this Metadata object.
      *
      * @param entries a map containing key-value pairs representing the metadata. Keys and values must be non-null and
-     *                of type String.
+     *                of type String. JSON values are used as they are: they are not trimmed, and a blank one is not null.
      */
     @JsonCreator
-    private Metadata(Map<String, String> entries) {
+    private Metadata(@JsonDeserialize(using = EntriesDeserializer.class) Map<String, String> entries) {
         this(entries, null);
     }
 
@@ -875,6 +880,24 @@ public final class Metadata {
 
     private JsonParser classNameMappingParser(String value) throws IOException {
         return new ClassNameMappingJsonParser(objectMapper.createParser(value));
+    }
+
+    /** Reads values as they are, while the mapper may trim other strings and turn blank ones into null. */
+    private static class EntriesDeserializer extends StdDeserializer<Map<String, String>> {
+        private EntriesDeserializer() { super(Map.class); }
+
+        @Override
+        public Map<String, String> deserialize(JsonParser parser, DeserializationContext context) throws IOException {
+            Map<String, String> result = new LinkedHashMap<>();
+            if (parser.isExpectedStartObjectToken()) { parser.nextToken(); }
+            while (parser.hasToken(JsonToken.FIELD_NAME)) {
+                String key = parser.currentName();
+                result.put(key, parser.nextToken() == JsonToken.VALUE_NULL
+                        ? null : StringDeserializer.instance.deserialize(parser, context));
+                parser.nextToken();
+            }
+            return parser.hasToken(JsonToken.END_OBJECT) ? result : _deserializeFromEmpty(parser, context);
+        }
     }
 
     private class ClassNameMappingJsonParser extends JsonParserDelegate {

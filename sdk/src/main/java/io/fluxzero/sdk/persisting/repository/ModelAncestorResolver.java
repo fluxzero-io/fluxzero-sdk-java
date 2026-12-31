@@ -53,11 +53,17 @@ public interface ModelAncestorResolver {
         return loadAncestorGraph(modelId, modelType, ancestorType, boundary);
     }
 
-    /** The pinned relationship collections and Model types examined without materializing intermediate values. */
-    record AncestorReads(long stateIndex, Set<String> parentCollections, Map<String, Class<?>> modelTypes) {
+    /**
+     * The pinned relationship collections and Model types examined without materializing intermediate values.
+     *
+     * @param changed the staged Models that made a difference for these relationships
+     */
+    record AncestorReads(long stateIndex, Set<String> parentCollections, Map<String, Class<?>> modelTypes,
+                         Set<String> changed) {
         public AncestorReads {
             parentCollections = Set.copyOf(parentCollections);
             modelTypes = Map.copyOf(modelTypes);
+            changed = Set.copyOf(changed);
         }
     }
 

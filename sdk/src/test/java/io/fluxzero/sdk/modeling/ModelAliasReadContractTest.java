@@ -29,6 +29,7 @@ import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.EventSourcingException;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.handling.Association;
 import io.fluxzero.sdk.tracking.handling.HandleQuery;
 import jakarta.annotation.Nullable;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -38,6 +39,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicReference;
@@ -311,6 +313,35 @@ class ModelAliasReadContractTest {
                     : Fluxzero.loadModel("lookup", Uncached.class, false).get());
             assertEquals(first, second);
             assertNotSame(first, second);
+        }
+    }
+
+    /** The alias is still free when it is looked up, and assigned before the rest of the Model is read. */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anUpdateSeesAnAliasThatIsAssignedWhileItIsLookedUp(boolean synchronous) {
+        var client = new AfterReadClient();
+        var fixture = new Fixture(client, synchronous);
+        try (Fluxzero writer = writer(client)) {
+            fixture.givenCommands(new PutRevision("own", null, 1), new PutRevision("other", null, 7));
+            client.afterRead.set(() -> CompletableFuture.runAsync(
+                    () -> commit(writer, new PutRevision("other", "lookup", 7))).join());
+            fixture.whenCommand(new CopyVersion("own", "lookup")).expectSuccessfulResult().expectNoErrors()
+                    .expectThat(fc -> {
+                        assertNull(client.afterRead.get());
+                        assertEquals(7, Fluxzero.loadModel("own", Revision.class).get().version());
+                    });
+        }
+    }
+
+    @Model(searchable = false, snapshotPeriod = 3)
+    record Revision(@EntityId String id, @Alias String alias, int version) {}
+    record PutRevision(String id, String alias, int version) {
+        @Apply Revision apply(@Nullable Revision before) { return new Revision(id, alias, version); }
+    }
+    record CopyVersion(String id, String source) {
+        @Apply Revision apply(Revision own, @Association("source") @Nullable Revision source) {
+            return new Revision(id, own.alias(), source == null ? 0 : source.version());
         }
     }
 

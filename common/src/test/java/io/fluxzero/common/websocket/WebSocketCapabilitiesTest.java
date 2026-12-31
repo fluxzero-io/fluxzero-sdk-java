@@ -50,6 +50,15 @@ class WebSocketCapabilitiesTest {
     }
 
     @Test
+    void modelOutcomesRequireAnExplicitSupportedVersion() {
+        String header = WebSocketCapabilities.MODEL_OUTCOME_VERSION_HEADER;
+        assertFalse(WebSocketCapabilities.supportsModelOutcomes(null));
+        assertFalse(WebSocketCapabilities.supportsModelOutcomes(Map.of()));
+        assertFalse(WebSocketCapabilities.supportsModelOutcomes(Map.of(header, List.of("2"))));
+        assertTrue(WebSocketCapabilities.supportsModelOutcomes(Map.of(header.toLowerCase(), List.of("1"))));
+    }
+
+    @Test
     void identitySelectionRequiresAnExplicitSupportedVersion() {
         assertFalse(WebSocketCapabilities.supportsModelIdentitySelection(null));
         assertFalse(WebSocketCapabilities.supportsModelIdentitySelection(Map.of()));

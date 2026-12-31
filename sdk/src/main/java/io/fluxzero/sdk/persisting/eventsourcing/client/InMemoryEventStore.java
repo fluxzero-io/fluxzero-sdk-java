@@ -47,6 +47,7 @@ import io.fluxzero.common.api.modeling.ModelGraphEdge;
 import io.fluxzero.common.api.modeling.ModelGraphProjectionConfiguration;
 import io.fluxzero.common.api.modeling.ModelGraphProjectionStatus;
 import io.fluxzero.common.api.modeling.ModelHeadState;
+import io.fluxzero.common.api.modeling.ModelOutcome;
 import io.fluxzero.common.api.modeling.ModelRelationship;
 import io.fluxzero.common.api.modeling.ModelRelationshipRead;
 import io.fluxzero.common.api.modeling.ModelReadBoundary;
@@ -190,6 +191,8 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
     private final Map<String, List<SerializedMessage>> appliedEvents = new ConcurrentHashMap<>();
     private final Map<String, Map<String, String>> relationships = new ConcurrentHashMap<>();
     private final Map<String, CommitModelsResult> modelCommits = new ConcurrentHashMap<>();
+    /** The first and last state of a migrated event that also deleted other Models. */
+    private final Map<Long, List<Long>> migrationEventBoundaries = new HashMap<>();
     private final Map<Long, Long> modelStateIndicesByEventIndex =
             new ConcurrentHashMap<>();
     private final Map<String, PendingModelMaterialization>
@@ -201,6 +204,8 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
             new AtomicLong();
     private final Map<String, ModelStreamHead> modelHeads = new ConcurrentHashMap<>();
     private final Map<String, List<ModelStreamHead>> modelHeadHistory = new ConcurrentHashMap<>();
+    /** The types of Models that were absent when an event referred to them. */
+    private final Map<String, String> absentModelTypes = new ConcurrentHashMap<>();
     private final Map<String, List<ModelStreamMembership>> modelStreams = new ConcurrentHashMap<>();
     private final Map<String, String> modelAliases = new ConcurrentHashMap<>();
     private final Map<String, ModelGraphProjectionConfiguration> modelGraphProjections =
@@ -564,6 +569,10 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                     modelStateIndicesByEventIndex.put(
                             eventIndex,
                             stateIndex);
+                    if (commit.isMigration() && updates.size() > 1 && !description.cascadeRootIds().isEmpty()) {
+                        migrationEventBoundaries.put(eventIndex, List.of(
+                                updates.getFirst().getStateIndex(), updates.getLast().getStateIndex()));
+                    }
                 }
                 SerializedMessage storedEvent = eventIndex == null
                         ? substep.getEvent()
@@ -571,6 +580,12 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                                 eventIndex, substep.getEvent());
                 for (ModelCommitTarget target : substep.getTargets()) {
                     ModelStreamHead head = assignedHeads.get(headIndex++);
+                    if (!target.changesModel()) {
+                        if (head == null && target.getModelType() != null) {
+                            absentModelTypes.put(target.getModelId(), target.getModelType());
+                        }
+                        continue;
+                    }
                     modelHeads.put(target.getModelId(), head);
                     if (target.isDelete()) {
                         invalidateScheduleParent(target.getModelId(), stateIndex);
@@ -586,7 +601,7 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                                         head.sequenceNumber(), stateIndex,
                                         replayBoundary,
                                         commit.getCommitId(), substepNumber,
-                                        storedEvent));
+                                        storedEvent, target.getOutcome()));
                     }
                 }
                 ModelCommitAssignment.RelationshipStep relationshipStep =
@@ -702,9 +717,9 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
     private static void validateExistingEventDuplicate(
             CommitModels request,
             CommitModelsResult stored) {
-        for (int substep = 0;
-             substep < request.getSubsteps().size();
-             substep++) {
+        // A repeated migration of a deletion can have more or fewer cascading substeps than the first time.
+        int substeps = Math.min(request.getSubsteps().size(), stored.getUpdates().size());
+        for (int substep = 0; substep < substeps; substep++) {
             ModelCommitStep requested =
                     request.getSubsteps().get(substep);
             Long eventIndex = ModelCommitAssignment.eventIndex(requested);
@@ -1255,6 +1270,7 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
             }
             selected.forEach(modelHeads::remove);
             selected.forEach(modelHeadHistory::remove);
+            selected.forEach(absentModelTypes::remove);
             selected.forEach(modelStreams::remove);
             selected.forEach(modelRelationStateIndices::remove);
             selected.forEach(appliedEvents::remove);
@@ -1971,18 +1987,24 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
         }
 
         TreeMap<Long, SerializedMessage> candidatePayloads = new TreeMap<>();
+        Map<Long, Long> outcomeBytes = new HashMap<>();
         LinkedHashMap<String, List<ModelEventMembership>> candidateMemberships = new LinkedHashMap<>();
         long stateIndexCutoff = firstExcludedStateIndex;
         streamCandidates.forEach((modelId, candidates) -> candidateMemberships.put(
                 modelId, candidates.stream()
                         .filter(entry -> entry.stateIndex() < stateIndexCutoff)
-                        .peek(entry -> candidatePayloads.putIfAbsent(entry.stateIndex(), entry.event()))
+                        .peek(entry -> {
+                            candidatePayloads.putIfAbsent(entry.stateIndex(), entry.event());
+                            if (entry.outcome() != null) {
+                                outcomeBytes.merge(entry.stateIndex(), entry.outcome().getBytes(), Long::sum);
+                            }
+                        })
                         .map(entry -> new ModelEventMembership(
                                 entry.sequenceNumber(), entry.stateIndex(), entry.readStateIndex(),
-                                entry.commitId(), entry.substep()))
+                                entry.commitId(), entry.substep(), entry.outcome()))
                         .toList()));
         LinkedHashMap<Long, SerializedMessage> payloads =
-                selectPayloads(candidatePayloads, request.getMaxBytes());
+                selectPayloads(candidatePayloads, outcomeBytes, request.getMaxBytes());
         Set<Long> selectedStateIndices = payloads.keySet();
         List<ModelEventStream> streams = new ArrayList<>(request.getRequests().size());
         for (var streamRequest : request.getRequests()) {
@@ -2074,6 +2096,9 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
     }
 
     @Override
+    public boolean supportsModelEventEffects() { return true; }
+
+    @Override
     public synchronized GetModelChangeResult getModelChange(
             GetModelChange request) {
         ModelCommitValidator.validate(request);
@@ -2091,7 +2116,8 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                             .filter(candidate -> candidate.stateIndex() <= step.getStateIndex())
                             .reduce((first, second) -> second).orElse(null);
                     return new ModelChangeTarget(
-                            target.getModelId(), head == null ? null : head.modelType());
+                            target.getModelId(),
+                            head == null ? absentModelTypes.get(target.getModelId()) : head.modelType());
                 }).toList();
         return new GetModelChangeResult(
                 request.getRequestId(), request.getCommitId(), request.getSubstep(),
@@ -2218,15 +2244,19 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
                     CommitModelsResult result = modelCommits.get(commitId);
                     return result == null || substep >= result.getUpdates().size()
                             ? null : result.getUpdates().get(substep).getStateIndex();
-                }, modelStateIndicesByEventIndex::get);
+                }, eventIndex -> {
+                    List<Long> effects = migrationEventBoundaries.get(eventIndex);
+                    return effects == null ? modelStateIndicesByEventIndex.get(eventIndex)
+                            : effects.get(boundary.before() ? 0 : 1);
+                });
     }
 
     private static LinkedHashMap<Long, SerializedMessage> selectPayloads(
-            TreeMap<Long, SerializedMessage> candidates, long maxBytes) {
+            TreeMap<Long, SerializedMessage> candidates, Map<Long, Long> outcomeBytes, long maxBytes) {
         LinkedHashMap<Long, SerializedMessage> result = new LinkedHashMap<>();
         long selectedBytes = 0L;
         for (Map.Entry<Long, SerializedMessage> entry : candidates.entrySet()) {
-            long eventBytes = entry.getValue().getBytes();
+            long eventBytes = entry.getValue().getBytes() + outcomeBytes.getOrDefault(entry.getKey(), 0L);
             if (!result.isEmpty() && maxBytes > 0L && eventBytes > maxBytes - selectedBytes) {
                 break;
             }
@@ -2311,7 +2341,8 @@ public class InMemoryEventStore extends InMemoryMessageStore implements EventSto
             long readStateIndex,
             String commitId,
             int substep,
-            SerializedMessage event) {
+            SerializedMessage event,
+            ModelOutcome outcome) {
     }
 
     private record ModelGraphProjectionSignal(

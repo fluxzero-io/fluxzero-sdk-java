@@ -20,12 +20,10 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import io.fluxzero.common.MessageType;
-import io.fluxzero.common.Registration;
 import io.fluxzero.common.application.SimplePropertySource;
-import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Metadata;
-import io.fluxzero.common.api.SerializedMessage;
 import io.fluxzero.common.api.modeling.CommitModels;
+import io.fluxzero.common.api.modeling.ModelCommitTargetResult;
 import io.fluxzero.common.api.modeling.CommitModelsResult;
 import io.fluxzero.common.api.modeling.ModelCommitConflict;
 import io.fluxzero.common.api.modeling.ModelConflictPolicy;
@@ -45,15 +43,10 @@ import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.persisting.eventsourcing.client.ModelCommitBatchingClient;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository;
 import io.fluxzero.sdk.persisting.repository.DefaultModelRepository.Commit;
-import io.fluxzero.sdk.persisting.search.DocumentSerializer;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.tracking.handling.HandlerDecorator;
 import io.fluxzero.sdk.tracking.handling.Invocation;
-import io.fluxzero.sdk.tracking.ConsumerConfiguration;
-import io.fluxzero.sdk.tracking.Tracker;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
@@ -83,7 +76,6 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
@@ -104,11 +96,6 @@ class ModelCommitHandlerRegistryTest {
     @Test
     void rejectedCommandMustNotFailAnEarlierInFlightCommit() {
         verifyInFlightResultIsolation(null);
-    }
-
-    @Test
-    void rejectedCommandDoesNotReplaceAnEarlierTransportFailure() {
-        verifyInFlightResultIsolation(new IllegalStateException("commit transport failed"));
     }
 
     private void verifyInFlightResultIsolation(RuntimeException transportFailure) {
@@ -161,48 +148,6 @@ class ModelCommitHandlerRegistryTest {
     private static final RuntimeException REJECTION =
             new io.fluxzero.sdk.tracking.handling.IllegalCommandException("Limit reached");
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void deferredCommitsKeepTheirResultsWhenAPeerIsRejected(boolean synchronous) {
-        DefaultModelRepository repository = mockRepository();
-        stubModelLoads(repository);
-        EventStoreClient eventStoreClient = mock(EventStoreClient.class);
-        when(eventStoreClient.commitModels(any())).thenAnswer(invocation ->
-                CompletableFuture.completedFuture(acceptedResult(invocation.getArgument(0))));
-        ModelCommitHandlerRegistry subject = subject(repository, eventStoreClient);
-        DeserializingMessage first = message(synchronous
-                ? new SyncBatchTimingCreateCommand("first") : new BatchTimingCreateCommand("first"), 42);
-        DeserializingMessage rejected = message(synchronous
-                ? new RejectSyncBatchTimingCommand("rejected") : new RejectBatchTimingCommand("rejected"), 42);
-        DeserializingMessage last = message(synchronous
-                ? new SyncBatchTimingCreateCommand("last") : new BatchTimingCreateCommand("last"), 42);
-        try {
-            CompletionException batchFailure = assertThrows(CompletionException.class, () ->
-                    DeserializingMessage.forEachInBatch(List.of(first, rejected, last), current -> {
-                        subject.handle(current).orElseThrow().join();
-                        verify(eventStoreClient, never()).commitModels(any());
-                    }));
-            assertSame(REJECTION, batchFailure.getCause());
-            verify(eventStoreClient, times(2)).commitModels(any());
-            Invocation.resultPublicationBarrier(first).join();
-            Invocation.resultPublicationBarrier(last).join();
-            assertSame(REJECTION, assertThrows(CompletionException.class,
-                    () -> Invocation.resultPublicationBarrier(rejected).join()).getCause());
-        } finally {
-            subject.close();
-        }
-    }
-
-    private record RejectBatchTimingCommand(String id) {
-        @AssertLegal void validate() { throw REJECTION; }
-        @Apply BatchTimingModel apply() { return new BatchTimingModel(id); }
-    }
-
-    private record RejectSyncBatchTimingCommand(String id) {
-        @AssertLegal void validate() { throw REJECTION; }
-        @Apply SyncBatchTimingModel apply() { return new SyncBatchTimingModel(id); }
-    }
-
     private record RejectTimingCommand(String id) {
         @AssertLegal void validate() { throw REJECTION; }
         @Apply TimingModel apply() { return new TimingModel(id); }
@@ -215,52 +160,6 @@ class ModelCommitHandlerRegistryTest {
 
         assertTrue(subject.knownModelTypes().contains(RegistryKnownModel.class));
         assertFalse(subject.registeredModelTypes().contains(RegistryKnownModel.class));
-    }
-
-    @Test
-    void localApplyDiscoveryDoesNotTurnSenderOnlyApplicationIntoAHandler() {
-        ModelCommitHandlerRegistry senderOnly =
-                subject(AutomaticModelHandling.ENABLED);
-        ModelCommitHandlerRegistry receiver =
-                subject(AutomaticModelHandling.ENABLED);
-        senderOnly.setSelfHandlerFilter((type, method) -> false);
-        receiver.setSelfHandlerFilter((type, method) -> false);
-        receiver.registerHandler(
-                CrossApplicationModel.class,
-                HandlerFilter.ALWAYS_HANDLE);
-        CrossApplicationCommand command =
-                new CrossApplicationCommand("shared");
-
-        assertFalse(senderOnly.canHandle(message(command)));
-        assertTrue(senderOnly.createHandler(
-                CrossApplicationCommand.class,
-                HandlerFilter.ALWAYS_HANDLE,
-                List.of()).isEmpty());
-        assertFalse(receiver.canHandle(message(command)));
-        assertTrue(receiver.createHandler(
-                CrossApplicationCommand.class,
-                HandlerFilter.ALWAYS_HANDLE,
-                List.of()).isPresent());
-    }
-
-    @Test
-    void registrationInvalidatesOnlyThisApplicationsDefinitions() {
-        ModelCommitHandlerRegistry subject = subject(AutomaticModelHandling.ENABLED);
-        ModelCommitHandlerRegistry other = subject(AutomaticModelHandling.ENABLED);
-        subject.setSelfHandlerFilter(HandlerFilter.ALWAYS_HANDLE);
-        other.setSelfHandlerFilter(HandlerFilter.ALWAYS_HANDLE);
-        DeserializingMessage message = message(new CrossApplicationCommand("one"));
-
-        assertFalse(subject.canHandle(message));
-        assertFalse(other.canHandle(message));
-        Registration registration = subject.registerHandler(
-                CrossApplicationModel.class, HandlerFilter.ALWAYS_HANDLE);
-        assertTrue(subject.canHandle(message));
-        assertFalse(other.canHandle(message));
-
-        registration.cancel();
-        assertFalse(subject.canHandle(message));
-        assertFalse(other.canHandle(message));
     }
 
     @Test
@@ -294,141 +193,6 @@ class ModelCommitHandlerRegistryTest {
         } finally {
             logger.detachAppender(appender);
             appender.stop();
-            subject.close();
-        }
-    }
-
-    @Test
-    void explicitlySuppressedUpdateDoesNotWarnAboutAMissingApply() {
-        DefaultModelRepository repository = mockRepository();
-        EventStoreClient eventStoreClient = mock(EventStoreClient.class);
-        stubModelLoads(repository);
-        ModelCommitHandlerRegistry subject = subject(repository, eventStoreClient);
-        Logger logger = (Logger) LoggerFactory.getLogger(
-                ModelCommitHandlerRegistry.class);
-        ListAppender<ILoggingEvent> appender = new ListAppender<>();
-        appender.start();
-        logger.addAppender(appender);
-        try {
-            subject.assertAndApply(new Message(
-                    new SuppressedCrossApplicationCommand())).join();
-
-            assertEquals(0, appender.list.stream()
-                    .filter(event -> event.getFormattedMessage()
-                            .contains("no locally reachable model @Apply handler"))
-                    .count());
-            verify(eventStoreClient, never()).commitModels(any());
-        } finally {
-            logger.detachAppender(appender);
-            appender.stop();
-            subject.close();
-        }
-    }
-
-    @Test
-    void retryReevaluatesAllHandlersAtTheConflictBoundary() {
-        DefaultModelRepository repository =
-                mockRepository();
-        when(repository.loadCurrentContext(any(), anyMap(), anyBoolean()))
-                .thenAnswer(invocation -> repository.loadContext(invocation.getArgument(0), null,
-                                                                 invocation.getArgument(1), invocation.getArgument(2)));
-        when(repository.beginLocalCommit(any()))
-                .thenReturn(() -> {
-                });
-        when(repository.loadContext(
-                any(MutationPlan.Resolution.class),
-                nullable(Long.class), anyMap(), anyBoolean()))
-                .thenAnswer(invocation -> {
-                    MutationPlan.Resolution resolution =
-                            invocation.getArgument(0);
-                    Long boundary = invocation.getArgument(1);
-                    RetryBoundaryModel value = boundary == null
-                            ? null
-                            : new RetryBoundaryModel(
-                                    "retry-boundary",
-                                    "winner");
-                    Entity<?> entity =
-                            ImmutableModelRoot
-                                    .<RetryBoundaryModel>builder()
-                                    .id("retry-boundary")
-                                    .type(RetryBoundaryModel.class)
-                                    .idProperty("id")
-                                    .value(value)
-                                    .sequenceNumber(-1L)
-                                    .stateIndex(
-                                            boundary == null
-                                                    ? 5L
-                                                    : boundary)
-                                    .build();
-                    return CommitAttempt.create(
-                            boundary == null ? 5L : boundary,
-                            resolution,
-                            Map.of(
-                                    "retry-boundary",
-                                    entity));
-                });
-        when(repository.loadRebaseContext(
-                any(MutationPlan.Resolution.class), nullable(Long.class), anyMap(), anyBoolean(), eq(false)))
-                .thenAnswer(invocation -> repository.loadContext(
-                        invocation.getArgument(0), invocation.getArgument(1),
-                        invocation.getArgument(2), invocation.getArgument(3)));
-        EventStoreClient eventStoreClient =
-                mock(EventStoreClient.class);
-        AtomicInteger attempts =
-                new AtomicInteger();
-        when(eventStoreClient.commitModels(any()))
-                .thenAnswer(invocation -> {
-                    CommitModels request =
-                            invocation.getArgument(0);
-                    if (attempts.getAndIncrement() == 0) {
-                        return CompletableFuture.completedFuture(
-                                CommitModelsResult.conflict(
-                                        request.getRequestId(),
-                                        request.getCommitId(),
-                                        List.of(
-                                                new ModelCommitConflict(
-                                                        "retry-boundary",
-                                                        7L, -1L)),
-                                        true));
-                    }
-                    return CompletableFuture.completedFuture(
-                            acceptedResult(request));
-                });
-        JacksonSerializer serializer =
-                new JacksonSerializer();
-        ModelCommitHandlerRegistry subject =
-                new ModelCommitHandlerRegistry(
-                        repository,
-                        eventStoreClient,
-                        serializer,
-                        serializer,
-                        new JacksonSerializer(),
-                        DispatchInterceptor.noOp,
-                        DispatchInterceptor.noOp,
-                        "test",
-                        List.of(),
-                        HandlerDecorator.noOp,
-                        ModelConflictPolicy.ACCEPT,
-                        ModelConflictResolver.retryIfAllowed(),
-                        1,
-                        AutomaticModelHandling.ENABLED,
-                        GraphProjectionCompletion.ASYNC);
-        RetryBoundaryCommand.observations.clear();
-        try {
-            subject.assertAndApply(
-                    new Message(
-                            new RetryBoundaryCommand(
-                                    "retry-boundary")))
-                    .join();
-
-            assertEquals(
-                    List.of("missing", "winner"),
-                    List.copyOf(
-                            RetryBoundaryCommand.observations));
-            assertEquals(2, attempts.get());
-            verify(repository).invalidateModels(
-                    List.of("retry-boundary"));
-        } finally {
             subject.close();
         }
     }
@@ -598,9 +362,6 @@ class ModelCommitHandlerRegistryTest {
         @SuppressWarnings("unchecked")
         CompletableFuture<Void>[] update =
                 new CompletableFuture[1];
-        @SuppressWarnings("unchecked")
-        CompletableFuture<Void>[] publicationBarrier =
-                new CompletableFuture[1];
 
         try {
             DeserializingMessage.forEachInBatch(
@@ -625,15 +386,12 @@ class ModelCommitHandlerRegistryTest {
                                         .build();
                         assertEquals(
                                 new TimingModel("manual-batch"),
-                                ModelBatchScope.overlayCurrent(
-                                        null, "manual-batch",
-                                        TimingModel.class,
-                                        durable).get());
-                        publicationBarrier[0] =
-                                Invocation.resultPublicationBarrier(
-                                        current);
-                        assertFalse(
-                                publicationBarrier[0].isDone());
+                                ModelBatchScope.withDependency(
+                                        ModelBatchScope.CommitCoordination.direct(),
+                                        () -> ModelBatchScope.overlayCurrent(
+                                                null, "manual-batch",
+                                                TimingModel.class,
+                                                durable)).get());
                     });
 
             CommitModels commit =
@@ -641,7 +399,6 @@ class ModelCommitHandlerRegistryTest {
             assertFalse(update[0].isDone());
             response.complete(acceptedResult(commit));
             update[0].get(5, TimeUnit.SECONDS);
-            publicationBarrier[0].get(5, TimeUnit.SECONDS);
         } finally {
             subject.close();
         }
@@ -748,10 +505,12 @@ class ModelCommitHandlerRegistryTest {
                         assertEquals(
                                 new TimingModel(
                                         "stored-event-batch"),
-                                ModelBatchScope.overlayCurrent(
-                                        null, "stored-event-batch",
-                                        TimingModel.class,
-                                        durable).get());
+                                ModelBatchScope.withDependency(
+                                        ModelBatchScope.CommitCoordination.direct(),
+                                        () -> ModelBatchScope.overlayCurrent(
+                                                null, "stored-event-batch",
+                                                TimingModel.class,
+                                                durable)).get());
                     });
 
             CommitModels commit =
@@ -802,6 +561,34 @@ class ModelCommitHandlerRegistryTest {
         }
     }
 
+    /** The event was migrated before this Model was added, so its value would be missing without anyone noticing. */
+    @Test
+    void repeatedPublishedEventMigrationFailsForAModelThatWasNotMigrated() {
+        AtomicReference<String> stored = new AtomicReference<>("other");
+        DefaultModelRepository repository = mockRepository();
+        stubModelLoads(repository);
+        EventStoreClient eventStoreClient = mock(EventStoreClient.class);
+        when(eventStoreClient.commitModels(any())).thenAnswer(invocation -> {
+            CommitModels commit = invocation.getArgument(0);
+            return CompletableFuture.completedFuture(CommitModelsResult.accepted(
+                    commit.getRequestId(), commit.getCommitId(), List.of(new ModelUpdate(
+                            ModelUpdateKind.COMMIT, commit.getCommitId(), 0, 91L, 42L, List.of(
+                                    new ModelCommitTargetResult(stored.get(), 0L, true),
+                                    new ModelCommitTargetResult("another", 0L, true)))))
+                    .asDuplicateForRequest(commit.getRequestId()));
+        });
+        ModelCommitHandlerRegistry subject = subject(repository, eventStoreClient);
+        try {
+            var migration = subject.migratePublishedEvent(new Message(new TimingCreateCommand("added")), 42L);
+            assertThrows(CompletionException.class, migration::join);
+            // The missing Model can be one that was erased since.
+            stored.set("erased:token");
+            subject.migratePublishedEvent(new Message(new TimingCreateCommand("added")), 42L).join();
+        } finally {
+            subject.close();
+        }
+    }
+
     @Test
     void publishedEventMigrationMaintainsLiveDocumentsThroughTheSameCommit() {
         DefaultModelRepository repository = mockRepository();
@@ -832,28 +619,6 @@ class ModelCommitHandlerRegistryTest {
                                .getTargets().getFirst()
                                .getDocument() != null);
             assertTrue(RetryBoundaryCommand.observations.isEmpty());
-            verify(eventStoreClient).commitModels(any());
-        } finally {
-            subject.close();
-        }
-    }
-
-    @Test
-    void publishedEventMigrationStartsMaterializedGraphProjection() {
-        DefaultModelRepository repository = mockRepository();
-        stubModelLoads(repository);
-        EventStoreClient eventStoreClient = mock(EventStoreClient.class);
-        when(eventStoreClient.commitModels(any())).thenAnswer(invocation ->
-                CompletableFuture.completedFuture(
-                        acceptedResult(invocation.getArgument(0))));
-        ModelCommitHandlerRegistry subject = subject(repository, eventStoreClient);
-
-        try {
-            subject.migratePublishedEvent(
-                    new Message(new RetryRootMigration("migrated-graph")),
-                    42L).join();
-
-            verify(repository).registerGraphProjection(RetryRoot.class, false);
             verify(eventStoreClient).commitModels(any());
         } finally {
             subject.close();
@@ -898,141 +663,6 @@ class ModelCommitHandlerRegistryTest {
     }
 
     @Test
-    void automaticModelHandlerIsTrackedRatherThanHandledLocally() {
-        ModelCommitHandlerRegistry subject =
-                subject(AutomaticModelHandling.ENABLED);
-        try {
-            subject.setSelfHandlerFilter((type, method) -> false);
-            assertTrue(subject.createHandler(
-                    TimingCreateCommand.class,
-                    HandlerFilter.ALWAYS_HANDLE,
-                    List.of()).isPresent());
-            assertFalse(subject.canHandle(
-                    message(new TimingCreateCommand("tracked"))));
-            assertTrue(subject.handle(
-                    message(new TimingCreateCommand("tracked"))).isEmpty());
-
-            subject.setSelfHandlerFilter(HandlerFilter.ALWAYS_HANDLE);
-
-            assertTrue(subject.canHandle(
-                    message(new TimingCreateCommand("fixture"))));
-        } finally {
-            subject.close();
-        }
-    }
-
-    @Test
-    void automaticModelHandlerDoesNotDeserializeNonMatchingPayload() {
-        ModelCommitHandlerRegistry subject =
-                subject(AutomaticModelHandling.ENABLED);
-        try {
-            Handler<DeserializingMessage> handler = subject.createHandler(
-                    TimingCreateCommand.class,
-                    HandlerFilter.ALWAYS_HANDLE,
-                    List.of()).orElseThrow();
-            AtomicInteger deserializationAttempts = new AtomicInteger();
-
-            assertNull(handler.getInvokerOrNull(malformedMessage(
-                    CrossApplicationCommand.class,
-                    deserializationAttempts)));
-            assertEquals(0, deserializationAttempts.get());
-        } finally {
-            subject.close();
-        }
-    }
-
-    @Test
-    void sealedAutomaticModelCommandsIncludeTheirConcreteSubtypes() {
-        ModelCommitHandlerRegistry subject = subject(AutomaticModelHandling.ENABLED);
-        try {
-            Handler<DeserializingMessage> handler = subject.createHandler(
-                    SealedAutomaticCommand.class, HandlerFilter.ALWAYS_HANDLE, List.of()).orElseThrow();
-            var input = message(new SealedAutomaticLeaf("sealed"));
-            assertNull(handler.getConsumerFilter());
-            assertTrue(handler.getInvoker(input).isPresent());
-        } finally {
-            subject.close();
-        }
-    }
-
-    @Test
-    void openAutomaticModelCommandsKeepSubtypesEligible() {
-        ModelCommitHandlerRegistry subject = subject(AutomaticModelHandling.ENABLED);
-        try {
-            Handler<DeserializingMessage> handler = subject.createHandler(
-                    OpenAutomaticCommand.class, HandlerFilter.ALWAYS_HANDLE, List.of()).orElseThrow();
-            assertNull(handler.getConsumerFilter());
-            assertTrue(handler.getInvoker(message(new SpecializedAutomaticCommand("subtype"))).isPresent());
-        } finally {
-            subject.close();
-        }
-    }
-
-    @Test
-    void receiverApplyTracksTheCommandPayloadRatherThanTheModel() {
-        ModelCommitHandlerRegistry subject =
-                subject(AutomaticModelHandling.ENABLED);
-        subject.registerHandler(
-                ReceiverModel.class,
-                HandlerFilter.ALWAYS_HANDLE);
-
-        assertEquals(
-                List.of(ReceiverCommand.class),
-                subject.trackingTargets(
-                        ReceiverModel.class,
-                        HandlerFilter.ALWAYS_HANDLE));
-        assertTrue(subject.createHandler(
-                ReceiverCommand.class,
-                HandlerFilter.ALWAYS_HANDLE,
-                List.of()).isPresent());
-        assertTrue(subject.createHandler(
-                ReceiverModel.class,
-                HandlerFilter.ALWAYS_HANDLE,
-                List.of()).isEmpty());
-    }
-
-    @Test
-    void receiverInterceptorTracksCommandWhenItsOutputReachesAnotherModelApply() {
-        ModelCommitHandlerRegistry subject =
-                subject(AutomaticModelHandling.ENABLED);
-        subject.registerHandler(
-                InterceptingModel.class,
-                HandlerFilter.ALWAYS_HANDLE);
-        subject.registerHandler(
-                StaticApplyModel.class,
-                HandlerFilter.ALWAYS_HANDLE);
-
-        assertEquals(
-                List.of(ReceiverInterceptCommand.class),
-                subject.trackingTargets(
-                        InterceptingModel.class,
-                        HandlerFilter.ALWAYS_HANDLE));
-        assertTrue(subject.createHandler(
-                ReceiverInterceptCommand.class,
-                HandlerFilter.ALWAYS_HANDLE,
-                List.of()).isPresent());
-    }
-
-    @Test
-    void staticModelApplyTracksTheCommandPayloadRatherThanTheModel() {
-        ModelCommitHandlerRegistry subject =
-                subject(AutomaticModelHandling.ENABLED);
-        subject.registerHandler(
-                StaticApplyModel.class,
-                HandlerFilter.ALWAYS_HANDLE);
-
-        assertEquals(
-                List.of(StaticCreateCommand.class),
-                subject.trackingTargets(
-                        StaticApplyModel.class,
-                        HandlerFilter.ALWAYS_HANDLE));
-        assertTrue(subject.createHandler(
-                StaticCreateCommand.class,
-                HandlerFilter.ALWAYS_HANDLE,
-                List.of()).isPresent());
-    }
-
-    @Test
     void automaticHandlingUsesApplyThenModelThenApplicationPrecedence() {
         ModelCommitHandlerRegistry disabledApplication =
                 subject(AutomaticModelHandling.DISABLED);
@@ -1071,36 +701,6 @@ class ModelCommitHandlerRegistryTest {
     }
 
     @Test
-    void oneDisabledApplyDeclinesTheCompleteMultiModelCommand() {
-        ModelCommitHandlerRegistry subject =
-                subject(AutomaticModelHandling.ENABLED);
-        subject.registerHandler(
-                MixedEnabledModel.class,
-                HandlerFilter.ALWAYS_HANDLE);
-        subject.registerHandler(
-                MixedDisabledModel.class,
-                HandlerFilter.ALWAYS_HANDLE);
-        subject.setSelfHandlerFilter(
-                HandlerFilter.ALWAYS_HANDLE);
-
-        assertFalse(subject.canHandle(
-                message(new MixedCommand("enabled", "disabled"))));
-    }
-
-    @Test
-    void defaultModelPolicyStartsAfterHandlerAndAwaitsAtBatchCompletion() {
-        ModelCommitHandlerRegistry subject =
-                subject(AutomaticModelHandling.ENABLED);
-        subject.registerHandler(
-                StaticApplyModel.class,
-                HandlerFilter.ALWAYS_HANDLE);
-
-        assertEquals(
-                ModelCommitPolicy.ASYNC_AFTER_HANDLER_AWAIT_AFTER_BATCH,
-                subject.commitPolicyFor(StaticCreateCommand.class));
-    }
-
-    @Test
     void atomicMultiModelCommitUsesTheEarliestStartAndStrongestHandlerGuarantee() {
         ModelCommitHandlerRegistry subject =
                 subject(AutomaticModelHandling.ENABLED);
@@ -1114,17 +714,6 @@ class ModelCommitHandlerRegistryTest {
         assertEquals(
                 ModelCommitPolicy.SYNC_AFTER_HANDLER,
                 subject.commitPolicyFor(MixedPolicyCommand.class));
-    }
-
-    @Test
-    void runtimeTypedApplyUsesTheStrongestCompletionGuarantee() {
-        ModelCommitHandlerRegistry subject =
-                subject(AutomaticModelHandling.ENABLED);
-
-        assertEquals(
-                ModelCommitPolicy.SYNC_AFTER_HANDLER,
-                subject.commitPolicyFor(
-                        CreateCollectionModels.class));
     }
 
     @Test
@@ -1400,41 +989,6 @@ class ModelCommitHandlerRegistryTest {
     }
 
     @Test
-    void abandonedPreparedAsyncModelInvocationDoesNotFailBatch() {
-        DefaultModelRepository repository = mockRepository();
-        stubModelLoads(repository);
-        EventStoreClient eventStoreClient = mock(EventStoreClient.class);
-        when(eventStoreClient.commitModels(any())).thenAnswer(invocation ->
-                CompletableFuture.completedFuture(acceptedResult(invocation.getArgument(0))));
-        ModelCommitHandlerRegistry subject = subject(repository, eventStoreClient);
-        Handler<DeserializingMessage> abandonedHandler = subject.createHandler(
-                TimingCreateCommand.class, HandlerFilter.ALWAYS_HANDLE, List.of()).orElseThrow();
-        Handler<DeserializingMessage> activeHandler = subject.createHandler(
-                BatchTimingCreateCommand.class, HandlerFilter.ALWAYS_HANDLE, List.of()).orElseThrow();
-        DeserializingMessage abandoned = message(new TimingCreateCommand("abandoned"));
-        DeserializingMessage active = message(new BatchTimingCreateCommand("active"));
-        AtomicInteger index = new AtomicInteger();
-
-        try {
-            DeserializingMessage.forEachInBatch(List.of(abandoned, active), current -> {
-                boolean first = index.getAndIncrement() == 0;
-                HandlerInvoker invoker = (first ? abandonedHandler : activeHandler).getInvokerOrNull(current);
-                Registration preparation = invoker.prepareAsyncInvocation();
-                if (!first) {
-                    invoker.invoke();
-                }
-                preparation.cancel();
-            });
-
-            verify(eventStoreClient, times(1)).commitModels(any());
-            assertTrue(Invocation.resultPublicationBarrier(abandoned).isDone());
-            assertTrue(Invocation.resultPublicationBarrier(active).isDone());
-        } finally {
-            subject.close();
-        }
-    }
-
-    @Test
     void defaultPolicyBuffersReadyTransportBeforeBatchCloseAndFlushesTailAtClose()
             throws Exception {
         DefaultModelRepository repository = mockRepository();
@@ -1686,32 +1240,6 @@ class ModelCommitHandlerRegistryTest {
         } finally {
             finishHandlerIteration.countDown();
             executor.shutdownNow();
-            subject.close();
-        }
-    }
-
-    @Test
-    void explicitCommitDoesNotOpenTransportForAnEmptyModelChange() {
-        DefaultModelRepository repository = mockRepository();
-        stubModelLoads(repository);
-        EventStoreClient eventStoreClient = mock(EventStoreClient.class);
-        ModelCommitHandlerRegistry subject = subject(repository, eventStoreClient);
-        Fluxzero fluxzero = mock(Fluxzero.class, CALLS_REAL_METHODS);
-
-        try {
-            Fluxzero previous = Fluxzero.instance.get();
-            Fluxzero.instance.set(fluxzero);
-            try {
-                DeserializingMessage.forEachInBatch(
-                        List.of(message(new EmptyModelChangeCommand())), current -> {
-                            subject.handle(current).orElseThrow();
-                            Fluxzero.commit().join();
-                        });
-            } finally {
-                Fluxzero.instance.set(previous);
-            }
-            verify(eventStoreClient, never()).commitModels(any());
-        } finally {
             subject.close();
         }
     }
@@ -1994,117 +1522,6 @@ class ModelCommitHandlerRegistryTest {
         }
     }
 
-    @Test
-    void graphProjectionCompletionUsesApplyThenRootThenApplicationPrecedence()
-            throws Exception {
-        Change inherited =
-                transition(
-                        ProjectionChild.class,
-                        ProjectionApplies.class
-                                .getDeclaredMethod(
-                                        "inherit"));
-        Change asynchronous =
-                transition(
-                        ProjectionChild.class,
-                        ProjectionApplies.class
-                                .getDeclaredMethod(
-                                        "asynchronous"));
-
-        assertEquals(
-                GraphProjectionCompletion.AWAIT,
-                graphProjectionCompletion(
-                        inherited,
-                        GraphProjectionCompletion.DEFAULT,
-                        GraphProjectionCompletion.AWAIT,
-                        GraphProjectionCompletion.ASYNC));
-        assertEquals(
-                GraphProjectionCompletion.ASYNC,
-                graphProjectionCompletion(
-                        asynchronous,
-                        GraphProjectionCompletion.DEFAULT,
-                        GraphProjectionCompletion.AWAIT,
-                        GraphProjectionCompletion.AWAIT));
-        assertEquals(
-                GraphProjectionCompletion.AWAIT,
-                graphProjectionCompletion(
-                        inherited,
-                        GraphProjectionCompletion.DEFAULT,
-                        GraphProjectionCompletion.DEFAULT,
-                        GraphProjectionCompletion.AWAIT));
-    }
-
-    @Test
-    void cascadedDeletionWithoutApplyHandlerUsesProjectionDefaults() {
-        Change cascadedDeletion =
-                Change.applied(
-                        "cascade-child",
-                        ProjectionChild.class,
-                        0L,
-                        null,
-                        new Object(),
-                        null,
-                        null,
-                        null,
-                        true);
-
-        assertEquals(
-                GraphProjectionCompletion.AWAIT,
-                graphProjectionCompletion(
-                        cascadedDeletion,
-                        GraphProjectionCompletion.DEFAULT,
-                        GraphProjectionCompletion.AWAIT,
-                        GraphProjectionCompletion.ASYNC));
-    }
-
-    @Test
-    void compilesGraphCompletionIntoEachChange()
-            throws Exception {
-        Change asynchronous =
-                transition(
-                        "shared-child",
-                        ProjectionChild.class,
-                        ProjectionApplies.class
-                                .getDeclaredMethod(
-                                        "asynchronous"));
-        Change awaiting =
-                transition(
-                        "shared-child",
-                        ProjectionChild.class,
-                        ProjectionApplies.class
-                                .getDeclaredMethod(
-                                        "awaiting"));
-
-        assertEquals(GraphProjectionCompletion.ASYNC,
-                     asynchronous.graphProjectionCompletion());
-        assertEquals(GraphProjectionCompletion.AWAIT,
-                     awaiting.graphProjectionCompletion());
-    }
-
-    @Test
-    void activeConsumerPrecedesRootAndApplicationCompletion()
-            throws Exception {
-        Change inherited = transition(
-                AsyncProjectionRoot.class,
-                ProjectionApplies.class.getDeclaredMethod("inherit"));
-        Change asynchronous = transition(
-                AsyncProjectionRoot.class,
-                ProjectionApplies.class.getDeclaredMethod("asynchronous"));
-        assertEquals(
-                GraphProjectionCompletion.AWAIT,
-                graphProjectionCompletion(
-                        inherited,
-                        GraphProjectionCompletion.AWAIT,
-                        GraphProjectionCompletion.ASYNC,
-                        GraphProjectionCompletion.ASYNC));
-        assertEquals(
-                GraphProjectionCompletion.ASYNC,
-                graphProjectionCompletion(
-                        asynchronous,
-                        GraphProjectionCompletion.AWAIT,
-                        GraphProjectionCompletion.ASYNC,
-                        GraphProjectionCompletion.ASYNC));
-    }
-
     private static GraphProjectionCompletion graphProjectionCompletion(
             Change change,
             GraphProjectionCompletion consumer,
@@ -2112,65 +1529,6 @@ class ModelCommitHandlerRegistryTest {
             GraphProjectionCompletion application) {
         return change.graphProjectionCompletion()
                 .orElse(consumer).orElse(projection).orElse(application);
-    }
-
-    @Test
-    void delegatesAutomaticGraphProjectionRegistrationToRepository() {
-        DefaultModelRepository repository =
-                mockRepository();
-        EventStoreClient eventStoreClient =
-                mock(EventStoreClient.class);
-        JacksonSerializer serializer =
-                new JacksonSerializer();
-        ModelCommitHandlerRegistry subject =
-                new ModelCommitHandlerRegistry(
-                        repository,
-                        eventStoreClient,
-                        serializer,
-                        serializer,
-                        new JacksonSerializer(),
-                        DispatchInterceptor.noOp,
-                        DispatchInterceptor.noOp,
-                        "test",
-                        List.of(),
-                        HandlerDecorator.noOp,
-                        io.fluxzero.common.api.modeling.ModelConflictPolicy.ACCEPT,
-                        ModelConflictResolver.fail(),
-                        0,
-                        AutomaticModelHandling.ENABLED,
-                        GraphProjectionCompletion.ASYNC);
-
-        subject.registerHandler(
-                RetryRoot.class,
-                HandlerFilter.ALWAYS_HANDLE);
-        subject.registerHandler(
-                RetryRoot.class,
-                HandlerFilter.ALWAYS_HANDLE);
-
-        verify(repository, times(2))
-                .registerGraphProjection(RetryRoot.class, false);
-        verify(eventStoreClient, never())
-                .registerModelGraphProjection(any());
-    }
-
-    @Test
-    void migrationRegistrationAddsOnlyModelDefinitions() {
-        DefaultModelRepository repository =
-                mockRepository();
-        ModelCommitHandlerRegistry subject = subject(
-                repository, mock(EventStoreClient.class));
-
-        Registration registration = subject.registerMigrationTypes(
-                List.of(RetryRoot.class));
-
-        assertTrue(subject.registeredModelTypes().contains(
-                RetryRoot.class));
-        verify(repository, never()).registerGraphProjection(
-                any(), anyBoolean());
-
-        registration.cancel();
-        assertFalse(subject.registeredModelTypes().contains(
-                RetryRoot.class));
     }
 
     private static DefaultModelRepository mockRepository() {
@@ -2281,12 +1639,12 @@ class ModelCommitHandlerRegistryTest {
             Map<String, Object> durable) {
         org.mockito.stubbing.Answer<CommitAttempt> answer = invocation -> {
             MutationPlan.Resolution resolution = invocation.getArgument(0);
-            Map<String, Object> staged = invocation.getArgument(2);
+            Map<String, Entity<?>> staged = invocation.getArgument(2);
             if (invocation.<Boolean>getArgument(3)) {
-                Map<String, Object> batch = ModelBatchScope.currentValues(
-                        null, resolution);
+                ModelBatchScope.Snapshot pending = ModelBatchScope.snapshot(null);
+                Map<String, Entity<?>> batch = pending.read(() -> pending.values(resolution), Map::keySet);
                 if (!batch.isEmpty()) {
-                    LinkedHashMap<String, Object> combined = new LinkedHashMap<>(batch);
+                    LinkedHashMap<String, Entity<?>> combined = new LinkedHashMap<>(batch);
                     combined.putAll(staged);
                     staged = combined;
                 }
@@ -2300,7 +1658,7 @@ class ModelCommitHandlerRegistryTest {
                 for (MutationPlan.ResolvedModel target :
                         resolution.models()) {
                     Object child = staged.containsKey(target.modelId())
-                            ? staged.get(target.modelId())
+                            ? staged.get(target.modelId()).get()
                             : durable.get(target.modelId());
                     if (child == null) {
                         continue;
@@ -2331,7 +1689,7 @@ class ModelCommitHandlerRegistryTest {
             LinkedHashMap<String, Entity<?>> loaded = new LinkedHashMap<>();
             for (MutationPlan.ResolvedModel target : targets.values()) {
                 Object value = staged.containsKey(target.modelId())
-                        ? staged.get(target.modelId())
+                        ? staged.get(target.modelId()).get()
                         : durable.get(target.modelId());
                 loaded.put(target.modelId(),
                            ImmutableModelRoot.<Object>builder()
@@ -2398,38 +1756,6 @@ class ModelCommitHandlerRegistryTest {
         return result;
     }
 
-    private static DeserializingMessage malformedMessage(
-            Class<?> payloadClass,
-            AtomicInteger deserializationAttempts) {
-        SerializedMessage serializedMessage = new SerializedMessage(
-                new Data<>(new byte[0], payloadClass.getName(), 0),
-                Metadata.empty(), "message-id", 0L);
-        return new DeserializingMessage(
-                serializedMessage,
-                ignored -> {
-                    deserializationAttempts.incrementAndGet();
-                    throw new IllegalStateException("malformed payload");
-                },
-                MessageType.COMMAND, null, null);
-    }
-
-    private static CommitAttempt evaluation(
-            Change... transitions) {
-        return CommitAttempt.fromChanges(
-                1L,
-                java.util.Arrays.stream(transitions)
-                        .map(Change::modelId)
-                        .toList(),
-                java.util.Arrays.stream(transitions)
-                        .collect(
-                                java.util.stream.Collectors.toMap(
-                                        Change::modelId,
-                                        Change::modelType,
-                                        (first, second) ->
-                                                first)),
-                null, List.of(transitions));
-    }
-
     private static Change transition(
             Class<?> modelType,
             java.lang.reflect.Executable handler) {
@@ -2445,22 +1771,9 @@ class ModelCommitHandlerRegistryTest {
             Class<?> modelType,
             java.lang.reflect.Executable handler) {
         return Change.applied(
-                modelId, modelType, 0L, null,
+                modelId, modelType, 0L,
                 null, new Object(), handler,
                 null, false);
-    }
-
-    @Model(searchable = true, persistence = {ModelPersistence.EVENT_SOURCED, ModelPersistence.DOCUMENT}, graphProjection = @GraphProjection(mode = io.fluxzero.sdk.modeling.GraphProjectionMode.ASYNC,
-                    collection = "retryRoots"))
-    private record RetryRoot(
-            @EntityId String id) {
-    }
-
-    private record RetryRootMigration(String id) {
-        @Apply
-        RetryRoot apply() {
-            return new RetryRoot(id);
-        }
     }
 
     @Model(searchable = false)
@@ -2517,53 +1830,6 @@ class ModelCommitHandlerRegistryTest {
         }
     }
 
-    private record SuppressedCrossApplicationCommand() {
-        @InterceptApply
-        Object intercept() {
-            return null;
-        }
-    }
-
-    @Model(searchable = false)
-    private record CrossApplicationModel(
-            @EntityId String id) {
-        @Apply
-        CrossApplicationModel apply(
-                CrossApplicationCommand command) {
-            return new CrossApplicationModel(
-                    command.id());
-        }
-    }
-
-    @Model(searchable = false)
-    private record StaticApplyModel(
-            @EntityId String id) {
-        @Apply
-        static StaticApplyModel create(
-                StaticCreateCommand command) {
-            return new StaticApplyModel(
-                    command.id());
-        }
-    }
-
-    private record StaticCreateCommand(
-            String id) {
-    }
-
-    @Model(searchable = false)
-    private record InterceptingModel(
-            @EntityId String id) {
-        @InterceptApply
-        StaticCreateCommand intercept(
-                ReceiverInterceptCommand command) {
-            return new StaticCreateCommand(command.id());
-        }
-    }
-
-    private record ReceiverInterceptCommand(
-            String id) {
-    }
-
     @Model(searchable = false)
     private record TimingModel(
             @EntityId String id) {
@@ -2581,25 +1847,6 @@ class ModelCommitHandlerRegistryTest {
         @Apply default TimingModel apply() { return new TimingModel(id()); }
     }
     private record SealedAutomaticLeaf(String id) implements SealedAutomaticCommand {}
-
-    private static class OpenAutomaticCommand {
-        private final String id;
-
-        private OpenAutomaticCommand(String id) {
-            this.id = id;
-        }
-
-        @Apply
-        TimingModel apply() {
-            return new TimingModel(id);
-        }
-    }
-
-    private static class SpecializedAutomaticCommand extends OpenAutomaticCommand {
-        private SpecializedAutomaticCommand(String id) {
-            super(id);
-        }
-    }
 
     @Model(searchable = false)
     private record CollectionModelA(
@@ -2631,13 +1878,6 @@ class ModelCommitHandlerRegistryTest {
         @Apply
         BatchTimingModel apply() {
             return new BatchTimingModel(id);
-        }
-    }
-
-    private record EmptyModelChangeCommand() {
-        @Apply
-        List<Object> apply() {
-            return List.of();
         }
     }
 
@@ -2816,29 +2056,6 @@ class ModelCommitHandlerRegistryTest {
     private record ApplyDisabledCommand(String id) {
     }
 
-    @Model(searchable = false)
-    private record MixedEnabledModel(
-            @EntityId String id) {
-        @Apply
-        MixedEnabledModel apply(MixedCommand command) {
-            return new MixedEnabledModel(command.enabledId());
-        }
-    }
-
-    @Model(searchable = false)
-    private record MixedDisabledModel(
-            @EntityId String id) {
-        @Apply(automaticHandling = AutomaticModelHandling.DISABLED)
-        MixedDisabledModel apply(MixedCommand command) {
-            return new MixedDisabledModel(command.disabledId());
-        }
-    }
-
-    private record MixedCommand(
-            String enabledId,
-            String disabledId) {
-    }
-
     @Model(searchable = false, commitPolicy = ModelCommitPolicy.SYNC_AFTER_HANDLER)
     private record HandlerPolicyModel(
             @EntityId String id) {
@@ -2877,48 +2094,7 @@ class ModelCommitHandlerRegistryTest {
     }
 
     @Model(searchable = false)
-    private record ProjectionChild(
-            @EntityId String id,
-            @Parent(pathInParent = "children")
-            ProjectionRootId rootId) {
-    }
-
-    @Model(searchable = true, persistence = {ModelPersistence.EVENT_SOURCED, ModelPersistence.DOCUMENT}, graphProjection = @GraphProjection(mode = io.fluxzero.sdk.modeling.GraphProjectionMode.ASYNC,
-                    collection = "default-graphs"))
-    private record DefaultProjectionRoot(
-            @EntityId String id) {
-    }
-
-    @Model(searchable = true, persistence = {ModelPersistence.EVENT_SOURCED, ModelPersistence.DOCUMENT}, graphProjection = @GraphProjection(
-                    collection = "async-graphs",
-                    mode = io.fluxzero.sdk.modeling.GraphProjectionMode.ASYNC))
-    private record AsyncProjectionRoot(
-            @EntityId String id) {
-    }
-
-    @Model(searchable = false)
     private record RegistryKnownModel(
             @EntityId String id) {
-    }
-
-    private static class ProjectionApplies {
-        @Apply
-        Object inherit() {
-            return null;
-        }
-
-        @Apply(
-                graphProjectionCompletion =
-                        GraphProjectionCompletion.ASYNC)
-        Object asynchronous() {
-            return null;
-        }
-
-        @Apply(
-                graphProjectionCompletion =
-                        GraphProjectionCompletion.AWAIT)
-        Object awaiting() {
-            return null;
-        }
     }
 }

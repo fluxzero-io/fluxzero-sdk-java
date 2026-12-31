@@ -564,6 +564,10 @@ from the user or user ID in its metadata. An event without user metadata, or wit
 longer resolves, yields `null`. The user that happens to trigger the replay is never used, so declare the parameter
 nullable when such events can exist.
 
+If the message only had the user's ID, the commit stores the resulting Model with the event, provided that the
+[Runtime supports it](/docs/guides/modeling-and-persistence/model-persistence/#updates-that-use-other-models). A later
+change of that user's role then does not change what the `@Apply` made of it.
+
 This only concerns `@Apply` methods. A message handler, whatever `@HandleMessage` annotation it carries, is not a
 replay: for a message without a sender it receives the active user.
 

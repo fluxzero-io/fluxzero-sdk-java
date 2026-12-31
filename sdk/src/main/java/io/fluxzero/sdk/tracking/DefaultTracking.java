@@ -1514,22 +1514,24 @@ public class DefaultTracking implements Tracking {
     protected Object handle(DeserializingMessage message, HandlerInvoker h, Handler<DeserializingMessage> handler,
                             ConsumerConfiguration config) {
         if (shouldHandleOnWorker(message, config)) {
-            Registration preparation = h.prepareAsyncInvocation();
+            // A preparation can take part in the completion of this batch, which cannot wait for the rest of the message.
+            Registration preparation = needsMoreChunks(message) ? null : h.prepareAsyncInvocation();
+            Supplier<Object> task = () -> doHandle(message, h, handler, config);
             if (preparation == null) {
-                return handleAsync(
-                        message, () -> doHandle(message, h, handler, config),
-                        h.requiresBatchSegmentOrder(), config);
+                return handleAsync(message, handler, task, h.requiresBatchSegmentOrder(), null, config);
             }
             try {
                 return handleAsync(
-                        message, () -> {
+                        message, handler, () -> {
                             try {
-                                return doHandle(message, h, handler, config);
+                                return task.get();
                             } finally {
                                 preparation.cancel();
                             }
                         },
-                        h.requiresBatchSegmentOrder(), config);
+                        h.requiresBatchSegmentOrder(),
+                        preparation instanceof HandlerInvoker.PreparedInvocation prepared ? prepared : null,
+                        config);
             } catch (RuntimeException | Error failure) {
                 preparation.cancel();
                 throw failure;
@@ -1543,7 +1545,7 @@ public class DefaultTracking implements Tracking {
                             Handler<DeserializingMessage> handler, ConsumerConfiguration config) {
         if (shouldHandleOnWorker(message, config)) {
             return handleAsync(
-                    message, () -> doHandle(message, h, handler, config), true, config);
+                    message, handler, () -> doHandle(message, h, handler, config), true, null, config);
         }
         return doHandle(message, h, handler, config);
     }
@@ -1553,61 +1555,103 @@ public class DefaultTracking implements Tracking {
     }
 
     private <T> CompletableFuture<T> handleAsync(
-            DeserializingMessage message, Supplier<T> task, boolean retainSegmentOrder, ConsumerConfiguration config) {
+            DeserializingMessage message, Handler<DeserializingMessage> handler, Supplier<T> task,
+            boolean retainSegmentOrder, HandlerInvoker.PreparedInvocation prepared, ConsumerConfiguration config) {
         Supplier<T> contextAwareTask = message.captureContext().wrap(task);
         SegmentedBatchHandlerQueue queue = batchHandlerQueue.get();
         CompletableFuture<T> invocation = queue == null || !retainSegmentOrder
                 ? supplyAsync(contextAwareTask, messageHandlerExecutor)
-                : queue.submit(contextAwareTask, messageHandlerExecutor);
+                : queue.submit(contextAwareTask, messageHandlerExecutor, config.awaitOutgoingWrites(), prepared,
+                               prepared == null ? null : message.captureContext().wrap(prepared::loadAhead));
         // Reserve the invocation before the batch scope drains: the worker can register publications after dispatch.
         // Do not flatten a returned CompletionStage; awaiting application results remains a separate consumer option.
         // An incomplete streaming body needs subsequent batches to arrive before its handler can finish.
         boolean needsLaterBatch = needsMoreChunks(message)
-                                  || (queue != null && retainSegmentOrder && queue.needsLaterBatch());
-        return config.awaitOutgoingWrites() && !needsLaterBatch
-                ? AsyncCompletionScope.register(invocation) : invocation;
+                                  || queue != null && retainSegmentOrder && prepared == null && queue.needsLaterBatch();
+        if (config.awaitOutgoingWrites() && !needsLaterBatch) {
+            // The error handler already declined a failure of the handler: stop at this message, without asking it again.
+            AsyncCompletionScope.register(invocation.exceptionally(failure -> {
+                throw unhandledFailure(handler, message, failure);
+            }));
+        }
+        return invocation;
     }
 
     private static boolean needsMoreChunks(DeserializingMessage message) {
         return message instanceof ChunkedDeserializingMessage chunked && !chunked.completion().isDone();
     }
 
+    /** Orders the asynchronous handlers of a batch by the segment of their message. */
     private static class SegmentedBatchHandlerQueue {
         private static final CompletableFuture<Void> completedHandling = CompletableFuture.completedFuture(null);
+        private static final CompletableFuture<Boolean> noOpenResult = CompletableFuture.completedFuture(false);
+        private static final Tail emptyTail = new Tail(completedHandling, noOpenResult);
 
-        private final Map<Integer, CompletableFuture<?>> segmentTails = new HashMap<>();
+        private final Map<Integer, Tail> segmentTails = new HashMap<>();
         private Integer currentSegment;
-        private CompletableFuture<?> currentStart;
-        private CompletableFuture<?> currentCompletion;
-        private List<CompletableFuture<?>> additionalCompletions;
+        private Tail currentStart;
+        private Tail currentTail;
         private Set<Integer> streamingSegments;
         private boolean needsLaterBatch;
 
+        /**
+         * What the next message of a segment waits for.
+         *
+         * @param completed completes with the results of earlier handlers
+         * @param returned  completes when earlier handlers have returned, without those that need a later batch, and
+         *                  tells whether the result of one of them was not complete by then
+         */
+        private record Tail(CompletableFuture<?> completed, CompletableFuture<Boolean> returned) {
+            Tail with(CompletableFuture<?> completion, CompletableFuture<Boolean> invocation) {
+                return new Tail(completed.isDone() ? completion : CompletableFuture.allOf(completed, completion),
+                                returned == noOpenResult ? invocation
+                                        : returned.thenCombine(invocation, (first, second) -> first || second));
+            }
+        }
+
         void beginMessage(Integer segment, boolean incompleteBody) {
             currentSegment = segment;
-            currentStart = segment == null ? null : segmentTails.getOrDefault(segment, completedHandling);
+            currentStart = currentTail = segment == null ? null : segmentTails.getOrDefault(segment, emptyTail);
             needsLaterBatch = incompleteBody || (streamingSegments != null && streamingSegments.contains(segment)
-                                                && !currentStart.isDone());
-            currentCompletion = null;
-            additionalCompletions = null;
+                                                && !currentStart.completed().isDone());
         }
 
         boolean needsLaterBatch() {
             return needsLaterBatch;
         }
 
-        <T> CompletableFuture<T> submit(Supplier<T> task, ExecutorService executor) {
+        /**
+         * Submits a handler of the current message.
+         *
+         * @param awaitsWrites whether the batch waits for the results of its handlers. If not, a result can depend on a
+         *                     later batch, so that a prepared handler does not wait for a handler that waits for it.
+         * @param prepared  tells when later messages can be handled. If given, this handler does not wait for the
+         *                  results of earlier handlers either. Otherwise both wait for the result of the handler.
+         * @param loadAhead what to do while a prepared handler has to wait
+         */
+        <T> CompletableFuture<T> submit(Supplier<T> task, ExecutorService executor, boolean awaitsWrites,
+                                        HandlerInvoker.PreparedInvocation prepared, Runnable loadAhead) {
             if (currentSegment == null) {
                 return supplyAsync(task, executor);
             }
-            CompletableFuture<T> result = currentStart.handleAsync((ignored, error) -> task.get(), executor);
-            registerCompletion(handlingCompletion(result));
-            return result;
+            if (prepared == null) {
+                CompletableFuture<T> result = currentStart.completed().handleAsync((ignored, error) -> task.get(), executor);
+                CompletableFuture<Boolean> returned = needsLaterBatch ? noOpenResult
+                        : awaitsWrites || currentStart.returned() == noOpenResult ? openResult(result)
+                        : currentStart.returned().thenCompose(open -> open ? CompletableFuture.completedFuture(true) : openResult(result));
+                currentTail = currentTail.with(handlingCompletion(result), returned);
+                return result;
+            }
+            CompletableFuture<?> turn = currentStart.returned();
+            if (!turn.isDone()) { turn = CompletableFuture.allOf(turn, CompletableFuture.runAsync(loadAhead, executor)); }
+            CompletableFuture<?> visible = prepared.visible().toCompletableFuture();
+            currentTail = currentTail.with(visible, visible.handle((ignored, error) -> false));
+            return turn.handleAsync((ignored, error) -> task.get(), executor);
         }
 
         void endMessage() {
             if (currentSegment != null) {
-                segmentTails.put(currentSegment, combinedCompletion());
+                segmentTails.put(currentSegment, currentTail);
                 if (needsLaterBatch) {
                     if (streamingSegments == null) {
                         streamingSegments = new HashSet<>();
@@ -1619,34 +1663,12 @@ public class DefaultTracking implements Tracking {
             }
             currentSegment = null;
             currentStart = null;
-            currentCompletion = null;
-            additionalCompletions = null;
+            currentTail = null;
         }
 
-        private void registerCompletion(CompletableFuture<?> completion) {
-            if (currentCompletion == null) {
-                currentCompletion = completion;
-            } else {
-                if (additionalCompletions == null) {
-                    additionalCompletions = new ArrayList<>();
-                }
-                additionalCompletions.add(completion);
-            }
-        }
-
-        private CompletableFuture<?> combinedCompletion() {
-            if (currentCompletion == null) {
-                return completedHandling;
-            }
-            if (additionalCompletions == null) {
-                return currentCompletion;
-            }
-            CompletableFuture<?>[] completions = new CompletableFuture<?>[additionalCompletions.size() + 1];
-            completions[0] = currentCompletion;
-            for (int i = 0; i < additionalCompletions.size(); i++) {
-                completions[i + 1] = additionalCompletions.get(i);
-            }
-            return CompletableFuture.allOf(completions);
+        private static CompletableFuture<Boolean> openResult(CompletableFuture<?> invocation) {
+            return invocation.handle((result, error) -> result instanceof CompletionStage<?>
+                                                        && !(result instanceof CompletableFuture<?> f && f.isDone()));
         }
 
         private static CompletableFuture<Void> handlingCompletion(CompletionStage<?> invocation) {
@@ -1718,9 +1740,15 @@ public class DefaultTracking implements Tracking {
 
     protected CompletionStage<Void> reportResult(Object result, HandlerDescriptor h, DeserializingMessage message,
                                                  ConsumerConfiguration config) {
+        return reportResult(result, h, message, config, null);
+    }
+
+    /** Reports a result, possibly on another thread than that of the tracker, which is then stopped by {@code stop}. */
+    private CompletionStage<Void> reportResult(Object result, HandlerDescriptor h, DeserializingMessage message,
+                                               ConsumerConfiguration config, Registration stop) {
         if (result instanceof CompletionStage<?> s) {
             CompletableFuture<Void> completion = config.awaitAsyncResults() ? new CompletableFuture<>() : null;
-            Registration unawaitedFailure = completion == null ? unawaitedFailureStop(h, message) : null;
+            Registration unawaitedFailure = completion != null ? null : stop != null ? stop : unawaitedFailureStop(h, message);
             CompletableFuture<?> resultFuture = s.toCompletableFuture();
             outstandingRequests.add(resultFuture);
             var context = message.captureContext();
@@ -1729,7 +1757,7 @@ public class DefaultTracking implements Tracking {
                 try {
                     publication = reportResult(
                             Optional.<Object>ofNullable(e).orElse(r),
-                            h, message, config);
+                            h, message, config, unawaitedFailure);
                 } catch (Throwable t) {
                     finishAsyncResult(
                             resultFuture, completion, unawaitedFailure, h, message, e, t);
@@ -1765,7 +1793,7 @@ public class DefaultTracking implements Tracking {
                 }
             }
             CompletableFuture<Void> completion = config.awaitAsyncResults() ? new CompletableFuture<>() : null;
-            Registration unawaitedFailure = completion == null ? unawaitedFailureStop(h, message) : null;
+            Registration unawaitedFailure = completion != null ? null : stop != null ? stop : unawaitedFailureStop(h, message);
             Object response = result;
             var context = message.captureContext();
             postHandlerCompletion.whenComplete(context.wrap((ignored, error) -> {
@@ -1814,7 +1842,7 @@ public class DefaultTracking implements Tracking {
             } else if (completion != null) {
                 // The error handler already declined a handler failure: stop at this message like stopTracker does.
                 completion.completeExceptionally(resultFailure == null ? publicationFailure
-                                                         : unhandledResultFailure(h, message, resultFailure));
+                                                         : unhandledFailure(h.getMethod(), message, resultFailure));
             } else {
                 // Nothing awaits this result. An awaited failure stops its tracker through the batch instead.
                 unawaitedFailure.cancel();
@@ -1846,12 +1874,11 @@ public class DefaultTracking implements Tracking {
         return DefaultTracker.currentTracker();
     }
 
-    private static BatchProcessingException unhandledResultFailure(
-            HandlerDescriptor h, DeserializingMessage message, Throwable resultFailure) {
-        Throwable cause = unwrapException(resultFailure);
+    private static BatchProcessingException unhandledFailure(Object handler, DeserializingMessage message, Throwable failure) {
+        Throwable cause = unwrapException(failure);
         return cause instanceof BatchProcessingException batchFailure ? batchFailure
                 : new BatchProcessingException(
-                        format("Handler %s failed to handle a %s", h.getMethod(), message), cause, message.getIndex());
+                        format("Handler %s failed to handle a %s", handler, message), cause, message.getIndex());
     }
 
     private CompletionStage<Void> sendResult(Object result, HandlerDescriptor h, DeserializingMessage message,

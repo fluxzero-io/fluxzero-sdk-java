@@ -37,6 +37,7 @@ import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.ref.Reference;
 import java.time.Duration;
@@ -871,7 +872,8 @@ class ModelCacheTrackerTest {
                                  refreshCount.incrementAndGet();
                                  refreshed.countDown();
                                  return new ModelCacheTracker
-                                         .RefreshedBatch(11L, Map.of("sample-1", after));
+                                         .RefreshedBatch(11L, Map.of(
+                                                 "sample-1", after, "read-by-an-event-of-sample-1", before));
                              }, () -> application)) {
             tracker.loaded(
                     "sample-1",
@@ -923,14 +925,17 @@ class ModelCacheTrackerTest {
                     tracker.current(
                             "sample-1",
                             SampleModel.class));
+            assertFalse(cache.containsKey("read-by-an-event-of-sample-1"));
         } finally {
             Fluxzero.instance.remove();
             cache.close();
         }
     }
 
-    @Test
-    void evictionReleasesLookupWaitingForStaleRefresh()
+    /** By its eviction, or by a newer update whose document is not stored yet, so no refresh can be expected soon. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aLookupThatWaitsForARefreshIsReleased(boolean eviction)
             throws Exception {
         EventStoreClient eventStore = mock(EventStoreClient.class);
         ConcurrentLinkedQueue<CompletableFuture<TrackModelUpdatesResult>>
@@ -953,7 +958,7 @@ class ModelCacheTrackerTest {
                                      throw new RuntimeException(failure);
                                  }
                                  return new ModelCacheTracker
-                                         .RefreshedBatch(safeStateIndex, Map.of());
+                                         .RefreshedBatch(safeStateIndex, Map.of("sample-1", before));
                              })) {
             tracker.loaded(
                     "sample-1",
@@ -983,37 +988,25 @@ class ModelCacheTrackerTest {
             assertTrue(refreshStarted.await(
                     5L, TimeUnit.SECONDS));
 
-            AtomicReference<Thread> lookupThread =
-                    new AtomicReference<>();
-            CompletableFuture<Entity<?>> lookup =
-                    new CompletableFuture<>();
-            Thread.ofVirtual().start(() -> {
-                lookupThread.set(Thread.currentThread());
-                try {
-                    lookup.complete(
-                            tracker.current(
-                                    "sample-1",
-                                    SampleModel.class));
-                } catch (Throwable failure) {
-                    lookup.completeExceptionally(failure);
-                }
-            });
-            long deadline =
-                    System.nanoTime()
-                    + TimeUnit.SECONDS.toNanos(5L);
-            while ((lookupThread.get() == null
-                    || lookupThread.get().getState()
-                       != Thread.State.WAITING)
-                   && System.nanoTime() < deadline) {
-                Thread.onSpinWait();
+            CompletableFuture<Entity<?>> lookup = waitingLookup(tracker);
+
+            if (eviction) {
+                cache.remove("sample-1");
+            } else {
+                completeNext(polls, new TrackModelUpdatesResult(2L, 12L, 12L, 11L, List.of(new ModelUpdate(
+                        ModelUpdateKind.COMMIT, "commit-2", 0, 12L, null,
+                        List.of(new ModelCommitTargetResult("sample-1", 2L, true))))));
             }
-            assertEquals(
-                    Thread.State.WAITING,
-                    lookupThread.get().getState());
 
-            cache.remove("sample-1");
+            assertNull(lookup.get(5L, TimeUnit.SECONDS));
 
-            assertNull(lookup.get(1L, TimeUnit.SECONDS));
+            if (!eviction) {
+                completeNext(polls, new TrackModelUpdatesResult(3L, 12L, 12L, 12L, List.of()));
+                awaitNext(polls); // The document is stored, so a lookup can wait for its refresh again.
+                CompletableFuture<Entity<?>> laterLookup = waitingLookup(tracker);
+                continueRefresh.countDown();
+                assertSame(before, laterLookup.get(5L, TimeUnit.SECONDS));
+            }
         } finally {
             continueRefresh.countDown();
             cache.close();
@@ -2181,6 +2174,23 @@ class ModelCacheTrackerTest {
                     result.add(poll);
                     return poll;
                 });
+        return result;
+    }
+
+    private static CompletableFuture<Entity<?>> waitingLookup(ModelCacheTracker tracker) {
+        CompletableFuture<Entity<?>> result = new CompletableFuture<>();
+        Thread thread = Thread.ofVirtual().start(() -> {
+            try {
+                result.complete(tracker.current("sample-1", SampleModel.class));
+            } catch (Throwable failure) {
+                result.completeExceptionally(failure);
+            }
+        });
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L);
+        while (thread.getState() != Thread.State.WAITING && !result.isDone() && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
+        assertEquals(Thread.State.WAITING, thread.getState());
         return result;
     }
 

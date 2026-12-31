@@ -124,6 +124,10 @@ relation. A directly supplied write-target ID keeps precedence; when none exists
 write identity without duplicating its ID in the command. Merely injecting an ancestor does not update it. Selection
 uses the pinned state before applying the changes, so a command may delete a child and update its parent atomically.
 Ambiguous ancestors must be qualified with `@Association("parentPath")`; replay retains the corresponding dependencies.
+An update that needs an ancestor which does not exist is refused with "Not found."; a nullable parameter receives `null`.
+An update is refused with an `IllegalStateException` if a matching method declares a parameter that nothing can supply,
+such as a `UUID`, or a service without a `ParameterResolver` in a method of the Model. A payload method that declares a
+parameter of an application type without a value is skipped.
 
 A nullable read-only Model parameter also accepts a null identifying property, such as an optional enclosing
 folder ID. Both a missing Model at a non-null ID and a null reference inject null there. A write target still needs
@@ -330,11 +334,12 @@ through which the payload's own handlers inject it) and a selected handler names
 result or as an injected parameter. This holds with a plain or a typed ID and whether or not the Model class is
 registered, so live handling and replay use the same methods in every application.
 
-A collection or dynamically typed `@Apply` result names its Models only once the apply has returned. Each returned
-Model then runs its own methods for that payload: `@AssertLegal` rules against the previous value when it existed,
-its own `@Apply` on the returned value, and `afterHandler` rules on the result, all before the commit. Such a Model's
-own `@InterceptApply` does not run, and its own `@Apply` cannot inject other Models. Model-declared methods also do
-not run for a Model the payload addresses through several associations or reaches only through an ancestor.
+An update can also change a Model that the payload does not identify: a parent that an `@Apply` method injects, a Model
+that the payload addresses through several associations, or a Model in a collection or dynamically typed result. Each
+such Model then runs its own methods for that payload once the apply has returned: `@AssertLegal` rules against the
+previous value when it existed, its own `@Apply` on the returned value, and `afterHandler` rules on the result, all before
+the commit. Its own `@InterceptApply` does not run. The other methods can inject the Models that the payload
+identifies, as they are after the payload's applies.
 
 `@AssertLegal(priority)` orders assertions across payload, Model and parents but only within a phase; `@InterceptApply`
 and `@Apply` have no priority. Model applies receive the complete intermediate state produced by all
@@ -435,10 +440,12 @@ All returned changes commit atomically under one event, the update itself, and a
 Return a Graph changed with `graph.update(...)` to store a new value. A Graph that was not changed contributes nothing.
 Declare `List<Graph<*>>` to change several Model types, or `List<Any>` to mix Models and Graphs.
 
-Rebuilding one of these Models runs the apply again, which reads the other Models too. For hundreds of Models at once,
-return the changed Graphs from an `@InterceptApply` method instead: the new values are then stored directly, so that
-rebuilding does not run the update again. Every application that rebuilds the Models needs an SDK version that supports
-Graph results from `@Apply`.
+Each changed Model stores its resulting value, so rebuilding one of them does not run
+the apply again. With a Runtime that does not support stored results it does, and then every application that rebuilds the
+Models needs an SDK version that supports Graph results from `@Apply`.
+
+When an `@Apply` uses more than the update and its own Model, the commit also stores the resulting value with the event,
+and rebuilding takes that value. See `sdk/entities/apply` for what counts, and for older Runtimes.
 
 To run an update’s own handlers, return the payload from an `@InterceptApply` method. Returning the result of
 `graph.apply(payload)` is unsupported. Use an ordered collection of ordinary command payloads when each child operation
@@ -460,8 +467,8 @@ an earlier staged model update, including changed parent and ancestor relations,
 When their read/write sets overlap, the later command waits for the predecessor's durable result and is then
 reevaluated against canonical state before committing. A Model command that consumed provisional state is reevaluated
 after its predecessor settles, including when that predecessor is rejected during reevaluation; its own assertions
-then determine its result. This does not suppress commit transport failures or remove the producer-success barrier
-for ordinary handlers whose results depend on pending state. Unrelated Model chains remain parallel.
+then determine its result. This does not suppress commit transport failures. An ordinary handler only sees stored state:
+it waits for earlier changes of what it loads. Unrelated Model chains remain parallel.
 
 A command rejected during validation does not fail independent commands in that batch, including deferred commits.
 Each command retains its own commit/result outcome. A real outer batch abort still stops pending batch work;
@@ -498,8 +505,9 @@ injection and a real runtime integration flow where relevant.
 
 ## Discovery and command ownership
 
-Spring discovers Models, Model-returning applies and interceptors within the application's component-scan scope and
-registers tracked prototypes. Keep one application responsible for each command; scanning the same write behavior in
+Spring discovers Models, applies that return a Model or its member, and interceptors within the application's
+component-scan scope and registers tracked prototypes. A member-returning command with an untyped owner ID is left out
+when a scanned `@Aggregate` holds that member too. Keep one application responsible for each command; scanning the same write behavior in
 two applications with distinct consumers can execute it twice. Read-only applications should narrow registration or
 set `fluxzero.model.automaticHandling=DISABLED` (`FLUXZERO_MODEL_AUTOMATIC_HANDLING`), accounting for explicit Model/apply
 overrides. The Model type index enables state discovery, not automatic command ownership in every reader.

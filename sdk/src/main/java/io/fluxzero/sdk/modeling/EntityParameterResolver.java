@@ -65,6 +65,7 @@ import static io.fluxzero.sdk.common.ClientUtils.getConsumerNamespace;
  *   Implicit value parameters must carry {@link Aggregate}, including through an interface or superclass. Explicit
  *   {@code Entity<T>} parameters and entity-context injection do not require that marker.</li>
  * </ul>
+ * A {@link Model} is injected as its value or as a {@link Graph}, and never as an {@link Entity}.
  *
  * <p>The entity is only resolved if:
  * <ul>
@@ -232,27 +233,29 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
             if (binding.isEmpty()) {
                 return false;
             }
-            if (requiresPresentModel(parameter, model, message, plan)) {
-                // The handler would load this context anyway; an event handler does not match an absent Model.
-                Entity<?> target = binding.get().context(message)
-                        .resolve(model.modelType(), model.associationProperty());
-                boolean present = target != null && target.isPresent();
-                if (!present && binding.get().firstSkip(parameter) && log.isInfoEnabled()) {
-                    // INFO on purpose: WARN and above are forwarded to the error log, and an absent Model is often
-                    // an expected reason not to react.
-                    log.info("Skipped {} for {} {}: {} '{}' does not exist. Declare the parameter @Nullable to "
-                             + "handle the message without it.",
-                             parameter.getDeclaringExecutable().toGenericString(),
-                             message.getMessageType().name().toLowerCase(), message.getPayloadClass().getSimpleName(),
-                             model.modelType().getSimpleName(), references.modelId());
+            if (dependsOnModel(parameter, model, message, references)) {
+                // The handler would load this context anyway.
+                try {
+                    return binding.get().suits(parameter, model, message, references, plan);
+                } catch (RuntimeException unreadable) {
+                    // This handler fails with that when it is invoked, while other handlers still get the message.
+                    return true;
                 }
-                return present;
             }
             return true;
         }
-        Entity<?> entity = context.get().resolve(model.modelType(), model.associationProperty());
-        return entity == null ? isNullable(parameter)
-                : model.entityWrapped() || model.graphWrapped() || entity.isPresent() || isNullable(parameter);
+        return suits(parameter, model, context.get().resolve(model.modelType(), model.associationProperty()));
+    }
+
+    /** A message or update with methods for several types of a Model uses those for the type that is stored. */
+    private static boolean suits(Parameter parameter, EntityMetadata.ModelParameter model, Entity<?> entity) {
+        return entity == null || entity.isEmpty() ? isNullable(parameter) || entity != null && model.graphWrapped()
+                : model.modelType().isInstance(entity.get());
+    }
+
+    /** Whether another type of the same Model can be stored, such as another record of a sealed interface. */
+    private static boolean oneOfSeveralTypes(EntityMetadata.ModelParameter model) {
+        return EntityMetadata.widestModelType(model.modelType()) != model.modelType();
     }
 
     private static boolean requestWithoutModelContext(Object input) {
@@ -260,21 +263,27 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
                && modelContext(input).isEmpty();
     }
 
-    /**
-     * Whether an event, notification or schedule handler's bare, non-null Model parameter has to be checked for
-     * presence while matching. Such a message has already happened and cannot be refused, so its handler is skipped
-     * when the Model is absent. The check needs the handled message as the current message so the load uses its read boundary.
-     */
-    private static boolean requiresPresentModel(
-            Parameter parameter, EntityMetadata.ModelParameter model, DeserializingMessage message,
-            EntityMetadata.ExecutableParameters plan) {
-        return (message.getMessageType() == MessageType.EVENT || message.getMessageType() == MessageType.NOTIFICATION
-                || message.getMessageType() == MessageType.SCHEDULE)
-               && !model.entityWrapped() && !model.graphWrapped() && !isNullable(parameter)
-               && DeserializingMessage.getCurrent() == message && !Entity.isLoading()
-               && documentFallbackResolver(message, plan) == null;
+    /** Whether a message has already happened, so that it cannot be refused by a handler of which the Model is unsuitable. */
+    static boolean canSkip(MessageType type) {
+        return type == MessageType.EVENT || type == MessageType.NOTIFICATION || type == MessageType.SCHEDULE;
     }
 
+    /**
+     * Whether the Model of an event, notification or schedule handler has to be loaded while matching. The handler is
+     * skipped if a non-null Model is absent, or if the Model has
+     * another type. The Graph of a Model that does not exist is empty, but without an ancestor there is no Graph. The
+     * check needs the handled message as the current message so the load uses its read boundary.
+     */
+    private static boolean dependsOnModel(
+            Parameter parameter, EntityMetadata.ModelParameter model, DeserializingMessage message,
+            MutationPlan.DirectReferences references) {
+        return canSkip(message.getMessageType())
+               && (references.present() && oneOfSeveralTypes(model)
+                   || !(model.graphWrapped() && references.present()) && !isNullable(parameter))
+               && DeserializingMessage.getCurrent() == message && !Entity.isLoading();
+    }
+
+    @SuppressWarnings("unchecked")
     private static Object modelArgument(
             Parameter parameter, EntityMetadata.ModelParameter model, Object input,
             EntityMetadata.ExecutableParameters plan) {
@@ -299,9 +308,8 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
             Graph<?> graph = binding.graph(parameter, model, references, fallback, modelRepository(input));
             if (graph != null) {
                 if (model.graphWrapped()) { return graph; }
-                // Ordinary Model/Entity parameters keep strict values, without materializing unrelated Graph targets.
+                // Ordinary Model parameters keep strict values, without materializing unrelated Graph targets.
                 Entity<?> entity = binding.strictEntity(graph, fallback);
-                if (model.entityWrapped()) { return entity; }
                 if (entity.isPresent() || isNullable(parameter)) { return entity.get(); }
                 throw missingModel(input, new IllegalStateException(
                         "Model parameter %s resolved to a missing or deleted model".formatted(parameter)));
@@ -311,17 +319,12 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
                 input instanceof DeserializingMessage message ? modelContext(message, plan) : null);
         Entity<?> entity = context == null ? null
                 : context.resolve(model.modelType(), model.associationProperty());
-        if (model.entityWrapped()) {
-            return entity;
-        }
-        if (model.graphWrapped()) {
-            if (entity == null) {
-                return null;
+        if (entity != null && entity.isPresent() && !model.modelType().isInstance(entity.get())) { entity = null; }
+        if (model.graphWrapped() && entity != null) {
+            if (entity.isEmpty() && asksForSubtype(entity.type(), model)) {
+                entity = ((Entity<Object>) entity).withType((Class<Object>) model.modelType());
             }
-            ModelRepository repository = modelRepository(input);
-            return context == null
-                    ? Graphs.lazy(entity, entity instanceof ModelRoot<?> root ? root.stateIndex() : -1L, repository)
-                    : Graphs.lazy(entity, context, repository);
+            return Graphs.lazy(entity, context, modelRepository(input));
         }
         if (entity == null || !entity.isPresent()) {
             if (isNullable(parameter)) {
@@ -333,6 +336,14 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
                             model.modelType().getName())));
         }
         return entity.get();
+    }
+
+    /**
+     * Whether only the parameter tells which type of the hierarchy is meant. An event handler gets a Model of any type, so
+     * that one that does not exist is found as the type that the whole hierarchy has in common.
+     */
+    private static boolean asksForSubtype(Class<?> found, EntityMetadata.ModelParameter model) {
+        return found != model.modelType() && found.isAssignableFrom(model.modelType());
     }
 
     /**
@@ -480,19 +491,26 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
                 identities.forEach((requested, identity) -> {
                     Class<?> type = identity.entity() instanceof ModelGraphResolver.HeadValue head
                             ? head.type() : types.get(requested);
-                    graphs.put(requested, GraphState.identity(
-                            identity.modelId(), identity.modelId(), true, type, repository)
-                            .retainIdentity(identity).valueHistory(identity.historical()).root());
+                    graphs.put(requested, graph(identity, type, repository));
                 });
             }
             return graphs;
+        }
+
+        private static Graph<?> graph(ModelGraphResolver.Identity identity, Class<?> type, ModelRepository repository) {
+            return GraphState.identity(identity.modelId(), identity.modelId(), true, type, repository)
+                    .retainIdentity(identity).valueHistory(identity.historical()).root();
         }
 
         private Graph<?> graph(Parameter parameter, EntityMetadata.ModelParameter model,
                                MutationPlan.DirectReferences references, ModelGraphResolver resolver,
                                ModelRepository repository) {
             Map<String, Graph<?>> bound = graphs(resolver, repository);
-            if (references.present()) { return bound.get(references.modelId()); }
+            if (references.present()) {
+                Graph<?> graph = bound.get(references.modelId());
+                return graph != null && asksForSubtype(graph.type(), model)
+                        ? graph(identities.get(references.modelId()), model.modelType(), repository) : graph;
+            }
             Map<String, Graph<?>> ancestors = new LinkedHashMap<>();
             bound.values().forEach(source -> source.ancestor(model.modelType())
                     .ifPresent(parent -> ancestors.put(parent.id().toString(), parent)));
@@ -510,6 +528,30 @@ public class EntityParameterResolver implements PreparedParameterResolver<Object
             return identity.entity().get();
         }
 
+        /** Whether there is a Model of the right type for this parameter, or a Graph of it. */
+        private boolean suits(Parameter parameter, EntityMetadata.ModelParameter model, DeserializingMessage message,
+                              MutationPlan.DirectReferences references, EntityMetadata.ExecutableParameters plan) {
+            ModelGraphResolver fallback = documentFallbackResolver(message, plan);
+            Graph<?> graph = fallback == null ? null
+                    : graph(parameter, model, references, fallback, modelRepository(message));
+            if (graph != null && model.graphWrapped() && !(references.present() && oneOfSeveralTypes(model))) { return true; }
+            // The Model with the given ID is found by that ID, as it can have another type.
+            Entity<?> entity = graph != null ? strictEntity(graph, fallback)
+                    : references.present() ? context(message).resolveRead(references.modelId())
+                    : context(message).resolve(model.modelType(), model.associationProperty());
+            if (EntityParameterResolver.suits(parameter, model, entity)) { return true; }
+            if ((entity == null || entity.isEmpty()) && firstSkip(parameter) && log.isInfoEnabled()) {
+                // INFO on purpose: WARN and above are forwarded to the error log, and an absent Model is often
+                // an expected reason not to react.
+                log.info("Skipped {} for {} {}: {}{} does not exist. Declare the parameter @Nullable to "
+                         + "handle the message without it.",
+                         parameter.getDeclaringExecutable().toGenericString(),
+                         message.getMessageType().name().toLowerCase(), message.getPayloadClass().getSimpleName(),
+                         model.modelType().getSimpleName(),
+                         references.present() ? " '" + references.modelId() + "'" : "");
+            }
+            return false;
+        }
 
         /** Whether this is the first time the handled message skips the handler for this parameter. */
         private synchronized boolean firstSkip(Parameter parameter) {

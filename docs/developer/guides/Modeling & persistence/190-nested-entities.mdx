@@ -498,8 +498,8 @@ data class Order(@EntityId val orderId: OrderId, val customerName: String)
 
 The runtime consumes durable projection signals, coalesces affected roots, composes each complete graph and writes it
 with a `(configurationVersion, stateIndex)` fence. A move updates both the old and new root. Adding `DOCUMENT` to the
-persistence set is a separate choice that enables direct `Order` search by default; it is not
-required for this whole-Graph projection.
+persistence set is a separate choice about how `Order` itself is stored; it is not required for this whole-Graph
+projection and does not make `Order` searchable.
 
 Projection completion is configurable:
 
@@ -550,6 +550,42 @@ data class Invoice(@EntityId val invoiceId: InvoiceId, @Member val notes: List<I
 The notes share the invoice's persistence boundary, including its stream, snapshots and any stored root document.
 An update to a note therefore loads and updates its owning Model. Choose this because the lifecycle belongs to the
 invoice; searchability, update frequency and convenient whole-document storage do not determine that boundary.
+
+A Model is immutable, so an updated note is placed in a copy of the invoice. A record and a Kotlin data class need
+nothing for that. Another class needs a wither, for example with Lombok's `@With`. A Model of which a member can only be
+replaced with a setter is refused at startup.
+
+A command changes a member by addressing the invoice with its typed ID and returning the note from `@Apply`:
+
+<Tabs>
+<TabItem label="Java">
+
+```java
+record AddInvoiceNote(InvoiceId invoiceId, String noteId, String text) {
+    @Apply
+    InvoiceNote apply() {
+        return new InvoiceNote(noteId, text);
+    }
+}
+```
+
+</TabItem>
+<TabItem label="Kotlin">
+
+```kotlin
+data class AddInvoiceNote(val invoiceId: InvoiceId, val noteId: String, val text: String) {
+    @Apply
+    fun apply() = InvoiceNote(noteId, text)
+}
+```
+
+</TabItem>
+</Tabs>
+
+An `@Apply` that takes the existing note changes it, and one that returns `null` removes it. A command with an
+untyped invoice ID does not name its owner. It is handled when both the invoice Model and the command are registered
+as handlers, as Spring component scanning does; elsewhere apply it with `Fluxzero.loadModel(invoiceId).assertAndApply(command)`. Do that
+as well while a scanned `@Aggregate` still holds the same member type: the command may then belong to that aggregate.
 
 If a note needs its own history, retention, deletion or changing relationships, model it separately with `@Parent`.
 Changing an existing member into a Model requires a deliberate data migration; adding `@Model` alone does not

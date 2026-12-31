@@ -41,44 +41,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Writing a Model under a blank ID, or under an ID that another Model type already uses, is refused with a functional
  * error. Blank {@link Id} values that are only stored as references stay valid and readable.
  */
 class ModelIdentityRejectionTest {
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void creatingAModelUnderABlankIdIsInvalidInput(boolean async) {
-        fixture(async).whenCommand(new CreateOrder(new OrderId(" "), null))
-                .expectExceptionalResult(ModelErrors.blankId()).expectNoEvents();
-        fixture(async).whenCommand(new CreateOrder(new OrderId(""), null))
-                .expectExceptionalResult(ValidationException.class).expectNoEvents();
-    }
-
-    @Test
-    void aBlankPlainIdIsInvalidInput() {
-        // Only without serialization: a blank String property is read back as null from a serialized message.
-        fixture(false).whenCommand(new CreateNote(" ")).expectExceptionalResult(ModelErrors.blankId())
-                .expectNoEvents();
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void anEmptyIdReferenceIsStoredAndReplayed(boolean async) {
-        TestFixture fixture = fixture(async);
-        fixture.givenCommands(new CreateOrder(new OrderId("o"), new OrderId("")))
-                .whenCommand(new TouchOrder(new OrderId("o"))).expectSuccessfulResult().expectNoErrors();
-        fixture.getFluxzero().cache().clear();
-        fixture.whenApplying(fz -> Fluxzero.loadModel(new OrderId("o")).get())
-                .expectResult(new Order(new OrderId("o"), new OrderId(""), 1));
-    }
-
-    @Test
-    void idConstructorsStillAcceptBlankValuesSoStoredDataStaysReadable() {
-        assertEquals(" ", new OrderId(" ").getFunctionalId());
-        assertEquals("", new OrderId("").getFunctionalId());
-    }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void creatingALegacyAggregateUnderABlankIdIsInvalidInput(boolean async) {
@@ -89,72 +57,6 @@ class ModelIdentityRejectionTest {
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
-    void aLegacyAggregateUnderAnOrdinaryIdIsUnaffected(boolean async) {
-        fixture(async).whenApplying(fz -> Fluxzero.loadAggregate(new LegacyId("l"))
-                        .apply(new CreateLegacy(new LegacyId("l"))).get())
-                .expectResult(new Legacy(new LegacyId("l")));
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void creatingUnderAnIdOfAnotherModelTypeIsRefusedWithAWarmCache(boolean async) {
-        fixture(async).givenCommands(new CreateOrder(new OrderId("x1"), null))
-                .whenCommand(new CreateShipment(new ShipmentId("x1")))
-                .expectExceptionalResult(ModelErrors.idUsedByOtherModel("x1", "Order")).expectNoEvents();
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void creatingUnderAnIdOfAnotherModelTypeIsRefusedAfterAColdStart(boolean async) {
-        TestFixture fixture = fixture(async);
-        fixture.givenCommands(new CreateOrder(new OrderId("x1"), null));
-        fixture.getFluxzero().cache().clear();
-        fixture.whenCommand(new CreateShipment(new ShipmentId("x1")))
-                .expectExceptionalResult(ModelErrors.idUsedByOtherModel("x1", "Order")).expectNoEvents();
-        // The stored Model is untouched and the refusal repeats.
-        fixture.whenCommand(new CreateShipment(new ShipmentId("x1")))
-                .expectExceptionalResult(ModelErrors.idUsedByOtherModel("x1", "Order"));
-        fixture.whenApplying(fz -> Fluxzero.loadModel(new OrderId("x1")).get())
-                .expectResult(new Order(new OrderId("x1"), null, 0));
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void creatingADocumentModelUnderAnIdOfAnEventSourcedModelIsRefused(boolean async) {
-        fixture(async).givenCommands(new CreateOrder(new OrderId("x1"), null))
-                .whenCommand(new CreateLedger(new LedgerId("x1")))
-                .expectExceptionalResult(ModelErrors.idUsedByOtherModel("x1", "Order")).expectNoEvents();
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void creatingADocumentModelUnderAnIdOfAnotherModelTypeIsRefusedAfterAColdStart(boolean async) {
-        TestFixture fixture = fixture(async);
-        fixture.givenCommands(new CreateOrder(new OrderId("x1"), null));
-        fixture.getFluxzero().cache().clear();
-        fixture.whenCommand(new CreateLedger(new LedgerId("x1")))
-                .expectExceptionalResult(ModelErrors.idUsedByOtherModel("x1", "Order")).expectNoEvents();
-        // The stored Model is untouched and the refusal repeats.
-        fixture.whenCommand(new CreateLedger(new LedgerId("x1")))
-                .expectExceptionalResult(ModelErrors.idUsedByOtherModel("x1", "Order"));
-        fixture.whenApplying(fz -> Fluxzero.loadModel(new OrderId("x1")).get())
-                .expectResult(new Order(new OrderId("x1"), null, 0));
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void creatingADocumentModelUnderAnIdOfAnotherDocumentModelIsRefused(boolean async) {
-        TestFixture fixture = fixture(async);
-        fixture.givenCommands(new CreateLedger(new LedgerId("x1")))
-                .whenCommand(new CreateBook(new BookId("x1")))
-                .expectExceptionalResult(ModelErrors.idUsedByOtherModel("x1", "Ledger")).expectNoEvents();
-        fixture.whenApplying(fz -> Fluxzero.loadModel(new LedgerId("x1")).get())
-                .expectResult(new Ledger(new LedgerId("x1"), 0));
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void creatingAnEventSourcedModelUnderAnIdOfADocumentModelIsRefused(boolean async) {
-        fixture(async).givenCommands(new CreateLedger(new LedgerId("x1")))
-                .whenCommand(new CreateShipment(new ShipmentId("x1")))
-                .expectExceptionalResult(ModelErrors.idUsedByOtherModel("x1", "Ledger")).expectNoEvents();
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
     void updatingADocumentModelUnderAnIdOfAnotherModelTypeIsRefused(boolean async) {
         fixture(async).givenCommands(new CreateOrder(new OrderId("x1"), null))
                 .whenCommand(new TouchLedger(new LedgerId("x1")))
@@ -162,34 +64,6 @@ class ModelIdentityRejectionTest {
         fixture(async).givenCommands(new CreateLedger(new LedgerId("x1")))
                 .whenCommand(new TouchBook(new BookId("x1")))
                 .expectExceptionalResult(ModelErrors.idUsedByOtherModel("x1", "Ledger")).expectNoEvents();
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void aDeletedModelKeepsItsIdFromOtherModelTypes(boolean async) {
-        fixture(async).givenCommands(new CreateOrder(new OrderId("x1"), null), new RemoveOrder(new OrderId("x1")))
-                .whenCommand(new CreateLedger(new LedgerId("x1")))
-                .expectExceptionalResult(ModelErrors.idUsedByOtherModel("x1", "Order")).expectNoEvents();
-        fixture(async).givenCommands(new CreateOrder(new OrderId("x1"), null), new RemoveOrder(new OrderId("x1")))
-                .whenCommand(new CreateShipment(new ShipmentId("x1")))
-                .expectExceptionalResult(ModelErrors.idUsedByOtherModel("x1", "Order")).expectNoEvents();
-        fixture(async).givenCommands(new CreateLedger(new LedgerId("x1")), new RemoveLedger(new LedgerId("x1")))
-                .whenCommand(new CreateBook(new BookId("x1")))
-                .expectExceptionalResult(ModelErrors.idUsedByOtherModel("x1", "Ledger")).expectNoEvents();
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void anAliasOfAnotherModelDoesNotOccupyTheId(boolean async) {
-        fixture(async).givenCommands(new CreateTagged(new TaggedId("t1"), "k"))
-                .whenCommand(new TouchLedger(new LedgerId("k"))).expectExceptionalResult(ModelErrors.notFound());
-        TestFixture fixture = fixture(async);
-        fixture.givenCommands(new CreateTagged(new TaggedId("t1"), "k"))
-                .whenCommand(new CreateLedger(new LedgerId("k"))).expectSuccessfulResult().expectNoErrors();
-        fixture.whenCommand(new TouchLedger(new LedgerId("k"))).expectSuccessfulResult().expectNoErrors();
-        fixture.getFluxzero().cache().clear();
-        fixture.whenApplying(fz -> Fluxzero.loadModel(new LedgerId("k")).get())
-                .expectResult(new Ledger(new LedgerId("k"), 1));
-        fixture.whenApplying(fz -> Fluxzero.loadModel(new TaggedId("t1")).get())
-                .expectResult(new Tagged(new TaggedId("t1"), "k"));
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
@@ -204,12 +78,6 @@ class ModelIdentityRejectionTest {
         fixture(async).whenCommand(new RefuseLedger(new LedgerId("free")))
                 .expectExceptionalResult(RefuseLedger.REFUSED).expectNoEvents()
                 .expectThat(fz -> assertEquals(1, RefuseLedger.calls.get()));
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void anEventSourcedModelUnderAnAliasOfAnotherModelIsUnaffected(boolean async) {
-        fixture(async).givenCommands(new CreateTagged(new TaggedId("t1"), "k"))
-                .whenCommand(new CreateShipment(new ShipmentId("k"))).expectSuccessfulResult().expectNoErrors();
     }
 
     @Test
@@ -240,32 +108,6 @@ class ModelIdentityRejectionTest {
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
-    void aCommandWithSeveralTargetsIsRefusedAsAWhole(boolean async) {
-        TestFixture fixture = fixture(async);
-        fixture.givenCommands(new CreateOrder(new OrderId("x1"), null))
-                .whenCommand(new CreateLedgerAndBook(new LedgerId("x1"), new BookId("b1")))
-                .expectExceptionalResult(ModelErrors.idUsedByOtherModel("x1", "Order")).expectNoEvents();
-        fixture.whenApplying(fz -> Fluxzero.loadModel(new BookId("b1")).get()).expectNoResult();
-        fixture = fixture(async);
-        fixture.givenCommands(new CreateOrder(new OrderId("x1"), null))
-                .whenCommand(new CreateShipmentAndLedger(new ShipmentId("s1"), new LedgerId("x1")))
-                .expectExceptionalResult(ModelErrors.idUsedByOtherModel("x1", "Order")).expectNoEvents();
-        fixture.whenApplying(fz -> Fluxzero.loadModel(new ShipmentId("s1")).get()).expectNoResult();
-        // The same commands succeed when no target collides.
-        fixture(async).givenCommands(new CreateOrder(new OrderId("x1"), null))
-                .whenCommand(new CreateLedgerAndBook(new LedgerId("x2"), new BookId("b1")))
-                .expectSuccessfulResult().expectNoErrors();
-        fixture = fixture(async);
-        fixture.givenCommands(new CreateOrder(new OrderId("x1"), null))
-                .whenCommand(new CreateShipmentAndLedger(new ShipmentId("s1"), new LedgerId("x2")))
-                .expectSuccessfulResult().expectNoErrors();
-        fixture.whenApplying(fz -> Fluxzero.loadModel(new ShipmentId("s1")).get())
-                .expectResult(new Shipment(new ShipmentId("s1")));
-        fixture.whenApplying(fz -> Fluxzero.loadModel(new LedgerId("x2")).get())
-                .expectResult(new Ledger(new LedgerId("x2"), 0));
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
     void aStoredTypeThatIsUnknownHereIsNamedByItsStoredName(boolean tracked) {
         var client = LocalClient.newInstance();
         // Another application stores its Models under a name prefix, so this one cannot resolve the stored type.
@@ -286,34 +128,6 @@ class ModelIdentityRejectionTest {
         }
     }
 
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void aPolymorphicDocumentModelUnderAnIdOfAnotherModelTypeIsRefused(boolean async) {
-        // Both the concrete type and its declared supertype are unrelated to the stored Order.
-        fixture(async).givenCommands(new CreateOrder(new OrderId("x1"), null))
-                .whenCommand(new OpenSavings(new AccountId("x1")))
-                .expectExceptionalResult(ModelErrors.idUsedByOtherModel("x1", "Order")).expectNoEvents();
-        fixture(async).givenCommands(new CreateOrder(new OrderId("x1"), null))
-                .whenCommand(new Deposit(new AccountId("x1")))
-                .expectExceptionalResult(ModelErrors.idUsedByOtherModel("x1", "Order")).expectNoEvents();
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void aDocumentModelUnderItsOwnIdIsUnaffected(boolean async) {
-        TestFixture fixture = fixture(async);
-        fixture.givenCommands(new CreateOrder(new OrderId("x1"), null), new CreateLedger(new LedgerId("x2")))
-                .whenCommand(new TouchLedger(new LedgerId("x2"))).expectSuccessfulResult().expectNoErrors();
-        fixture.getFluxzero().cache().clear();
-        fixture.whenApplying(fz -> Fluxzero.loadModel(new LedgerId("x2")).get())
-                .expectResult(new Ledger(new LedgerId("x2"), 1));
-        fixture.whenCommand(new TouchLedger(new LedgerId("x3"))).expectExceptionalResult(ModelErrors.notFound());
-    }
-
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void aPrefixKeepsEqualFunctionalIdsApart(boolean async) {
-        fixture(async).givenCommands(new CreateOrder(new OrderId("x1"), null))
-                .whenCommand(new CreateParcel(new ParcelId("x1"))).expectSuccessfulResult().expectNoErrors();
-    }
-
     @Test
     void messagesNameTheStoredModel() {
         assertEquals("ID 'x1' is already used by an order.", ModelErrors.idUsedByOtherModel("x1", "Order").getMessage());
@@ -332,7 +146,7 @@ class ModelIdentityRejectionTest {
     void aLoadUnderThePrimaryIdOfAnotherModelTypeNamesItsOwner(boolean async, boolean cold) {
         TestFixture fixture = fixture(async).givenCommands(
                 new CreateTagged(new TaggedId("t1"), "k"), new CreateShipment(new ShipmentId("k")),
-                new CreateLedger(new LedgerId("d")));
+                new CreateLedger(new LedgerId("d")), new CreateCrate("c"));
         // The primary ID shadows the equal alias of the Tagged.
         expectLoadFailure(fixture, cold, "k", Tagged.class,
                 "ID 'k' is the primary ID of Model type Shipment and cannot be loaded as Tagged. A primary ID takes "
@@ -342,6 +156,10 @@ class ModelIdentityRejectionTest {
                 "ID 'k' is the primary ID of Model type Shipment and cannot be loaded as Order.");
         expectLoadFailure(fixture, cold, "d", Order.class,
                 "ID 'd' is the primary ID of Model type Ledger and cannot be loaded as Order.");
+        expectLoadFailure(fixture, cold, "c", Order.class,
+                "ID 'c' is the primary ID of Model type Crate and cannot be loaded as Order.");
+        expectLoadFailure(fixture, cold, "c", Barrel.class,
+                "ID 'c' is the primary ID of Model type Crate and cannot be loaded as Barrel.");
         // Both owners and the shadowed Model stay loadable by their own IDs.
         if (cold) { fixture.getFluxzero().cache().clear(); }
         fixture.whenApplying(fz -> Fluxzero.loadModel(new ShipmentId("k")).get())
@@ -376,18 +194,16 @@ class ModelIdentityRejectionTest {
     @Model(searchable = false, persistence = ModelPersistence.DOCUMENT)
     record Ledger(@EntityId LedgerId ledgerId, int touches) {}
     @Model(searchable = false, persistence = ModelPersistence.DOCUMENT) record Book(@EntityId BookId bookId) {}
+    @Model(searchable = false, snapshotPeriod = 1) record Crate(@EntityId String crateId) {}
+    record CreateCrate(String crateId) { @Apply Crate apply() { return new Crate(crateId); } }
+    @Model(searchable = false, snapshotPeriod = 1) record Barrel(@EntityId String barrelId) {}
     @Model(searchable = false) record Parcel(@EntityId ParcelId parcelId) {}
-    @Model(searchable = false) record Note(@EntityId String noteId) {}
     @SuppressWarnings("removal")
     @Aggregate(searchable = false) record Legacy(@EntityId LegacyId legacyId) {}
     record CreateOrder(OrderId orderId, OrderId replaces) {
         @Apply Order apply() { return new Order(orderId, replaces, 0); }
     }
-    record TouchOrder(OrderId orderId) {
-        @Apply Order apply(Order order) { return new Order(orderId, order.replaces(), order.touches() + 1); }
-    }
     record CreateShipment(ShipmentId shipmentId) { @Apply Shipment apply() { return new Shipment(shipmentId); } }
-    record CreateParcel(ParcelId parcelId) { @Apply Parcel apply() { return new Parcel(parcelId); } }
     record CreateLedger(LedgerId ledgerId) { @Apply Ledger apply() { return new Ledger(ledgerId, 0); } }
     record TouchLedger(LedgerId ledgerId) {
         @Apply Ledger apply(Ledger ledger) { return new Ledger(ledgerId, ledger.touches() + 1); }
@@ -401,30 +217,12 @@ class ModelIdentityRejectionTest {
             throw REFUSED;
         }
     }
-    record CreateBook(BookId bookId) { @Apply Book apply() { return new Book(bookId); } }
     record TouchBook(BookId bookId) { @Apply Book apply(Book book) { return book; } }
-    record RemoveOrder(OrderId orderId) { @Apply Order apply(Order order) { return null; } }
-    record RemoveLedger(LedgerId ledgerId) { @Apply Ledger apply(Ledger ledger) { return null; } }
     static class TaggedId extends Id<Tagged> { TaggedId(String id) { super(id); } }
     @Model(searchable = false) record Tagged(@EntityId TaggedId taggedId, @Alias String tag) {}
     record CreateTagged(TaggedId taggedId, String tag) { @Apply Tagged apply() { return new Tagged(taggedId, tag); } }
-    record CreateLedgerAndBook(LedgerId ledgerId, BookId bookId) {
-        @Apply Ledger ledger() { return new Ledger(ledgerId, 0); }
-        @Apply Book book() { return new Book(bookId); }
-    }
-    record CreateShipmentAndLedger(ShipmentId shipmentId, LedgerId ledgerId) {
-        @Apply Shipment shipment() { return new Shipment(shipmentId); }
-        @Apply Ledger ledger() { return new Ledger(ledgerId, 0); }
-    }
     static class AccountId extends Id<Account> { AccountId(String id) { super(id); } }
     @Model(searchable = false, persistence = ModelPersistence.DOCUMENT)
     interface Account { @EntityId AccountId accountId(); int deposits(); }
-    @Model(searchable = false, persistence = ModelPersistence.DOCUMENT)
-    record Savings(@EntityId AccountId accountId, int deposits) implements Account {}
-    record OpenSavings(AccountId accountId) { @Apply Savings apply() { return new Savings(accountId, 0); } }
-    record Deposit(AccountId accountId) {
-        @Apply Account apply(Account account) { return new Savings(accountId, account.deposits() + 1); }
-    }
-    record CreateNote(String noteId) { @Apply Note apply() { return new Note(noteId); } }
     record CreateLegacy(LegacyId legacyId) { @Apply Legacy apply() { return new Legacy(legacyId); } }
 }

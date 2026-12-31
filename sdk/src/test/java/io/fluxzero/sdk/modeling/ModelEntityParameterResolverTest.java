@@ -158,11 +158,11 @@ class ModelEntityParameterResolverTest {
     }
 
     @Test
-    void injectsEmptyEntityForLogicalDeleteAndSkipsBareValue()
+    void injectsEmptyGraphForLogicalDeleteAndSkipsBareValue()
             throws Exception {
         AccountId accountId = new AccountId("deleted");
         Method entityHandler = Handler.class.getDeclaredMethod(
-                "onDeleted", DeleteAccount.class, Entity.class);
+                "onDeleted", DeleteAccount.class, Graph.class);
         Method valueHandler = Handler.class.getDeclaredMethod(
                 "onDeletedValue", DeleteAccount.class,
                 Account.class);
@@ -178,7 +178,7 @@ class ModelEntityParameterResolverTest {
                                     .reduce((first, second) -> second)
                                     .orElseThrow();
                     return deleteEvent.apply(message -> {
-                        Entity<?> entity = (Entity<?>) resolve(
+                        Graph<?> graph = (Graph<?>) resolve(
                                 message, entityHandler,
                                 entityHandler.getParameters()[1]);
                         Function<Object, Object>
@@ -192,12 +192,12 @@ class ModelEntityParameterResolverTest {
                                                                 HandleEvent.class),
                                                 message);
                         return new DeletedResolution(
-                                entity, valueResolver);
+                                graph, valueResolver);
                     });
                 })
                 .expectResult(
                         (Predicate<DeletedResolution>) result -> {
-                    assertFalse(result.entity().isPresent());
+                    assertFalse(result.graph().isPresent());
                     // A handler that requires the bare value does not match the deletion.
                     assertNull(result.valueResolver());
                     return true;
@@ -655,7 +655,7 @@ class ModelEntityParameterResolverTest {
                 new AccountId("destination");
         Method handler = Handler.class.getDeclaredMethod(
                 "onTransferred", Transfer.class,
-                Account.class, Entity.class);
+                Account.class, Graph.class);
 
         TestFixture.create()
                 .givenCommands(
@@ -682,7 +682,7 @@ class ModelEntityParameterResolverTest {
                             values.getFirst());
                     assertEquals(
                             new Account(destinationId, 21),
-                            ((Entity<?>) values.getLast()).get());
+                            ((Graph<?>) values.getLast()).get());
                     return true;
                 });
     }
@@ -816,7 +816,7 @@ class ModelEntityParameterResolverTest {
                                                     List.of(Change.applied(
                                                                     departmentId.toString(),
                                                                     Department.class,
-                                                                    0L, null, before,
+                                                                    0L, before,
                                                                     after, null, null, false))));
                                     return;
                                 }
@@ -984,7 +984,7 @@ class ModelEntityParameterResolverTest {
     }
 
     private record DeletedResolution(
-            Entity<?> entity,
+            Graph<?> graph,
             Function<Object, Object> valueResolver) {
     }
 
@@ -1219,7 +1219,7 @@ class ModelEntityParameterResolverTest {
 
         @HandleEvent
         void onDeleted(
-                DeleteAccount event, Entity<Account> account) {
+                DeleteAccount event, Graph<Account> account) {
         }
 
         @HandleEvent
@@ -1232,7 +1232,7 @@ class ModelEntityParameterResolverTest {
                 Transfer event,
                 @Association("sourceId") Account source,
                 @Association("destinationId")
-                Entity<Account> destination) {
+                Graph<Account> destination) {
         }
 
         @HandleEvent

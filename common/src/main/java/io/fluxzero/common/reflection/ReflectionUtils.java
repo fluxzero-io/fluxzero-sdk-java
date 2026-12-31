@@ -791,8 +791,12 @@ public class ReflectionUtils {
         if (target == null || propertyPath == null) {
             return false;
         }
+        TypeMetadata metadata = getTypeMetadata(target.getClass());
+        if (isPropertyName(propertyPath) && !metadata.propertyPath(propertyPath).isExists()) {
+            return false;
+        }
         try {
-            getTypeMetadata(target.getClass()).getter(propertyPath).apply(target);
+            metadata.getter(propertyPath).apply(target);
             return true;
         } catch (PropertyNotFoundException ignored) {
             return false;
@@ -2118,9 +2122,14 @@ public class ReflectionUtils {
     }
 
     private static String normalizePropertyPath(String propertyPath) {
+        if (isPropertyName(propertyPath)) { return propertyPath; }
         return Arrays.stream(propertyPath.replace('.', '/').split("/"))
                 .filter(s -> !s.isBlank())
                 .collect(Collectors.joining("/"));
+    }
+
+    private static boolean isPropertyName(String propertyPath) {
+        return propertyPath.indexOf('/') < 0 && propertyPath.indexOf('.') < 0 && !propertyPath.isBlank();
     }
 
     private static String[] splitPropertyPath(String propertyPath) {

@@ -21,6 +21,7 @@ import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
+import io.fluxzero.sdk.modeling.ApplyReads;
 import io.fluxzero.sdk.modeling.ImmutableRoot;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.tracking.handling.LocalHandlerInput;
@@ -118,6 +119,7 @@ public class UserParameterResolver extends TypedParameterResolver<Object>
             if (currentMessage != null) {
                 Optional<RefreshableUser> refreshableUser = currentMessage.getContext(RefreshableUser.class);
                 if (refreshableUser.isPresent()) {
+                    ApplyReads.noteOther();
                     return refreshableUser.get().user();
                 }
             }
@@ -129,8 +131,15 @@ public class UserParameterResolver extends TypedParameterResolver<Object>
             // a replayed event is identified by its own metadata; whether the active user may stand in is
             // configurable. Message handlers, whatever their @HandleMessage annotation, always fall back to it
             return applies && isReplayed(m) && !fallsBackToActiveUser()
-                    ? null : User.getCurrent();
+                    ? null : activeUser();
         };
+    }
+
+    /** The active user, which a rebuild cannot know. Without one it has no user either, unless configured otherwise. */
+    static User activeUser() {
+        User result = User.current.get();
+        if (result != null) { ApplyReads.noteOther(); }
+        return result;
     }
 
     /**

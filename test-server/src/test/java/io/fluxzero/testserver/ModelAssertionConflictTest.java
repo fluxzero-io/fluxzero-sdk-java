@@ -186,6 +186,27 @@ class ModelAssertionConflictTest {
         }
     }
 
+    @Test
+    void refusalsByTheServerExplainWhichRuleTheUpdateBreaks() {
+        try (Fluxzero app = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook()
+                .build(WebSocketClient.newInstance(config("refusal-" + UUID.randomUUID(), "refusals")))) {
+            execute(app, new PutAliasAccount("first", "taken", 1), false);
+            execute(app, new PutFolder("parent", null), false);
+            execute(app, new PutFolder("child", "parent"), false);
+            assertEquals("'taken' is already used by an alias account.",
+                    assertThrows(IllegalCommandException.class,
+                            () -> execute(app, new PutAliasAccount("second", "taken", 2), false)).getMessage());
+            assertEquals("A folder cannot be placed below itself.",
+                    assertThrows(IllegalCommandException.class,
+                            () -> execute(app, new PutFolder("parent", "child"), false)).getMessage());
+        }
+    }
+
+    @Model(searchable = false) record Folder(@EntityId String folderId, @Parent(Folder.class) String parentId) {}
+    record PutFolder(String folderId, String parentId) {
+        @Apply Folder apply(@Nullable Folder before) { return new Folder(folderId, parentId); }
+    }
+
     @Model(searchable = false, cached = false)
     record AliasAccount(@EntityId String accountId, @io.fluxzero.sdk.modeling.Alias String email, int number) {}
     record PutAliasAccount(String accountId, String email, int number) {

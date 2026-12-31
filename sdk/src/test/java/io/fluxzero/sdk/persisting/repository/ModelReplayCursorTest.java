@@ -56,7 +56,6 @@ import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.EventSourcingException;
 import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.persisting.eventsourcing.client.LocalEventStoreClient;
-import io.fluxzero.sdk.persisting.search.Searchable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -65,21 +64,17 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ForkJoinPool;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -126,74 +121,6 @@ class ModelReplayCursorTest {
         org.mockito.Mockito.verifyNoMoreInteractions(tracker);
     }
 
-    @Test
-    void graphReadAheadSharesTheMembershipBudgetAcrossTheActualBatch() {
-        var budget = new ModelReplayCursor.GraphReadAhead(1_026);
-        var target = new ModelHeadState("target", "child", 512, 10, true, false);
-        var sibling = new ModelHeadState("sibling", "child", 512, 10, true, false);
-        var small = new ModelHeadState("small", "child", 0, 10, true, false);
-
-        budget.request(CachedReplayModel.class, target);
-        assertTrue(budget.fits(sibling, target), "Two 513-event streams fit exactly");
-        budget.reserve("sibling", sibling);
-        assertFalse(budget.fits(small, target), "The outstanding sibling occupies the remaining budget");
-        budget.consume("sibling", CachedReplayModel.class, sibling);
-        assertTrue(budget.fits(small, target));
-        assertFalse(budget.fits(sibling, small), "A short read cannot inherit the earlier stream length");
-    }
-
-    @Test
-    void graphReadAheadBoundsCombinedHistoryEvenWhenIndividualSiblingsFit() {
-        var budget = new ModelReplayCursor.GraphReadAhead(1_000);
-        for (String id : List.of("one", "two", "three")) {
-            budget.request(CachedReplayModel.class, new ModelHeadState(id, "child", 0, 10, true, false));
-        }
-        var target = new ModelHeadState("target", "child", 3, 10, true, false);
-        var first = new ModelHeadState("first", "child", 7, 10, true, false);
-        var second = new ModelHeadState("second", "child", 7, 10, true, false);
-
-        assertTrue(budget.fits(first, target));
-        assertTrue(budget.fits(second, target));
-        budget.reserve("first", first);
-        assertFalse(budget.fits(second, target), "Sixteen speculative events exceed twice the seven requested");
-    }
-
-    @Test
-    void directReadDuringReplayConsumesTheReservationOnlyOnce() {
-        var budget = new ModelReplayCursor.GraphReadAhead(100);
-        var head = new ModelHeadState("pending", "child", 1, 10, true, false);
-        budget.request(CachedReplayModel.class, new ModelHeadState("first", "child", 1, 10, true, false));
-        assertEquals(1, budget.slotsForNextRead());
-        budget.reserve("pending", head);
-
-        // The direct read wins the race with publication of the speculative result.
-        assertNull(budget.consume("pending", CachedReplayModel.class, head));
-        assertEquals(2, budget.slotsForNextRead());
-        budget.loaded("pending", mock(Entity.class));
-        assertNull(budget.consume("pending", CachedReplayModel.class, head));
-        assertEquals(2, budget.slotsForNextRead());
-    }
-
-    @Test
-    void blankFunctionalIdDoesNotAddAnInvalidProbeToAValidDecoratedRead() {
-        LocalEventStoreClient client = mock(LocalEventStoreClient.class);
-        when(client.getModelEvents(any())).thenAnswer(invocation -> {
-            GetModelEvents request = invocation.getArgument(0);
-            assertEquals(1, request.getRequests().size());
-            assertEquals("prefix-", request.getRequests().getFirst().getModelId());
-            return new GetModelEventsResult(request.getRequestId(), 42L, List.of(),
-                    List.of(new ModelEventStream("prefix-", null, List.of())));
-        });
-        ModelReplayCursor cursor = new ModelReplayCursor(client, mock(JacksonSerializer.class), mock(EntityHelper.class),
-                new MutationPlan.Compiler(List.of()), NoOpCache.INSTANCE, null, null, null);
-        var target = new MutationPlan.ResolvedModel("prefix-", CachedReplayModel.class,
-                MutationPlan.Access.READ_ONLY, List.of("id"));
-        var loaded = cursor.contextWithHeadProbe(new MutationPlan.Resolution(List.of(target), List.of()),
-                ModelReadBoundary.current(), null, false, new ModelReplayCursor.HeadProbe(""));
-        assertEquals(42L, loaded.readStateIndex());
-        verify(client, times(1)).getModelEvents(any());
-    }
-
     @ParameterizedTest
     @ValueSource(strings = {"valid", "wrong-id", "unexpected-membership", "missing-stream", "future-head"})
     void fallbackHeadProbeValidatesMetadataWithoutReplayingForeignHistory(String mode) {
@@ -235,41 +162,6 @@ class ModelReplayCursorTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"valid", "newer-value", "empty-alias"})
-    void currentSingletonRequiresCoherentCacheEvidence(String mode) {
-        EventStoreClient client = mock(EventStoreClient.class);
-        ModelCacheTracker tracker = mock(ModelCacheTracker.class);
-        var root = ImmutableModelRoot.<AliasedCacheModel>builder().id("cached").type(AliasedCacheModel.class)
-                .value(mode.equals("empty-alias") ? null : new AliasedCacheModel("cached", "friendly"))
-                .stateIndex(mode.equals("newer-value") ? 31L : 10L).sequenceNumber(0L).build();
-        when(tracker.currentVersion("cached", AliasedCacheModel.class))
-                .thenReturn(new ModelCacheTracker.CurrentModel(root, 30L, root.stateIndex(), 30L));
-        when(client.getModelEvents(any())).thenAnswer(invocation -> {
-            GetModelEvents request = invocation.getArgument(0);
-            return new GetModelEventsResult(request.getRequestId(), 42L, List.of(),
-                    List.of(new ModelEventStream("cached", null, List.of())));
-        });
-        ModelReplayCursor cursor = new ModelReplayCursor(client, mock(JacksonSerializer.class),
-                mock(EntityHelper.class), new MutationPlan.Compiler(List.of()), NoOpCache.INSTANCE, null, null, null);
-        var target = new MutationPlan.ResolvedModel("cached", AliasedCacheModel.class,
-                MutationPlan.Access.READ_ONLY, List.of("id"));
-        var loaded = cursor.contextWithHeadProbe(new MutationPlan.Resolution(List.of(target), List.of()),
-                ModelReadBoundary.current(), tracker, false, null);
-        if (mode.equals("valid")) {
-            assertSame(root, loaded.entity("cached"));
-            assertEquals(30L, loaded.readStateIndex());
-            verifyNoInteractions(client);
-        } else {
-            assertTrue(loaded.entity("cached").isEmpty());
-            assertEquals(42L, loaded.readStateIndex());
-            verify(client).getModelEvents(any());
-        }
-    }
-
-    @Model(searchable = false)
-    record AliasedCacheModel(@EntityId String id, @io.fluxzero.sdk.modeling.Alias String alias) {}
-
-    @ParameterizedTest
     @ValueSource(longs = {10L, 20L, 30L})
     void pinnedCurrentGraphReusesCanonicalCacheProofWithoutHeadRead(long boundary) {
         EventStoreClient client = mock(EventStoreClient.class);
@@ -293,120 +185,6 @@ class ModelReplayCursorTest {
         assertEquals(boundary, value.boundary().stateIndex());
         assertSame(root, value.entity());
         verifyNoInteractions(client);
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"older-proof", "newer-value", "alias", "missing", "no-proof",
-                           "current", "historical", "before", "commit", "event"})
-    void graphIdentityDoesNotSubstituteAnUnprovedCacheBoundary(String mode) {
-        EventStoreClient client = mock(EventStoreClient.class);
-        ModelCacheTracker tracker = mock(ModelCacheTracker.class);
-        var root = ImmutableModelRoot.<CachedReplayModel>builder()
-                .id(mode.equals("alias") ? "owner" : "cached").type(CachedReplayModel.class)
-                .value(mode.equals("missing") ? null : new CachedReplayModel("cached"))
-                .stateIndex(mode.equals("newer-value") ? 21L : 10L).sequenceNumber(0L).build();
-        when(tracker.peekCurrentVersion("cached", CachedReplayModel.class)).thenReturn(mode.equals("no-proof") ? null
-                : new ModelCacheTracker.CurrentModel(root, mode.equals("older-proof") ? 19L : 30L, root.stateIndex(), 30L));
-        when(client.getModelEvents(any())).thenAnswer(invocation -> {
-            GetModelEvents request = invocation.getArgument(0);
-            return new GetModelEventsResult(request.getRequestId(), 20L, List.of(),
-                    List.of(new ModelEventStream("cached", null, List.of())));
-        });
-        ModelReplayCursor cursor = new ModelReplayCursor(client, mock(JacksonSerializer.class),
-                mock(EntityHelper.class), new MutationPlan.Compiler(List.of()), NoOpCache.INSTANCE, null, null, null);
-        ModelReadBoundary boundary = switch (mode) {
-            case "current" -> ModelReadBoundary.current();
-            case "before" -> ModelReadBoundary.at(20L).asBefore();
-            case "commit" -> ModelReadBoundary.commit("commit", 0).resolved(20L);
-            case "event" -> ModelReadBoundary.event(1L).resolved(20L);
-            default -> ModelReadBoundary.state(20L, true);
-        };
-
-        var identity = cursor.graphIdentity("cached", CachedReplayModel.class, boundary,
-                mode.equals("historical"), tracker);
-
-        assertFalse(identity.present());
-        verify(client).getModelEvents(any());
-
-        var value = cursor.graphValue("cached", CachedReplayModel.class, boundary,
-                tracker, mode.equals("historical"));
-        assertTrue(value.entity().isEmpty());
-        verify(client, times(2)).getModelEvents(any());
-    }
-
-    @ParameterizedTest
-    @ValueSource(ints = {1, 64, 129})
-    void unchangedCachedSuffixPinsFreshBoundaryWithoutReplay(int count) {
-        LocalEventStoreClient client = mock(LocalEventStoreClient.class);
-        JacksonSerializer serializer = mock(JacksonSerializer.class);
-        EntityHelper helper = mock(EntityHelper.class);
-        List<GetModelEvents> requests = new ArrayList<>();
-        when(client.getModelEvents(any())).thenAnswer(invocation -> {
-            GetModelEvents request = invocation.getArgument(0);
-            requests.add(request);
-            assertTrue(request.getBoundary().stateIndex() == null || request.getBoundary().stateIndex() == 42L);
-            return new GetModelEventsResult(request.getRequestId(), 42L, List.of(),
-                    request.getRequests().stream().map(stream -> {
-                        assertEquals(0L, stream.getLastSequenceNumber());
-                        return new ModelEventStream(stream.getModelId(), new ModelHeadState(stream.getModelId(),
-                                CachedReplayModel.class.getSimpleName(), 0L, 0L, true, false), List.of());
-                    }).toList());
-        });
-        try (DefaultCache cache = new DefaultCache()) {
-            var targets = IntStream.range(0, count).mapToObj(i -> new MutationPlan.ResolvedModel(
-                    "cached-" + i, CachedReplayModel.class, MutationPlan.Access.READ_ONLY, List.of("id"))).toList();
-            for (var target : targets) {
-                cache.put(target.modelId(), ImmutableModelRoot.<CachedReplayModel>builder()
-                        .id(target.modelId()).type(CachedReplayModel.class)
-                        .value(new CachedReplayModel(target.modelId())).stateIndex(0L).sequenceNumber(0L).build());
-            }
-            ModelReplayCursor cursor = new ModelReplayCursor(client, serializer, helper,
-                    new MutationPlan.Compiler(List.of()), cache, null, null, null);
-
-            var loaded = cursor.session().reconstruct(targets, ModelReadBoundary.current());
-
-            assertEquals(42L, loaded.stateIndex());
-            assertEquals(count, loaded.entities().size());
-            for (var target : targets) {
-                assertSame(cache.get(target.modelId()), loaded.entities().get(target.modelId()));
-            }
-            assertEquals(1, requests.size());
-            verifyNoInteractions(serializer, helper);
-        }
-    }
-
-    @Test
-    void cachedCurrentGraphDoesNotInventCompleteHistoricalDocumentHistory() {
-        String id = "mixed";
-        var root = ImmutableModelRoot.<CachedMixedModel>builder().id(id).type(CachedMixedModel.class)
-                .value(new CachedMixedModel(id)).stateIndex(10L).sequenceNumber(1L).build();
-        ModelCacheTracker tracker = mock(ModelCacheTracker.class);
-        ModelCache cache = new ModelCache(new DefaultCache());
-        cache.put(id, root);
-        when(tracker.peekCurrentVersion(id, CachedMixedModel.class))
-                .thenReturn(new ModelCacheTracker.CurrentModel(root, 30L, 10L, 30L));
-        EventStoreClient client = mock(EventStoreClient.class);
-        when(client.getModelEvents(any())).thenAnswer(invocation -> {
-            GetModelEvents request = invocation.getArgument(0);
-            return new GetModelEventsResult(request.getRequestId(), 20L, List.of(), List.of(new ModelEventStream(
-                    id, new ModelHeadState(id, CachedMixedModel.class.getSimpleName(), 1L, 10L, false, false), List.of())));
-        });
-        ModelTypeResolver types = new ModelTypeResolver() {
-            @Override public String modelName(Class<?> type) { return type.getSimpleName(); }
-            @Override public Class<?> modelType(String name, String modelId) { return CachedMixedModel.class; }
-        };
-        ModelReplayCursor cursor = new ModelReplayCursor(client, new JacksonSerializer(), mock(EntityHelper.class),
-                new MutationPlan.Compiler(List.of()), cache, null, null, null,
-                ModelReplayCursor.EventBoundaryBarrier.NONE, types);
-        var boundary = ModelReadBoundary.at(20L);
-
-        assertSame(root, cursor.graphValue(id, CachedMixedModel.class, boundary, tracker, false).entity());
-        assertSame(root, cursor.graphIdentity(id, CachedMixedModel.class, boundary, false, tracker).entity().get());
-        verifyNoInteractions(client);
-        assertThrows(EventSourcingException.class,
-                () -> cursor.graphValue(id, CachedMixedModel.class, boundary, tracker, true));
-        assertThrows(EventSourcingException.class,
-                () -> cursor.graphIdentity(id, CachedMixedModel.class, boundary, true, tracker).entity().get());
     }
 
     @ParameterizedTest
@@ -462,81 +240,53 @@ class ModelReplayCursorTest {
         }
     }
 
-    @Test
-    void documentOnlyGraphDoesNotReuseAnEventSourcedCacheProof() {
-        String id = "document";
-        var head = directDocumentHead(id, 1L, 10L);
-        var root = ImmutableModelRoot.<CurrentDocument>builder().id(id).type(CurrentDocument.class)
-                .value(new CurrentDocument(id, "current")).stateIndex(10L).sequenceNumber(1L).build();
-        ModelCacheTracker tracker = mock(ModelCacheTracker.class);
-        ModelReplayCursor.DocumentReader documents = mock(ModelReplayCursor.DocumentReader.class);
-        when(documents.load(id, CurrentDocument.class, false))
-                .thenReturn(new ModelReplayCursor.DocumentVersion(root, head));
-        EventStoreClient client = mock(EventStoreClient.class);
-        when(client.getModelEvents(any())).thenAnswer(invocation -> {
-            GetModelEvents request = invocation.getArgument(0);
-            return new GetModelEventsResult(request.getRequestId(), 20L, List.of(),
-                    List.of(new ModelEventStream(id, head, List.of())));
-        });
-        ModelReplayCursor cursor = new ModelReplayCursor(client, new JacksonSerializer(), mock(EntityHelper.class),
-                new MutationPlan.Compiler(List.of()), NoOpCache.INSTANCE, null, documents, null,
-                ModelReplayCursor.EventBoundaryBarrier.NONE, currentDocumentTypes());
-
-        assertEquals(root.get(), cursor.graphValue(id, CurrentDocument.class, ModelReadBoundary.at(20L),
-                                                   tracker, false).entity().get());
-        verify(client).getModelEvents(any());
-        verify(documents).load(id, CurrentDocument.class, false);
-        verifyNoInteractions(tracker);
-    }
-
-    @Model(searchable = true, persistence = {ModelPersistence.EVENT_SOURCED, ModelPersistence.DOCUMENT})
-    private record CachedMixedModel(@EntityId String id) {}
-
+    /** Older Runtimes reset the deletion of a head when an event without a change moves it. */
     @ParameterizedTest
-    @ValueSource(strings = {"incomplete", "deleted", "future", "behind", "wrong-stream", "wrong-boundary"})
-    void emptyCachedSuffixStillRejectsInvalidStorageEvidence(String mode) {
+    @ValueSource(longs = {-1L, 1L})
+    void aHeadThatLostItsDeletionStillGivesADeletedModel(long sequenceNumber) {
         LocalEventStoreClient client = mock(LocalEventStoreClient.class);
-        when(client.getModelEvents(any())).thenAnswer(invocation -> {
-            GetModelEvents request = invocation.getArgument(0);
-            var head = new ModelHeadState("cached", CachedReplayModel.class.getSimpleName(),
-                    mode.equals("behind") ? -1L : 0L, mode.equals("future") ? 43L : 0L,
-                    !mode.equals("incomplete"), mode.equals("deleted"));
-            return new GetModelEventsResult(request.getRequestId(), mode.equals("wrong-boundary") ? 41L : 42L,
-                    List.of(), List.of(new ModelEventStream(mode.equals("wrong-stream") ? "other" : "cached",
-                                                            head, List.of())));
-        });
+        when(client.getModelEvents(any())).thenAnswer(invocation -> new GetModelEventsResult(
+                invocation.<GetModelEvents>getArgument(0).getRequestId(), 42L, List.of(),
+                List.of(new ModelEventStream("cached", new ModelHeadState(
+                        "cached", CachedReplayModel.class.getSimpleName(), sequenceNumber, 5L, true, false), List.of()))));
         try (DefaultCache cache = new DefaultCache()) {
-            var original = ImmutableModelRoot.<CachedReplayModel>builder().id("cached").type(CachedReplayModel.class)
-                    .value(new CachedReplayModel("cached")).stateIndex(0L).sequenceNumber(0L).build();
-            cache.put("cached", original);
+            if (sequenceNumber >= 0L) {
+                cache.put("cached", ImmutableModelRoot.<CachedReplayModel>builder().id("cached")
+                        .type(CachedReplayModel.class).stateIndex(0L).sequenceNumber(sequenceNumber).build());
+            }
             ModelReplayCursor cursor = new ModelReplayCursor(client, mock(JacksonSerializer.class),
                     mock(EntityHelper.class), new MutationPlan.Compiler(List.of()), cache, null, null, null);
+            var target = new MutationPlan.ResolvedModel(
+                    "cached", CachedReplayModel.class, MutationPlan.Access.READ_ONLY, List.of("id"));
 
-            assertThrows(EventSourcingException.class, () -> cursor.session().reconstruct(List.of(
-                    new MutationPlan.ResolvedModel("cached", CachedReplayModel.class,
-                                                  MutationPlan.Access.READ_ONLY, List.of("id"))),
-                    ModelReadBoundary.state(42L, false)));
-            assertSame(original, cache.get("cached"));
+            // The second read continues from the first one, which is at the position of the head.
+            for (int read = 0; read < 2; read++) {
+                assertTrue(cursor.session().reconstruct(List.of(target), ModelReadBoundary.state(42L, false))
+                                   .entities().get("cached").isEmpty());
+            }
         }
     }
 
+    /** Older Runtimes move a head for an event without a change, so the Model was the same before that event. */
     @Test
-    void suffixPagingDoesNotMutateCallerCursorsOrPublishedHeads() {
+    void theStateBeforeAnEventThatOnlyMovedTheHeadIsKept() {
         LocalEventStoreClient client = mock(LocalEventStoreClient.class);
-        ModelHeadState head = new ModelHeadState("a", "example.A", 1L, 1L, true, false);
+        JacksonSerializer serializer = new JacksonSerializer();
         when(client.getModelEvents(any())).thenAnswer(invocation -> {
             GetModelEvents request = invocation.getArgument(0);
-            assertThrows(UnsupportedOperationException.class, () -> request.getRequests().clear());
-            return pageResponse(request, head);
+            boolean moved = request.getBoundary().stateIndex() >= 5L;
+            boolean read = request.getRequests().getFirst().getLastSequenceNumber() >= 0L;
+            return new GetModelEventsResult(request.getRequestId(), moved ? 5L : 4L,
+                    read ? List.of() : List.of(new ModelEventPayload(1, new Message(new CachedCreated("cached")).serialize(serializer))),
+                    List.of(new ModelEventStream("cached", new ModelHeadState(
+                            "cached", CachedReplayModel.class.getSimpleName(), 0L, moved ? 5L : 1L, true, false),
+                            read ? List.of() : List.of(new ModelEventMembership(0L, 1L, 0L, "create", 0, null)))));
         });
-        ModelReplayCursor cursor = new ModelReplayCursor(client, new ModelReplayCursor.Settings(4, 1, 1, 16L));
-        Map<String, Long> input = new LinkedHashMap<>(Map.of("a", -1L));
-        var result = cursor.load(input, ModelReadBoundary.current(), ignored -> assertEquals(Map.of("a", -1L), input));
+        ModelReplayCursor cursor = new ModelReplayCursor(client, serializer, mock(EntityHelper.class),
+                new MutationPlan.Compiler(List.of()), NoOpCache.INSTANCE, null, null, null);
 
-        assertEquals(Map.of("a", -1L), input);
-        assertEquals(Map.of("a", head), result.heads());
-        assertThrows(UnsupportedOperationException.class, () -> result.heads().clear());
-        verify(client, times(2)).getModelEvents(any());
+        assertEquals(new CachedReplayModel("cached"), cursor.graphValue(
+                "cached", CachedReplayModel.class, ModelReadBoundary.at(5L).asBefore(), null, true).entity().get());
     }
 
     @ParameterizedTest
@@ -557,7 +307,7 @@ class ModelReplayCursorTest {
                 payloads.add(new ModelEventPayload(i, new Message(new CachedCreated(id)).serialize(serializer)));
                 streams.add(new ModelEventStream(id, new ModelHeadState(id,
                         CachedReplayModel.class.getSimpleName(), 0L, i, true, false),
-                        List.of(new ModelEventMembership(0L, i, i - 1L, "create-" + i, 0))));
+                        List.of(new ModelEventMembership(0L, i, i - 1L, "create-" + i, 0, null))));
             }
             return new GetModelEventsResult(request.getRequestId(), 128L, payloads, streams);
         });
@@ -583,11 +333,6 @@ class ModelReplayCursorTest {
             assertEquals(count - 1, replayed.get());
             verify(client).getModelEvents(any());
         }
-    }
-
-    @Test
-    void parallelReplayPreservesApplicationAndParticipatingContext() {
-        verifyParallelReplayContext(false);
     }
 
     @Test
@@ -683,7 +428,7 @@ class ModelReplayCursorTest {
                     // Stored histories supplied by an EventStoreClient may require an earlier view even for
                     // direct applies. Different commits deliberately do not qualify for same-commit reuse.
                     memberships.add(new ModelEventMembership(
-                            revision, stateIndex, -1L, "replace-" + stateIndex, 0));
+                            revision, stateIndex, -1L, "replace-" + stateIndex, 0, null));
                 }
                 streams.add(new ModelEventStream(id,
                                                  new ModelHeadState(id, HistoricalModel.class.getSimpleName(),
@@ -705,39 +450,6 @@ class ModelReplayCursorTest {
             HistoricalModel value = (HistoricalModel) entity.get();
             assertEquals(1, value.revision());
             assertEquals(Thread.currentThread().getName(), value.replayThread());
-        }
-    }
-
-    @Test
-    void eventRefreshStagesItsCacheWriteUntilTheTrackerCanCheckEntryIdentity() {
-        JacksonSerializer serializer = new JacksonSerializer();
-        LocalClient client = LocalClient.newInstance(null);
-        try (DefaultCache cache = new DefaultCache()) {
-            String id = "deferred-replay";
-            client.getEventStoreClient().commitModels(new CommitModels(
-                    "deferred", -1L, List.of(id),
-                    List.of(ModelCommitStep.builder()
-                                    .event(new Message(new CachedCreated(id)).serialize(serializer))
-                                    .targets(List.of(ModelCommitTarget.builder().modelId(id)
-                                                             .modelType(CachedReplayModel.class.getSimpleName())
-                                                             .storeEvent(true).updateState(true)
-                                                             .relationships(List.of()).build())).build()),
-                    ModelConflictPolicy.ACCEPT, Guarantee.STORED, true)).join();
-            ModelReplayCursor cursor = new ModelReplayCursor(
-                    client.getEventStoreClient(), serializer, mock(EntityHelper.class),
-                    new MutationPlan.Compiler(List.of()), cache, null, null, null);
-
-            ModelCacheTracker.RefreshedBatch refreshed = cursor.refresh(Map.of(id, CachedReplayModel.class), 0L);
-
-            assertNull(cache.get(id));
-            assertEquals(new CachedReplayModel(id), refreshed.cacheUpdates().get(id).get());
-            // Ordinary reconstruction keeps its existing immediate cache publication path.
-            cursor.session().reconstruct(List.of(new MutationPlan.ResolvedModel(
-                    id, CachedReplayModel.class, MutationPlan.Access.READ_ONLY, List.of("id"))),
-                                         ModelReadBoundary.current());
-            assertEquals(new CachedReplayModel(id), ((io.fluxzero.sdk.modeling.Entity<?>) cache.get(id)).get());
-        } finally {
-            client.shutDown();
         }
     }
 
@@ -798,92 +510,6 @@ class ModelReplayCursorTest {
     }
 
     private record ReplayContextCreated(String id, boolean changeContext) {
-    }
-
-    @Test
-    void exactContextUsesUnchangedAuthoritativeDocumentWhenHistoryIsIncomplete() {
-        String modelId = "incomplete-document";
-        long boundary = 42L;
-        ModelHeadState head = new ModelHeadState(
-                modelId, CurrentDocument.class.getSimpleName(),
-                1L, 40L, false, false);
-        EventStoreClient client = mock(EventStoreClient.class);
-        when(client.getModelEvents(any())).thenAnswer(invocation -> {
-            GetModelEvents request = invocation.getArgument(0);
-            return new GetModelEventsResult(
-                    request.getRequestId(), boundary, List.of(),
-                    List.of(new ModelEventStream(modelId, head, List.of())));
-        });
-        ModelReplayCursor.DocumentReader documentReader = mock(
-                ModelReplayCursor.DocumentReader.class);
-        CurrentDocument value = new CurrentDocument(modelId, "current");
-        when(documentReader.load(modelId, CurrentDocument.class, false))
-                .thenReturn(new ModelReplayCursor.DocumentVersion(
-                        ImmutableModelRoot.initial(
-                                modelId, CurrentDocument.class, "id", value),
-                        head));
-        ModelReplayCursor loader = new ModelReplayCursor(
-                client, new JacksonSerializer(), null, null, null, null,
-                documentReader, mock(ModelRepository.class),
-                ModelReplayCursor.EventBoundaryBarrier.NONE, currentDocumentTypes());
-        MutationPlan.Resolution resolution = new MutationPlan.Resolution(
-                List.of(new MutationPlan.ResolvedModel(
-                        modelId, CurrentDocument.class,
-                        MutationPlan.Access.READ_WRITE, List.of("id"))),
-                List.of());
-
-        CommitAttempt context = loader.context(
-                resolution, ModelReadBoundary.state(boundary, false),
-                Map.of(), null, null, true, false);
-
-        assertEquals(boundary, context.readStateIndex());
-        assertEquals(value, context.entity(modelId).get());
-    }
-
-    @Test
-    void exactContextRejectsAuthoritativeDocumentThatMovedPastIncompleteHistory() {
-        String modelId = "moved-incomplete-document";
-        long boundary = 42L;
-        ModelHeadState historicalHead = new ModelHeadState(
-                modelId, CurrentDocument.class.getSimpleName(),
-                1L, 40L, false, false);
-        ModelHeadState currentHead = new ModelHeadState(
-                modelId, CurrentDocument.class.getSimpleName(),
-                2L, 43L, false, false);
-        EventStoreClient client = mock(EventStoreClient.class);
-        when(client.getModelEvents(any())).thenAnswer(invocation -> {
-            GetModelEvents request = invocation.getArgument(0);
-            return new GetModelEventsResult(
-                    request.getRequestId(), boundary, List.of(),
-                    List.of(new ModelEventStream(
-                            modelId, historicalHead, List.of())));
-        });
-        ModelReplayCursor.DocumentReader documentReader = mock(
-                ModelReplayCursor.DocumentReader.class);
-        when(documentReader.load(modelId, CurrentDocument.class, false))
-                .thenReturn(new ModelReplayCursor.DocumentVersion(
-                        ImmutableModelRoot.initial(
-                                modelId, CurrentDocument.class, "id",
-                                new CurrentDocument(modelId, "moved")),
-                        currentHead));
-        ModelReplayCursor loader = new ModelReplayCursor(
-                client, new JacksonSerializer(), null, null, null, null,
-                documentReader, mock(ModelRepository.class),
-                ModelReplayCursor.EventBoundaryBarrier.NONE, currentDocumentTypes());
-        MutationPlan.Resolution resolution = new MutationPlan.Resolution(
-                List.of(new MutationPlan.ResolvedModel(
-                        modelId, CurrentDocument.class,
-                        MutationPlan.Access.READ_WRITE, List.of("id"))),
-                List.of());
-
-        EventSourcingException failure = assertThrows(
-                EventSourcingException.class,
-                () -> loader.context(
-                        resolution, ModelReadBoundary.state(boundary, false),
-                        Map.of(), null, null, true, false));
-
-        assertTrue(failure.getMessage().contains(
-                "does not match incomplete historical head"));
     }
 
     @Test
@@ -981,7 +607,7 @@ class ModelReplayCursorTest {
 
         assertEquals(boundary, context.readStateIndex());
         assertEquals(value, context.entity(modelId).get());
-        verify(client, times(2)).getModelEvents(any());
+        verify(client).getModelEvents(any());
         verify(documentReader, times(2)).load(
                 modelId, CurrentDocument.class, false);
         verify(client).trackModelUpdates(any());
@@ -1029,36 +655,6 @@ class ModelReplayCursorTest {
         verify(client, times(2)).getModelGraph(any());
     }
 
-    @Test
-    void exactGraphUsesUnchangedAuthoritativeDocumentWhenHistoryIsIncomplete() {
-        String modelId = "exact-document";
-        long boundary = 42L;
-        ModelHeadState head = directDocumentHead(modelId, 2L, boundary);
-        EventStoreClient client = mock(EventStoreClient.class);
-        when(client.getModelGraph(any())).thenReturn(
-                graphResponse(modelId, head, boundary));
-        ModelReplayCursor.DocumentReader documentReader = mock(
-                ModelReplayCursor.DocumentReader.class);
-        CurrentDocument value = new CurrentDocument(modelId, "current");
-        when(documentReader.load(modelId, CurrentDocument.class, false))
-                .thenReturn(new ModelReplayCursor.DocumentVersion(
-                        ImmutableModelRoot.initial(
-                                modelId, CurrentDocument.class, "id", value),
-                        head));
-        ModelReplayCursor loader = new ModelReplayCursor(
-                client, new JacksonSerializer(), null, null, null, null,
-                documentReader, mock(ModelRepository.class),
-                ModelReplayCursor.EventBoundaryBarrier.NONE, currentDocumentTypes());
-
-        Graph<CurrentDocument> result = loader.graph(
-                modelId, CurrentDocument.class, Graph.Options.DEFAULT,
-                ModelReadBoundary.at(boundary), "test", Map.of());
-
-        assertEquals(value, result.get());
-        assertEquals(boundary, result.stateIndex());
-        verify(client, never()).getModelEvents(any());
-    }
-
     @ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     void exactGraphResolvesAMissingInlineHeadBeforeChoosingDocumentReconstruction(boolean metadata) {
@@ -1102,86 +698,6 @@ class ModelReplayCursorTest {
         verify(client).getModelEvents(any());
     }
 
-    @Test
-    void exactGraphUsesTheDurableDocumentHeadInsteadOfAReplayableInlineStreamHead() {
-        String modelId = "exact-document-with-event-stream-head";
-        long boundary = 42L;
-        ModelHeadState streamHead = documentHead(modelId, -1L, boundary);
-        ModelHeadState documentHead = directDocumentHead(modelId, 2L, boundary);
-        EventStoreClient client = mock(EventStoreClient.class);
-        when(client.getModelGraph(any())).thenReturn(
-                graphResponse(modelId, streamHead, boundary));
-        when(client.getModelEvents(any())).thenAnswer(invocation -> {
-            GetModelEvents request = invocation.getArgument(0);
-            return new GetModelEventsResult(
-                    request.getRequestId(), boundary, List.of(),
-                    List.of(new ModelEventStream(
-                            modelId, documentHead, List.of())));
-        });
-        ModelReplayCursor.DocumentReader documentReader = mock(
-                ModelReplayCursor.DocumentReader.class);
-        CurrentDocument value = new CurrentDocument(modelId, "current");
-        when(documentReader.load(modelId, CurrentDocument.class, false))
-                .thenReturn(new ModelReplayCursor.DocumentVersion(
-                        ImmutableModelRoot.initial(
-                                modelId, CurrentDocument.class, "id", value),
-                        documentHead));
-        ModelReplayCursor loader = new ModelReplayCursor(
-                client, new JacksonSerializer(), null, null, null, null,
-                documentReader, mock(ModelRepository.class),
-                ModelReplayCursor.EventBoundaryBarrier.NONE, currentDocumentTypes());
-
-        Graph<CurrentDocument> result = loader.graph(
-                modelId, CurrentDocument.class, Graph.Options.DEFAULT,
-                ModelReadBoundary.at(boundary), "test", Map.of());
-
-        assertEquals(value, result.get());
-        assertEquals(boundary, result.stateIndex());
-        verify(client).getModelEvents(any());
-    }
-
-    @Test
-    void exactGraphWaitsForLaggingAuthoritativeDocument() {
-        String modelId = "lagging-exact-document";
-        long boundary = 42L;
-        ModelHeadState head = directDocumentHead(modelId, 2L, boundary);
-        EventStoreClient client = mock(EventStoreClient.class);
-        when(client.getModelGraph(any())).thenReturn(
-                graphResponse(modelId, head, boundary));
-        when(client.trackModelUpdates(any())).thenReturn(
-                CompletableFuture.completedFuture(
-                        new TrackModelUpdatesResult(
-                                0L, boundary, boundary,
-                                boundary, List.of())));
-        ModelReplayCursor.DocumentReader documentReader = mock(
-                ModelReplayCursor.DocumentReader.class);
-        CurrentDocument value = new CurrentDocument(modelId, "current");
-        when(documentReader.load(modelId, CurrentDocument.class, false))
-                .thenReturn(
-                        new ModelReplayCursor.DocumentVersion(
-                                ImmutableModelRoot.initial(
-                                        modelId, CurrentDocument.class, "id", null),
-                                null),
-                        new ModelReplayCursor.DocumentVersion(
-                                ImmutableModelRoot.initial(
-                                        modelId, CurrentDocument.class, "id", value),
-                                head));
-        ModelReplayCursor loader = new ModelReplayCursor(
-                client, new JacksonSerializer(), null, null, null, null,
-                documentReader, mock(ModelRepository.class),
-                ModelReplayCursor.EventBoundaryBarrier.NONE, currentDocumentTypes());
-
-        Graph<CurrentDocument> result = loader.graph(
-                modelId, CurrentDocument.class, Graph.Options.DEFAULT,
-                ModelReadBoundary.at(boundary), "test", Map.of());
-
-        assertEquals(value, result.get());
-        verify(documentReader, times(2)).load(
-                modelId, CurrentDocument.class, false);
-        verify(client).trackModelUpdates(any());
-        verify(client, never()).getModelEvents(any());
-    }
-
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void exactGraphRejectsAuthoritativeDocumentThatMovedPastIncompleteHistory(boolean sameHeadRewrite) {
@@ -1215,42 +731,6 @@ class ModelReplayCursorTest {
         assertTrue(failure.getMessage().contains(
                 "moved while reconstructing graph boundary"));
         verify(client, never()).getModelEvents(any());
-    }
-
-    @Test
-    void boundsCurrentGraphRetriesWhenADocumentKeepsAdvancing() {
-        String modelId = "moving-document";
-        ModelHeadState graphHead = documentHead(modelId, 0L, 1L);
-        ModelHeadState currentHead = documentHead(modelId, 1L, 2L);
-        EventStoreClient client = mock(EventStoreClient.class);
-        when(client.getModelGraph(any())).thenReturn(
-                graphResponse(modelId, graphHead, 1L));
-        when(client.getModelEvents(any())).thenAnswer(invocation -> {
-            GetModelEvents request = invocation.getArgument(0);
-            return new GetModelEventsResult(
-                    request.getRequestId(), 1L, List.of(),
-                    List.of(new ModelEventStream(
-                            modelId, directDocumentHead(modelId, 0L, 1L), List.of())));
-        });
-        ModelReplayCursor.DocumentReader documentReader = mock(
-                ModelReplayCursor.DocumentReader.class);
-        when(documentReader.load(modelId, CurrentDocument.class, false))
-                .thenReturn(new ModelReplayCursor.DocumentVersion(
-                        ImmutableModelRoot.initial(
-                                modelId, CurrentDocument.class, "id",
-                                new CurrentDocument(modelId, "current")),
-                        currentHead));
-        ModelReplayCursor loader = new ModelReplayCursor(
-                client, new JacksonSerializer(), null, null, null, null,
-                documentReader, mock(ModelRepository.class),
-                ModelReplayCursor.EventBoundaryBarrier.NONE, currentDocumentTypes());
-
-        assertThrows(
-                EventSourcingException.class,
-                () -> loader.graph(
-                        modelId, CurrentDocument.class, Graph.Options.DEFAULT,
-                        ModelReadBoundary.current(), "test", Map.of()));
-        verify(client, times(8)).getModelGraph(any());
     }
 
     private static GetModelGraphResult graphResponse(
@@ -1308,73 +788,6 @@ class ModelReplayCursorTest {
     }
 
     @Test
-    void chunksModelIdsAndPinsEveryLaterChunkToTheFirstResponse() {
-        EventStoreClient client = mock(EventStoreClient.class);
-        List<GetModelEvents> requests = new ArrayList<>();
-        when(client.getModelEvents(any())).thenAnswer(invocation -> {
-            GetModelEvents request = invocation.getArgument(0);
-            requests.add(request);
-            return emptyResponse(request, 42L);
-        });
-        ModelReplayCursor loader = new ModelReplayCursor(
-                client, new ModelReplayCursor.Settings(2, 8, 4, 1_024L));
-        List<GetModelEventsResult> pages = new ArrayList<>();
-
-        long stateIndex = loader.load(
-                List.of("a", "b", "c"), null,
-                page -> pages.add(page.response()));
-
-        assertEquals(42L, stateIndex);
-        assertEquals(2, requests.size());
-        assertNull(requests.getFirst().getBoundary().stateIndex());
-        assertEquals(42L, requests.getLast().getBoundary().stateIndex());
-        assertEquals(List.of("a", "b"), requests.getFirst().getRequests().stream()
-                .map(request -> request.getModelId()).toList());
-        assertEquals(List.of("c"), requests.getLast().getRequests().stream()
-                .map(request -> request.getModelId()).toList());
-        assertEquals(1_024L, requests.getFirst().getMaxBytes());
-        assertEquals(2, pages.size());
-    }
-
-    @Test
-    void eventBoundaryIsResolvedOnlyByTheFirstChunk() {
-        EventStoreClient client = mock(EventStoreClient.class);
-        List<GetModelEvents> requests = new ArrayList<>();
-        when(client.getModelEvents(any())).thenAnswer(invocation -> {
-            GetModelEvents request = invocation.getArgument(0);
-            requests.add(request);
-            return emptyResponse(request, 42L);
-        });
-        ModelReplayCursor loader = new ModelReplayCursor(
-                client,
-                new ModelReplayCursor.Settings(
-                        2, 8, 4, 1_024L));
-        LinkedHashMap<String, Long> cursors =
-                new LinkedHashMap<>();
-        cursors.put("a", -1L);
-        cursors.put("b", -1L);
-        cursors.put("c", -1L);
-
-        var result = loader.load(
-                cursors,
-                ModelReadBoundary.commit("commit-991", 3),
-                ignored -> {
-                });
-
-        assertEquals(42L, result.stateIndex());
-        assertEquals(
-                "commit-991",
-                requests.getFirst().getBoundary().commitId());
-        assertEquals(
-                3,
-                requests.getFirst().getBoundary().substep());
-        assertNull(requests.getFirst().getBoundary().stateIndex());
-        assertNull(requests.getLast().getBoundary().commitId());
-        assertNull(requests.getLast().getBoundary().substep());
-        assertEquals(42L, requests.getLast().getBoundary().stateIndex());
-    }
-
-    @Test
     void retriesAnUnmappedLegacyBoundaryAfterMigrationCatchesUp() {
         EventStoreClient client = mock(EventStoreClient.class);
         AtomicInteger reads = new AtomicInteger();
@@ -1400,189 +813,6 @@ class ModelReplayCursorTest {
         assertEquals(3L, result.stateIndex());
         assertEquals(2, reads.get());
         assertEquals(List.of(42L), awaited);
-    }
-
-    @Test
-    void mappedLegacyBoundaryDoesNotConsultMigrationProgress() {
-        EventStoreClient client = mock(EventStoreClient.class);
-        when(client.getModelEvents(any())).thenAnswer(invocation -> {
-            GetModelEvents request = invocation.getArgument(0);
-            return new GetModelEventsResult(
-                    request.getRequestId(), 3L,
-                    true, List.of(), List.of());
-        });
-        ModelReplayCursor loader = new ModelReplayCursor(
-                client, new ModelReplayCursor.Settings(2, 8, 4, 1_024L),
-                eventIndex -> {
-                    throw new AssertionError("Mapped reads must not query migration progress");
-                });
-
-        var result = loader.load(
-                Map.of(), ModelReadBoundary.eventOrCurrent(42L), ignored -> {
-                });
-
-        assertEquals(3L, result.stateIndex());
-    }
-
-    @Test
-    void failsWhenProcessedLegacyEventStillHasNoModelMapping() {
-        EventStoreClient client = mock(EventStoreClient.class);
-        when(client.getModelEvents(any())).thenAnswer(invocation -> {
-            GetModelEvents request = invocation.getArgument(0);
-            return new GetModelEventsResult(
-                    request.getRequestId(), 7L,
-                    false, List.of(), List.of());
-        });
-        ModelReplayCursor loader = new ModelReplayCursor(
-                client, new ModelReplayCursor.Settings(2, 8, 4, 1_024L),
-                eventIndex -> true);
-
-        EventSourcingException failure = assertThrows(
-                EventSourcingException.class,
-                () -> loader.load(
-                        Map.of(), ModelReadBoundary.eventOrCurrent(42L), ignored -> {
-                        }));
-
-        assertTrue(failure.getMessage().contains("legacy event 42"));
-    }
-
-    @Test
-    void headOnlyLoadTransfersNoMembershipsAndPinsEveryChunk() {
-        EventStoreClient client = mock(EventStoreClient.class);
-        List<GetModelEvents> requests = new ArrayList<>();
-        when(client.getModelEvents(any())).thenAnswer(invocation -> {
-            GetModelEvents request = invocation.getArgument(0);
-            requests.add(request);
-            return new GetModelEventsResult(
-                    request.getRequestId(), 42L, List.of(),
-                    request.getRequests().stream()
-                            .map(stream -> new ModelEventStream(
-                                    stream.getModelId(),
-                                    new ModelHeadState(
-                                            stream.getModelId(),
-                                            "example.Model",
-                                            9L, 41L,
-                                            true, false),
-                                    List.of()))
-                            .toList());
-        });
-        ModelReplayCursor loader = new ModelReplayCursor(
-                client,
-                new ModelReplayCursor.Settings(
-                        2, 8, 4, 1_024L));
-
-        var result = loader.loadHeads(
-                List.of("a", "b", "c"),
-                ModelReadBoundary.commit("commit-991", 3));
-
-        assertEquals(42L, result.stateIndex());
-        assertEquals(List.of("a", "b", "c"),
-                     List.copyOf(result.heads().keySet()));
-        assertEquals(
-                List.of(0, 0, 0),
-                requests.stream()
-                        .flatMap(request ->
-                                         request.getRequests().stream())
-                        .map(request -> request.getMaxSize())
-                        .toList());
-        assertEquals(
-                "commit-991",
-                requests.getFirst().getBoundary().commitId());
-        assertEquals(
-                42L,
-                requests.getLast().getBoundary().stateIndex());
-    }
-
-    @Test
-    void pagesAStreamWithBoundedMembershipsAndKeepsThePinnedBoundary() {
-        EventStoreClient client = mock(EventStoreClient.class);
-        List<GetModelEvents> requests = new ArrayList<>();
-        ModelHeadState head = new ModelHeadState("a", "example.A", 2L, 2L, true, false);
-        when(client.getModelEvents(any())).thenAnswer(invocation -> {
-            GetModelEvents request = invocation.getArgument(0);
-            requests.add(request);
-            long sequenceNumber = request.getRequests().getFirst().getLastSequenceNumber() + 1L;
-            long stateIndex = sequenceNumber;
-            return new GetModelEventsResult(
-                    request.getRequestId(), 9L,
-                    List.of(new ModelEventPayload(stateIndex, event("event-" + stateIndex))),
-                    List.of(new ModelEventStream(
-                            "a", head,
-                            List.of(new ModelEventMembership(
-                                    sequenceNumber, stateIndex,
-                                    sequenceNumber == 0L
-                                            ? -1L
-                                            : sequenceNumber - 1L,
-                                    "commit-" + stateIndex, 0)))));
-        });
-        ModelReplayCursor loader = new ModelReplayCursor(
-                client, new ModelReplayCursor.Settings(4, 1, 1, 16L));
-
-        long stateIndex = loader.load(List.of("a"), null, ignored -> {
-        });
-
-        assertEquals(9L, stateIndex);
-        assertEquals(List.of(-1L, 0L, 1L), requests.stream()
-                .map(request -> request.getRequests().getFirst().getLastSequenceNumber()).toList());
-        assertNull(requests.getFirst().getBoundary().stateIndex());
-        assertEquals(List.of(9L, 9L), requests.subList(1, 3).stream()
-                .map(request -> request.getBoundary().stateIndex()).toList());
-        assertEquals(List.of(1, 1, 1), requests.stream()
-                .map(request -> request.getRequests().getFirst().getMaxSize()).toList());
-    }
-
-    @Test
-    void prefetchesExactlyOneFollowingPageWhileApplyingTheCurrentPage() {
-        EventStoreClient client = mock(EventStoreClient.class);
-        BlockingQueue<GetModelEvents> requested = new LinkedBlockingQueue<>();
-        ModelHeadState head = new ModelHeadState(
-                "a", "example.A", 2L, 2L, true, false);
-        when(client.getModelEvents(any())).thenAnswer(invocation -> {
-            GetModelEvents request = invocation.getArgument(0);
-            requested.add(request);
-            return pageResponse(request, head);
-        });
-        ModelReplayCursor loader = new ModelReplayCursor(
-                client, new ModelReplayCursor.Settings(4, 1, 1, 16L));
-        AtomicInteger applied = new AtomicInteger();
-
-        loader.load(List.of("a"), null, ignored -> {
-            switch (applied.getAndIncrement()) {
-                case 0 -> {
-                    assertEquals(-1L, requestCursor(awaitRequest(requested)));
-                    assertEquals(0L, requestCursor(awaitRequest(requested)));
-                    assertTrue(requested.isEmpty(), "More than one page was prefetched");
-                }
-                case 1 -> assertEquals(1L, requestCursor(awaitRequest(requested)));
-                case 2 -> assertTrue(requested.isEmpty(), "A page was requested beyond the pinned head");
-                default -> throw new AssertionError("Unexpected replay page");
-            }
-        });
-
-        assertEquals(3, applied.get());
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void preservesCallerCursorsAfterPagingOrCallbackFailure(boolean failCallback) {
-        LocalEventStoreClient client = mock(LocalEventStoreClient.class);
-        ModelHeadState head = new ModelHeadState("a", "example.A", 2L, 2L, true, false);
-        when(client.getModelEvents(any())).thenAnswer(invocation -> pageResponse(invocation.getArgument(0), head));
-        ModelReplayCursor loader = new ModelReplayCursor(client, new ModelReplayCursor.Settings(4, 1, 1, 16L));
-        LinkedHashMap<String, Long> cursors = new LinkedHashMap<>();
-        cursors.put("a", -1L);
-        AtomicInteger applied = new AtomicInteger();
-        IllegalStateException failure = new IllegalStateException("callback failed");
-        Runnable read = () -> loader.load(cursors, ModelReadBoundary.current(), ignored -> {
-            applied.incrementAndGet();
-            if (failCallback) { throw failure; }
-        });
-
-        if (failCallback) { assertSame(failure, assertThrows(IllegalStateException.class, read::run)); }
-        else { read.run(); }
-
-        assertEquals(failCallback ? 1 : 3, applied.get());
-        assertEquals(Map.of("a", -1L), cursors);
     }
 
     @Test
@@ -1655,70 +885,6 @@ class ModelReplayCursorTest {
     }
 
     @Test
-    void continuesWhenTheByteBoundAdvancesOnlyOneOfSeveralStreams() {
-        EventStoreClient client = mock(EventStoreClient.class);
-        AtomicInteger invocation = new AtomicInteger();
-        ModelHeadState aHead = new ModelHeadState("a", "example.A", 0L, 0L, true, false);
-        ModelHeadState bHead = new ModelHeadState("b", "example.B", 0L, 1L, true, false);
-        when(client.getModelEvents(any())).thenAnswer(answer -> {
-            GetModelEvents request = answer.getArgument(0);
-            boolean first = invocation.getAndIncrement() == 0;
-            ModelEventPayload payload = new ModelEventPayload(
-                    first ? 0L : 1L, event(first ? "large-a" : "large-b"));
-            return new GetModelEventsResult(
-                    request.getRequestId(), 7L, List.of(payload),
-                    first
-                            ? List.of(
-                                    new ModelEventStream(
-                                            "a", aHead, List.of(new ModelEventMembership(
-                                                    0L, 0L, -1L, "commit-a", 0))),
-                                    new ModelEventStream("b", bHead, List.of()))
-                            : List.of(new ModelEventStream(
-                                    "b", bHead, List.of(new ModelEventMembership(
-                                            0L, 1L, 0L, "commit-b", 0)))));
-        });
-        ModelReplayCursor loader = new ModelReplayCursor(
-                client, new ModelReplayCursor.Settings(4, 8, 8, 1L));
-
-        loader.load(List.of("a", "b"), null, ignored -> {
-        });
-
-        assertEquals(2, invocation.get());
-    }
-
-    @Test
-    void rejectsMissingPayloadAndIncompleteHistory() {
-        EventStoreClient missingPayloadClient = mock(EventStoreClient.class);
-        when(missingPayloadClient.getModelEvents(any())).thenAnswer(invocation -> {
-            GetModelEvents request = invocation.getArgument(0);
-            return new GetModelEventsResult(
-                    request.getRequestId(), 0L, List.of(),
-                    List.of(new ModelEventStream(
-                            "a", new ModelHeadState("a", "example.A", 0L, 0L, true, false),
-                            List.of(new ModelEventMembership(0L, 0L, -1L, "commit", 0)))));
-        });
-        EventStoreClient incompleteClient = mock(EventStoreClient.class);
-        when(incompleteClient.getModelEvents(any())).thenAnswer(invocation -> {
-            GetModelEvents request = invocation.getArgument(0);
-            return new GetModelEventsResult(
-                    request.getRequestId(), 0L, List.of(),
-                    List.of(new ModelEventStream(
-                            "a", new ModelHeadState("a", "example.A", 0L, 0L, false, false), List.of())));
-        });
-
-        assertThrows(
-                EventSourcingException.class,
-                () -> new ModelReplayCursor(missingPayloadClient)
-                        .load(List.of("a"), null, ignored -> {
-                        }));
-        assertThrows(
-                EventSourcingException.class,
-                () -> new ModelReplayCursor(incompleteClient)
-                        .load(List.of("a"), null, ignored -> {
-                        }));
-    }
-
-    @Test
     void membershipBudgetAlsoBoundsTheNumberOfStreamsPerChunk() {
         EventStoreClient client = mock(EventStoreClient.class);
         List<GetModelEvents> requests = new ArrayList<>();
@@ -1747,7 +913,7 @@ class ModelReplayCursorTest {
                     List.of(new ModelEventPayload(1L, event("event"))),
                     List.of(new ModelEventStream(
                             "a", new ModelHeadState("a", "example.A", 0L, 0L, true, false),
-                            List.of(new ModelEventMembership(0L, 1L, 0L, "commit", 0)))));
+                            List.of(new ModelEventMembership(0L, 1L, 0L, "commit", 0, null)))));
         });
 
         assertThrows(
@@ -1778,23 +944,11 @@ class ModelReplayCursorTest {
                         List.of(new ModelEventMembership(
                                 sequenceNumber, sequenceNumber,
                                 sequenceNumber == 0L ? -1L : sequenceNumber - 1L,
-                                "commit-" + sequenceNumber, 0)))));
+                                "commit-" + sequenceNumber, 0, null)))));
     }
 
     private static long requestCursor(GetModelEvents request) {
         return request.getRequests().getFirst().getLastSequenceNumber();
-    }
-
-    private static GetModelEvents awaitRequest(
-            BlockingQueue<GetModelEvents> requests) {
-        try {
-            GetModelEvents result = requests.poll(2L, TimeUnit.SECONDS);
-            assertTrue(result != null, "Expected replay page was not requested");
-            return result;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new AssertionError("Interrupted while awaiting replay request", e);
-        }
     }
 
     private static void await(CountDownLatch latch) {

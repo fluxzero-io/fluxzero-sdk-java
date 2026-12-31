@@ -190,7 +190,7 @@ class CurrentDocumentGraphRaceTest {
         try (var test = new Harness()) {
             write(test.writer, new CreateDocument("doc"));
             if (deleted) { write(test.writer, new DeleteDocument("doc")); }
-            Entity<CurrentDocument> staged = test.writer.apply(fc -> Fluxzero.loadModel("doc", CurrentDocument.class));
+            Entity<CurrentDocument> staged = test.writer.apply(fc -> fc.modelRepository().load("doc", CurrentDocument.class));
             if (deleted) { write(test.writer, new CreateDocument("doc")); }
             else { write(test.writer, new ReplaceDocument("doc")); }
             var repository = spy((DefaultModelRepository) test.reader.modelRepository());

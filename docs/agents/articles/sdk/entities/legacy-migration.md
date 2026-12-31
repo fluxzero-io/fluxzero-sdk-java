@@ -24,6 +24,16 @@ bare value parameter is a payload parameter, even if the message carries aggrega
 arguments and injection inside an existing entity context keep their own resolution path, but loading a persistent
 aggregate through those paths still requires an annotated root.
 
+`Entity<T>` is for aggregates and their members. A `@Model` is used as its value or as a `Graph<T>`; the older forms fail
+with an error that names the replacement:
+
+| For a `@Model` that was | Use |
+| --- | --- |
+| `Fluxzero.loadEntity(id)` or `Fluxzero.loadAggregate(id)` | `Fluxzero.loadModel(id)` |
+| `Fluxzero.loadAggregate(id).apply(event)` to prepare a test | `fixture.givenModelEvents(id, event)` |
+| `Fluxzero.loadEntityValue(id)` | `Fluxzero.loadModel(id).get()` |
+| a parameter `Entity<Order> order` | `Order order` or `Graph<Order> order` |
+
 Upgrading to SDK 2.x does not force a data migration. Renaming `@Aggregate` to `@Model` does not transfer existing
 streams, snapshots or embedded children. Preserve existing Java/Kotlin handlers and serialized contracts until
 an explicitly qualified migration changes their ownership.

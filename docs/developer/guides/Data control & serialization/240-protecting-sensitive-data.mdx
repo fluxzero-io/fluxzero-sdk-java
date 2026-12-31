@@ -75,6 +75,10 @@ erased fields become `null`, so replay applies must tolerate missing private dat
 their serialized property paths correctly; unsupported mappings fail before committing private values.
 See <Jdoclink className="ProtectData" /> and <Jdoclink className="Serializer" /> for these contracts.
 
+An update that [uses other Models](../../modeling-and-persistence/model-persistence#updates-that-use-other-models) stores
+its resulting value with the event. That value contains the protected values that the `@Apply` put in the Model.
+`@DropProtectedData` does not remove them from it; permanently deleting the Model does.
+
 ### Erase protected values with a Model
 
 With automatic command handling, put `@ProtectData` on sensitive fields. When a command becomes an

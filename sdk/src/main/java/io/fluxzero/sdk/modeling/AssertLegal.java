@@ -39,7 +39,7 @@ import java.lang.annotation.Target;
  *     <li>The command or query object itself</li>
  *     <li>Any matching entity from the aggregate tree (including parent or grandparent entities)</li>
  *     <li>Any independently stored {@link Model @Model} loaded for the current model commit, either as its value or
- *         as {@link Graph}{@code <T>} or {@link Entity}{@code <T>}</li>
+ *         as {@link Graph}{@code <T>}</li>
  *     <li>Other framework-specific types like {@link io.fluxzero.sdk.common.Message} or {@link io.fluxzero.sdk.tracking.handling.authentication.User}</li>
  * </ul>
  * Commit-scoped models injected into an assertion are read-only inputs; injection alone does not target or store them.
@@ -160,12 +160,12 @@ import java.lang.annotation.Target;
  * own handlers inject it, when a selected handler names the Model as its single
  * {@link io.fluxzero.sdk.persisting.eventsourcing.Apply @Apply} result or as an injected parameter. This holds
  * whether or not the Model class is registered as a handler, and equally for the Model's own {@code @Apply} and
- * {@code @InterceptApply} methods. Model-declared methods do not run for a Model the payload addresses through
- * several associations or reaches only through an ancestor.</p>
+ * {@code @InterceptApply} methods.</p>
  *
- * <p>A Model returned by a collection or dynamically typed {@code @Apply} is known only once that apply has
- * returned. Its own assertion methods then run per returned instance and before the commit: ordinary rules against
- * the previous value when the Model already existed, {@link #afterHandler()} rules against the result.</p>
+ * <p>An update can also change a Model that the payload does not identify: a parent that an {@code @Apply} method
+ * injects, a Model that is addressed through several associations, or a Model in a collection or dynamically typed
+ * result. The assertion methods of such a Model run once that apply has returned and before the commit: ordinary rules
+ * against the previous value when the Model already existed, {@link #afterHandler()} rules against the result.</p>
  *
  * <h2>Execution timing</h2>
  * By default, checks run immediately during handler execution. You can defer them until after the handler completes

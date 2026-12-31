@@ -127,6 +127,25 @@ public class GetModelEventsResult extends AbstractRequestResult {
         return copy(exactBoundary, attested);
     }
 
+    /** Whether any returned membership carries the state that its event gave the Model. */
+    public boolean hasOutcomes() {
+        for (ModelEventStream stream : streams) {
+            for (ModelEventMembership membership : stream.getMemberships()) {
+                if (membership.getOutcome() != null) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Returns this result for a client that does not support outcomes and applies the stored events instead. */
+    public GetModelEventsResult withoutOutcomes() {
+        return hasOutcomes() ? copy(exactBoundary, streams.stream().map(stream -> new ModelEventStream(
+                stream.getModelId(), stream.getHead(), stream.getMemberships().stream()
+                .map(membership -> membership.withOutcome(null)).toList())).toList()) : this;
+    }
+
     /** Returns this result with explicit evidence whether the original selector resolved exactly. */
     public GetModelEventsResult withExactBoundary(boolean exactBoundary) {
         if (this.exactBoundary == exactBoundary) {
@@ -152,6 +171,12 @@ public class GetModelEventsResult extends AbstractRequestResult {
         ModelMetricSample modelTypes = new ModelMetricSample();
         for (ModelEventStream stream : streams) {
             membershipCount += stream.getMemberships().size();
+            for (ModelEventMembership membership : stream.getMemberships()) {
+                if (membership.getOutcome() != null) {
+                    long outcomeBytes = membership.getOutcome().getBytes();
+                    bytes = outcomeBytes > Long.MAX_VALUE - bytes ? Long.MAX_VALUE : bytes + outcomeBytes;
+                }
+            }
             if (stream.getHead() != null) {
                 modelTypes.add(stream.getHead().getModelType());
             }

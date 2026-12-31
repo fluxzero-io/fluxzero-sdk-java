@@ -24,6 +24,9 @@ import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.modeling.AssertLegal;
+import io.fluxzero.sdk.modeling.EntityMetadata;
+import io.fluxzero.sdk.modeling.Graph;
 
 import java.io.InputStream;
 import java.lang.annotation.Annotation;
@@ -68,7 +71,12 @@ public class PayloadParameterResolver
         if (value instanceof ChunkedDeserializingMessage && InputStream.class.isAssignableFrom(p.getType())) {
             return true;
         }
-        return p.getType().isAssignableFrom(value.getPayloadClass());
+        return p.getType().isAssignableFrom(value.getPayloadClass()) && !asksForModel(p, methodAnnotation);
+    }
+
+    /** The payload of a change through a Graph is that Graph, while a rule can ask for the Graph of another Model. */
+    private static boolean asksForModel(Parameter p, Annotation methodAnnotation) {
+        return p.getType() == Graph.class && methodAnnotation instanceof AssertLegal && EntityMetadata.isModelParameter(p);
     }
 
     @Override

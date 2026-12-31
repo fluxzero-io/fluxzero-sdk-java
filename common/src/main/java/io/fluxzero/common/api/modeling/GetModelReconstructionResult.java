@@ -59,6 +59,19 @@ public class GetModelReconstructionResult extends AbstractRequestResult {
     @JsonIgnore
     public boolean isSupported() { return !locallyUnsupported; }
 
+    /** Returns this result for a client that does not support outcomes and applies the stored events instead. */
+    public GetModelReconstructionResult withoutOutcomes() {
+        if (events == null || !events.hasOutcomes()) {
+            return this;
+        }
+        GetModelReconstructionResult result =
+                new GetModelReconstructionResult(requestId, snapshot, events.withoutOutcomes());
+        result.setRequestReceivedTimestamp(getRequestReceivedTimestamp());
+        result.setResponseQueuedTimestamp(getResponseQueuedTimestamp());
+        result.setResponseSendStartTimestamp(getResponseSendStartTimestamp());
+        return result;
+    }
+
     @Override public long getTimestamp() { return events == null ? 0L : events.getTimestamp(); }
 
     @Override public Object toMetric() { return events == null ? null : events.toMetric(); }

@@ -7674,6 +7674,7 @@
         "multiple parents",
         "Graph cycles",
         "Graph.current()",
+        "Graph.stageChanges()",
         "current()",
         "Model.searchable",
         "SearchSettings",
@@ -7935,6 +7936,7 @@
         "multiple parents",
         "Graph cycles",
         "Graph.current()",
+        "Graph.stageChanges()",
         "current()",
         "Model.searchable",
         "SearchSettings",
@@ -8016,7 +8018,8 @@
       "symbols": [
         "Graph",
         "Fluxzero.loadModel",
-        "Fluxzero.loadGraph"
+        "Fluxzero.loadGraph",
+        "Graph.stageChanges()"
       ],
       "links": [
         {

@@ -18,6 +18,7 @@ package io.fluxzero.sdk.tracking.handling.authentication;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
+import io.fluxzero.sdk.modeling.ApplyReads;
 import lombok.extern.slf4j.Slf4j;
 
 import java.time.LocalDate;
@@ -128,6 +129,7 @@ public abstract class AbstractUserProvider implements UserProvider {
      * Resolves a stored sender ID and logs the first failed lookup for this provider.
      */
     private User resolveSender(String userId) {
+        ApplyReads.noteOther();
         User user;
         try {
             user = getUserById(userId);

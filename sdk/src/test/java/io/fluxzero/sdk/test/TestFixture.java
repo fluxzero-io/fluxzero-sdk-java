@@ -65,6 +65,7 @@ import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.configuration.spring.ConditionalOnMissingProperty;
 import io.fluxzero.sdk.configuration.spring.ConditionalOnProperty;
+import io.fluxzero.sdk.modeling.CommitAttempt;
 import io.fluxzero.sdk.modeling.Entity;
 import io.fluxzero.sdk.modeling.Id;
 import io.fluxzero.sdk.modeling.EntityMetadata;
@@ -3235,8 +3236,14 @@ public class TestFixture implements Given<TestFixture>, When {
             return;
         }
         Class<?> payloadClass = message.getPayloadClass();
+        var registered = automaticHandlerRegistrations.get(payloadClass);
+        if (registered != null && registered.isDone() && !registered.isCompletedExceptionally()) {
+            // Discovery is already complete; repeated member commands need not rescan all registered Models.
+            return;
+        }
         boolean automaticHandler = ClientUtils.isSelfTracking(payloadClass)
-                                   || hasAutomaticModelHandler(payloadClass);
+                                   || hasAutomaticModelHandler(payloadClass)
+                                   || appliesToMemberOfRegisteredModel(payloadClass);
         if (automaticHandler && matchesTrackSelfConditions(payloadClass)) {
             var existing = automaticRegistration(payloadClass);
             if (existing != null && existing.isDone()) {
@@ -3302,11 +3309,25 @@ public class TestFixture implements Given<TestFixture>, When {
                                      && !handler.targetModelTypes().isEmpty());
     }
 
+    /**
+     * A command that returns a member and addresses its owner with an untyped ID is handled when that owner is
+     * registered, as in an application and in the synchronous fixture.
+     */
+    private boolean appliesToMemberOfRegisteredModel(Class<?> payloadClass) {
+        if (EntityMetadata.of(payloadClass).applyMethods().isEmpty()) {
+            return false;
+        }
+        List<Class<?>> models = automaticHandlerRegistrations.keySet().stream()
+                .filter(type -> EntityMetadata.of(type).isModel()).toList();
+        return ModelCommitHandlerRegistry.declaresMemberApply(payloadClass, models);
+    }
+
     static boolean hasAutomaticModelHandler(Class<?> payloadClass) {
         return EntityMetadata.of(payloadClass).handlerMethods().stream()
                 .anyMatch(handler -> handler.kind() == EntityMetadata.HandlerKind.INTERCEPT_APPLY
                                      || handler.kind() == EntityMetadata.HandlerKind.APPLY
-                                        && (handler.hasApplyResult() || handler.unsupportedApplyResult()));
+                                        && (handler.hasApplyResult() || handler.unsupportedApplyResult()))
+               || ModelCommitHandlerRegistry.declaresMemberApply(payloadClass);
     }
 
     private boolean matchesTrackSelfConditions(Class<?> payloadClass) {
@@ -3892,7 +3913,7 @@ public class TestFixture implements Given<TestFixture>, When {
                             && m.getMessageType() == MessageType.WEBREQUEST) {
                             testFixture.webFailure = new WebFailure(e, m);
                         }
-                        testFixture.registerError(e);
+                        if (!CommitAttempt.isRepeated(e)) { testFixture.registerError(e); }
                         throw e;
                     } finally {
                         traceScope.close(result, error);

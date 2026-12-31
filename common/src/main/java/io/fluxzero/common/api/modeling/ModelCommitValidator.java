@@ -218,7 +218,7 @@ public final class ModelCommitValidator {
                         || target.isCascadeDelete()
                         || target.getDocument() != null || target.getDocumentProjection() != null || target.getSnapshot() != null
                         || target.getRelationships() == null || !target.getRelationships().isEmpty()
-                        || target.getAliases() != null) {
+                        || target.getAliases() != null || target.getOutcome() != null) {
                         throw new IllegalArgumentException(
                                 "Event-only target model %s contains a state mutation"
                                         .formatted(target.getModelId()));
@@ -271,6 +271,7 @@ public final class ModelCommitValidator {
                     }
                 }
                 validateSnapshot(target);
+                validateOutcome(target);
                 validateAliases(target);
                 Set<RelationshipKey> relationships =
                         target.getRelationships().size() > 1 ? new HashSet<>() : null;
@@ -343,6 +344,22 @@ public final class ModelCommitValidator {
         if (snapshot.getMaxSnapshotCount() == 0) {
             throw new IllegalArgumentException(
                     "Target model %s has an invalid maximum snapshot count".formatted(target.getModelId()));
+        }
+    }
+
+    private static void validateOutcome(ModelCommitTarget target) {
+        ModelOutcome outcome = target.getOutcome();
+        if (outcome == null) {
+            return;
+        }
+        if (!target.isStoreEvent()) {
+            throw new IllegalArgumentException(
+                    "Target model %s has an outcome without a stored event".formatted(target.getModelId()));
+        }
+        if (target.isDelete() != (outcome.getValue() == null)
+            || outcome.getValue() != null && outcome.getValue().getValue() == null) {
+            throw new IllegalArgumentException(
+                    "Target model %s has an outcome that does not match its deletion".formatted(target.getModelId()));
         }
     }
 
@@ -600,7 +617,7 @@ public final class ModelCommitValidator {
         if (!target.isStoreEvent() || !target.isUpdateState()
             || target.isDelete() || target.isUpdateRelationships()
             || target.getRelationships() == null || !target.getRelationships().isEmpty()
-            || target.getAliases() != null
+            || target.getAliases() != null || target.getOutcome() != null
             || target.getDocument() != null || target.getDocumentProjection() != null || target.getSnapshot() != null
             || !java.util.Objects.equals(
                     target.getModelId(), commit.getReadModelIds().getFirst())) {

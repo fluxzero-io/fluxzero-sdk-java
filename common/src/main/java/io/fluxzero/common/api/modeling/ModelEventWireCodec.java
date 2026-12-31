@@ -46,6 +46,8 @@ public final class ModelEventWireCodec {
     private static final int VERSION = 7;
     private static final int FALLBACK_REQUEST_VERSION = 8;
     private static final int BOUNDARY_EVIDENCE_RESULT_VERSION = 9;
+    // Only used for a page with outcomes, which are only sent to a peer that announced support for them.
+    private static final int OUTCOME_RESULT_VERSION = 10;
     private static final int MAX_BATCH_SIZE = 1_000_000;
     private static final int MAX_COLLECTION_SIZE = 2_000_000;
     private static final int MAX_VALUE_BYTES = 512 * 1024 * 1024;
@@ -102,7 +104,8 @@ public final class ModelEventWireCodec {
             boolean request = magic == REQUEST_MAGIC || magic == DIRECT_REQUEST_MAGIC;
             if (version != VERSION
                 && !(request && version == FALLBACK_REQUEST_VERSION)
-                && !(!request && version == BOUNDARY_EVIDENCE_RESULT_VERSION)) {
+                && !(!request && (version == BOUNDARY_EVIDENCE_RESULT_VERSION
+                                  || version == OUTCOME_RESULT_VERSION))) {
                 throw new IOException("Unsupported compact model-event wire version " + version);
             }
             JsonType result;
@@ -237,10 +240,17 @@ public final class ModelEventWireCodec {
 
     private static byte[] encodeResults(
             ResultBatch batch, int magic) {
-        int version = batch.getResults().stream()
-                .map(GetModelEventsResult.class::cast)
-                .anyMatch(result -> !result.isExactBoundary())
-                ? BOUNDARY_EVIDENCE_RESULT_VERSION : VERSION;
+        int version = VERSION;
+        for (RequestResult value : batch.getResults()) {
+            GetModelEventsResult result = (GetModelEventsResult) value;
+            if (result.hasOutcomes()) {
+                version = OUTCOME_RESULT_VERSION;
+                break;
+            }
+            if (!result.isExactBoundary()) {
+                version = BOUNDARY_EVIDENCE_RESULT_VERSION;
+            }
+        }
         int size = encodedResultSize(batch, version);
         if (size < 0) {
             return null;
@@ -253,7 +263,7 @@ public final class ModelEventWireCodec {
             GetModelEventsResult result = (GetModelEventsResult) value;
             output.writeLong(result.getRequestId());
             output.writeLong(result.getStateIndex());
-            if (version == BOUNDARY_EVIDENCE_RESULT_VERSION) {
+            if (version != VERSION) {
                 output.writeBoolean(result.isExactBoundary());
             }
             output.writeInt(result.getPayloads().size());
@@ -301,6 +311,9 @@ public final class ModelEventWireCodec {
                     output.writeLong(membership.getReadStateIndex());
                     output.writeString(membership.getCommitId());
                     output.writeInt(membership.getSubstep());
+                    if (version == OUTCOME_RESULT_VERSION) {
+                        ModelOutcomeWire.write(output, membership.getOutcome());
+                    }
                 }
             }
             output.writeLongs(result.getPayloadStateIndices());
@@ -335,7 +348,7 @@ public final class ModelEventWireCodec {
         for (int i = 0; i < size; i++) {
             long requestId = input.readLong();
             long stateIndex = input.readLong();
-            boolean exactBoundary = version != BOUNDARY_EVIDENCE_RESULT_VERSION
+            boolean exactBoundary = version == VERSION
                     || input.readBoolean();
             int payloadCount = input.readSize(MAX_COLLECTION_SIZE, "payload collection");
             List<ModelEventPayload> payloads = new ArrayList<>(payloadCount);
@@ -376,7 +389,8 @@ public final class ModelEventWireCodec {
                                     input.readLong(),
                                     input.readLong(),
                                     input.readString(),
-                                    input.readInt()));
+                                    input.readInt(),
+                                    version == OUTCOME_RESULT_VERSION ? ModelOutcomeWire.read(input) : null));
                 }
                 streams.add(new ModelEventStream(modelId, head, memberships));
             }
@@ -439,7 +453,7 @@ public final class ModelEventWireCodec {
         for (RequestResult value : batch.getResults()) {
             GetModelEventsResult result = (GetModelEventsResult) value;
             size += Long.BYTES * 2L + Integer.BYTES;
-            if (version == BOUNDARY_EVIDENCE_RESULT_VERSION) {
+            if (version != VERSION) {
                 size += 1L;
             }
             for (ModelEventPayload payload : result.getPayloads()) {
@@ -481,7 +495,9 @@ public final class ModelEventWireCodec {
                 for (ModelEventMembership membership : stream.getMemberships()) {
                     size += Long.BYTES * 3L
                             + BinaryWire.stringSize(membership.getCommitId())
-                            + Integer.BYTES;
+                            + Integer.BYTES
+                            + (version == OUTCOME_RESULT_VERSION
+                                    ? ModelOutcomeWire.size(membership.getOutcome()) : 0);
                 }
             }
             size += BinaryWire.longsSize(result.getPayloadStateIndices());

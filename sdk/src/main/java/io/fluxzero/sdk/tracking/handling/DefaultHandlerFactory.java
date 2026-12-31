@@ -234,9 +234,10 @@ public class DefaultHandlerFactory implements HandlerFactory {
                         .methodInvocationValidator(methodInvocationValidator)
                         .requiresResolvedInput(authentication == null ? (type, method) -> false
                                 : AuthenticatingInterceptor::requiresResolvedInput)
-                        .describeParameterRoles(method -> (messageType == MessageType.EVENT
-                                || messageType == MessageType.NOTIFICATION)
-                                && GraphChangeHandlerDecorator.describesParameters(method)).build();
+                        // Inspected for every message type, so that an invalid Model parameter fails the registration.
+                        .describeParameterRoles(method -> GraphChangeHandlerDecorator.describesParameters(method)
+                                && (messageType == MessageType.EVENT || messageType == MessageType.NOTIFICATION))
+                        .build();
     }
 
     /**

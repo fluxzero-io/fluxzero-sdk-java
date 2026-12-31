@@ -48,8 +48,8 @@ side effects inside applies.
 Use `@field:NotNull`, `@field:NotBlank` and `@field:Valid` for payload constraints as appropriate; Kotlin non-null
 types alone do not document every runtime request validation requirement. Put business invariants in `@AssertLegal`.
 
-`Fluxzero.loadModel(projectId).get()` reads a direct value. Use `Graph<Project>` when code needs relationships,
-historical boundaries or staged updates. Prefer separate `@Model` types for new domain state, connected through
+`Fluxzero.loadModel(projectId)` returns a `Graph<Project>`: `get()` reads the value and the same Graph gives access to
+relationships and history, which are read on demand. Prefer separate `@Model` types for new domain state, connected through
 `@Parent`: their histories remain independent as relationships change. `@Member` remains supported and is not
 deprecated; use it for an embedded entity that deliberately shares the root's complete lifecycle, or for nested
 handlers stored with their `@Stateful` parent. Plain details values need neither annotation.

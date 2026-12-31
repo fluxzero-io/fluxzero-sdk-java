@@ -16,6 +16,7 @@
 
 package io.fluxzero.common.api.modeling;
 
+import io.fluxzero.common.api.AbstractRequestResult;
 import io.fluxzero.common.api.Data;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.RequestBatch;
@@ -60,6 +61,45 @@ class ModelEventWireCodecTest {
         assertNull(ModelEventWireCodec.tryEncode(alias));
         assertNull(ModelEventWireCodec.tryEncode(new ResultBatch(List.of(canonical, alias))));
         assertNull(ModelEventWireCodec.tryEncode(new ResultBatch(List.of(alias, canonical))));
+    }
+
+    @Test
+    void outcomesUseTheirOwnResultVersionAndCanBeLeftOut() throws Exception {
+        var head = new ModelHeadState("order-1", "Order", 2, 12, true, false);
+        var ordinary = new ModelEventMembership(0L, 10L, 9L, "commit", 0, null);
+        var stored = new ModelEventMembership(1L, 11L, 10L, "commit", 1,
+                                              new ModelOutcome(new Data<>(new byte[]{1, 2}, "order", 3, "custom")));
+        var deleted = new ModelEventMembership(2L, 12L, 11L, "commit", 2, new ModelOutcome(null));
+        var plain = new GetModelEventsResult(1L, 12L, List.of(), List.of(
+                new ModelEventStream("order-1", head, List.of(ordinary))));
+        var result = new GetModelEventsResult(1L, 12L, false, List.of(), List.of(
+                new ModelEventStream("order-1", head, List.of(ordinary, stored, deleted))));
+
+        assertEquals(7, ModelEventWireCodec.tryEncode(plain)[Integer.BYTES] & 0xff);
+        assertFalse(io.fluxzero.common.serialization.JsonUtils.valueToTree(plain)
+                            .findParents("commitId").getFirst().has("outcome"));
+        for (io.fluxzero.common.api.JsonType value : List.of(result, new ResultBatch(List.of(plain, result)))) {
+            byte[] encoded = ModelEventWireCodec.tryEncode(value);
+            assertEquals(10, encoded[Integer.BYTES] & 0xff);
+            var decoded = ModelEventWireCodec.tryDecode(encoded);
+            var last = decoded instanceof ResultBatch batch
+                    ? (GetModelEventsResult) batch.getResults().getLast() : (GetModelEventsResult) decoded;
+            assertEquals(result.getStreams(), last.getStreams());
+            assertFalse(last.isExactBoundary());
+        }
+        assertSame(plain, plain.withoutOutcomes());
+        assertEquals(9, ModelEventWireCodec.tryEncode(result.withoutOutcomes())[Integer.BYTES] & 0xff);
+        assertFalse(result.withoutOutcomes().hasOutcomes());
+        assertEquals(3, result.withoutOutcomes().getStreams().getFirst().getMemberships().size());
+        var graph = new GetModelGraphResult(1L, List.of(), result);
+        for (AbstractRequestResult timed : List.of(result, graph)) {
+            timed.setRequestReceivedTimestamp(1L);
+            timed.setResponseQueuedTimestamp(2L);
+        }
+        for (AbstractRequestResult stripped : List.of(result.withoutOutcomes(), graph.withEvents(plain))) {
+            assertEquals(1L, stripped.getRequestReceivedTimestamp());
+            assertEquals(2L, stripped.getResponseQueuedTimestamp());
+        }
     }
 
     @Test
@@ -150,7 +190,7 @@ class ModelEventWireCodecTest {
                                         List.of(
                                                 new ModelEventMembership(
                                                         7L, 80L, 70L,
-                                                        "commit-😀", 2))),
+                                                        "commit-😀", 2, null))),
                                 new ModelEventStream(
                                         "missing", null, List.of())),
                         new long[]{81L, 82L},

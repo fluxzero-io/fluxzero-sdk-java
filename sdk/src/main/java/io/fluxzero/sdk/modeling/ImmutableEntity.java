@@ -38,7 +38,6 @@ import lombok.extern.slf4j.Slf4j;
 import java.lang.reflect.AccessibleObject;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -118,7 +117,6 @@ public class ImmutableEntity<T> implements Entity<T> {
             B extends ImmutableEntityBuilder<T, C, B>> {
     }
 
-    private static final ThreadLocal<Map<RouteCacheKey, String>> loadingRouteCache = ThreadLocal.withInitial(HashMap::new);
     private static final Map<RoutingKeyOverlapCacheKey, Boolean> routingKeyOverlapsCurrentIdCache =
             new ConcurrentHashMap<>();
     @JsonProperty
@@ -254,6 +252,8 @@ public class ImmutableEntity<T> implements Entity<T> {
 
     @Override
     public Entity<T> apply(DeserializingMessage message) {
+        // An @Apply can catch a refusal, which a rebuild does not repeat.
+        ApplyReads.noteOther();
         return applyTracked(message, null);
     }
 
@@ -315,7 +315,7 @@ public class ImmutableEntity<T> implements Entity<T> {
             ImmutableEntity<?> member = (ImmutableEntity<?>) entity;
             Entity<?> updated = invocation != null
                     ? invocation.apply(member, () -> member.applyTracked(message, invoked, invocation))
-                    : invoked == null ? member.apply(message) : member.applyTracked(message, invoked);
+                    : member.applyTracked(message, invoked);
             if (updated != member) {
                 result = result.toBuilder().value((T) member.holder().updateOwner(result.get(), entity, updated)).build();
             }
@@ -436,20 +436,7 @@ public class ImmutableEntity<T> implements Entity<T> {
         if (directTarget != null) {
             return List.of(directTarget);
         }
-        if (!Entity.isLoading() || !isRoot() || explicitlyTargetsCurrent(payload)) {
-            return possibleTargets(payload);
-        }
-        RouteCacheKey cacheKey = routeCacheKey(payload);
-        if (cacheKey == null) {
-            return possibleTargets(payload);
-        }
-        String cached = loadingRouteCache.get().get(cacheKey);
-        if (cached != null) {
-            return cachedTargets(cached, payload);
-        }
-        Iterable<Entity<?>> resolved = possibleTargets(payload);
-        cacheResolvedTargets(cacheKey, resolved);
-        return resolved;
+        return possibleTargets(payload);
     }
 
     private Entity<?> resolveDirectTarget(Object payload) {
@@ -474,6 +461,13 @@ public class ImmutableEntity<T> implements Entity<T> {
     }
 
     private Entity<?> resolveDirectTarget(String routeValue) {
+        Collection<? extends Entity<?>> known = Entity.isLoading() ? lazyState().entities : null;
+        if (known != null) {
+            for (Entity<?> member : known) {
+                if (member.isPresent() && ((ImmutableEntity<?>) member).matchesCurrentRoute(routeValue)) { return member; }
+            }
+            return null;
+        }
         Class<?> type = type();
         for (AccessibleObject location : getAnnotatedProperties(type, Member.class)) {
             Entity<?> entity = getEntityHolder(type, location, entityHelper, serializer).getEntityByRoute(this, routeValue);
@@ -496,59 +490,6 @@ public class ImmutableEntity<T> implements Entity<T> {
             ReflectionUtils.readProperty(property, payload).map(Object::toString).ifPresent(results::add);
         }
         return List.copyOf(results);
-    }
-
-    private Iterable<Entity<?>> cachedTargets(String cached, Object payload) {
-        Entity<?> directTarget = resolveDirectTarget(cached);
-        if (directTarget != null) {
-            return List.of(directTarget);
-        }
-        Iterable<Entity<?>> resolved = possibleTargets(payload);
-        RouteCacheKey cacheKey = routeCacheKey(payload);
-        if (cacheKey != null) {
-            cacheResolvedTargets(cacheKey, resolved);
-        }
-        return resolved;
-    }
-
-    private void cacheResolvedTargets(RouteCacheKey cacheKey, Iterable<Entity<?>> resolvedTargets) {
-        List<Entity<?>> resolved = new ArrayList<>();
-        resolvedTargets.forEach(resolved::add);
-        if (resolved.isEmpty()) {
-            loadingRouteCache.get().remove(cacheKey);
-            return;
-        }
-        Entity<?> first = resolved.getFirst();
-        if (explicitlyTargets(first, cacheKey.routeValue(), cacheKey.payloadType())) {
-            loadingRouteCache.get().remove(cacheKey);
-            return;
-        }
-        String directChildKey = first.id() == null ? null : first.id().toString();
-        if (directChildKey == null) {
-            for (Object alias : first.aliases()) {
-                if (alias != null) {
-                    directChildKey = alias.toString();
-                    break;
-                }
-            }
-        }
-        if (directChildKey == null) {
-            loadingRouteCache.get().remove(cacheKey);
-        } else {
-            loadingRouteCache.get().put(cacheKey, directChildKey);
-        }
-    }
-
-    private RouteCacheKey routeCacheKey(Object payload) {
-        Object routingKey = getRoutingKey(payload);
-        String routeValue = Optional.ofNullable(routingKey).map(Object::toString)
-                .or(() -> idProperty() == null ? Optional.empty()
-                        : ReflectionUtils.readProperty(idProperty(), payload).map(Object::toString))
-                .orElse(null);
-        if (routeValue == null) {
-            return null;
-        }
-        return new RouteCacheKey(type(), id() == null ? null : id().toString(), payload.getClass(), routeValue);
     }
 
     private DescendantTargetMetadata computeDescendantTargetMetadata() {
@@ -581,26 +522,6 @@ public class ImmutableEntity<T> implements Entity<T> {
         return new DescendantTargetMetadata(properties, certain);
     }
 
-    private boolean explicitlyTargets(Entity<?> entity, String routeValue, Class<?> payloadType) {
-        if (matchesRoute(entity, routeValue)) {
-            return true;
-        }
-        String childIdProperty = entity.idProperty();
-        return childIdProperty != null && ReflectionUtils.hasProperty(childIdProperty, payloadType);
-    }
-
-    private boolean matchesRoute(Entity<?> entity, String routeValue) {
-        if (entity.id() != null && routeValue.equals(entity.id().toString())) {
-            return true;
-        }
-        for (Object alias : entity.aliases()) {
-            if (alias != null && routeValue.equals(alias.toString())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     private boolean matchesAliases(String routeValue) {
         for (Object alias : aliases()) {
             if (alias != null && routeValue.equals(alias.toString())) {
@@ -610,11 +531,8 @@ public class ImmutableEntity<T> implements Entity<T> {
         return false;
     }
 
-    private boolean matchesCurrentRoute(String routeValue) {
+    boolean matchesCurrentRoute(String routeValue) {
         return (id() != null && routeValue.equals(id().toString())) || matchesAliases(routeValue);
-    }
-
-    record RouteCacheKey(Class<?> entityType, String entityId, Class<?> payloadType, String routeValue) {
     }
 
     private record RoutingKeyOverlapCacheKey(Class<?> entityType, Class<?> payloadType) {
@@ -628,30 +546,6 @@ public class ImmutableEntity<T> implements Entity<T> {
 
     private record DescendantTargetMetadata(Set<String> idProperties, boolean certain) {
         private static final DescendantTargetMetadata CERTAIN_EMPTY = new DescendantTargetMetadata(Set.of(), true);
-    }
-
-    /**
-     * Returns a copy of the current thread's loading-route cache for later restoration.
-     */
-    public static Map<?, String> snapshotLoadingRouteCache() {
-        return new HashMap<>(loadingRouteCache.get());
-    }
-
-    /**
-     * Replaces the current thread's loading-route cache with a snapshot obtained from {@link
-     * #snapshotLoadingRouteCache()}.
-     */
-    @SuppressWarnings("unchecked")
-    public static void restoreLoadingRouteCache(Map<?, String> snapshot) {
-        loadingRouteCache.get().clear();
-        loadingRouteCache.get().putAll((Map<RouteCacheKey, String>) snapshot);
-    }
-
-    /**
-     * Clears the current thread's loading-route cache.
-     */
-    public static void clearLoadingRouteCache() {
-        loadingRouteCache.get().clear();
     }
 
     protected <E extends Exception> void assertApplyCompatibility(DeserializingMessage message, Entity<?> entity) throws E {

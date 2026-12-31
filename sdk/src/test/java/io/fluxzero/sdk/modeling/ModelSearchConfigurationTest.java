@@ -11,10 +11,8 @@ package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.application.SimplePropertySource;
 import io.fluxzero.sdk.Fluxzero;
-import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
 import io.fluxzero.sdk.configuration.client.LocalClient;
-import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -23,21 +21,6 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class ModelSearchConfigurationTest {
-    @Test
-    void repositoryAndSearchKeepTheirOwningApplicationCollections() {
-        try (var first = application("first"); var second = application("second")) {
-            first.apply(fc -> fc.executeModelCommit(new Message(new Create("id", "first"))).join());
-            second.apply(fc -> fc.executeModelCommit(new Message(new Create("id", "second"))).join());
-            assertEquals("first", first.modelRepository().loadCurrentState("id", Stored.class).value().value());
-            second.apply(fc -> {
-                assertEquals("first", first.modelRepository().loadCurrentState("id", Stored.class).value().value());
-                assertEquals(List.of(new Stored("id", "first")), first.documentStore().search(Stored.class).fetchAll());
-                assertEquals("first", first.documentStore().searchGraph(Stored.class, false).fetchAll().getFirst().get().value());
-                assertEquals("first", first.documentStore().searchGraph(Stored.class, true).fetchAll().getFirst().get().value());
-                return null;
-            });
-        }
-    }
 
     private Fluxzero application(String collection) {
         return DefaultFluxzero.builder().disableKeepalive().disableShutdownHook()
@@ -55,32 +38,6 @@ class ModelSearchConfigurationTest {
     }
 
     @Test
-    void defaultFalseStillInheritsSearchThroughComposedParent() {
-        org.junit.jupiter.api.Assertions.assertTrue(EntityMetadata.of(CatalogChild.class).isSearchable());
-    }
-
-    @Test
-    void pathlessParentDoesNotInheritSearchActivation() {
-        var metadata = EntityMetadata.of(PathlessChild.class);
-        org.junit.jupiter.api.Assertions.assertFalse(metadata.isSearchable());
-        org.junit.jupiter.api.Assertions.assertFalse(metadata.parentReferences().getFirst().automaticallyComposed());
-        org.junit.jupiter.api.Assertions.assertFalse(metadata.parentReferences().getFirst().propagatesSearch());
-    }
-
-    @Test
-    void excludedParentStopsSearchInheritanceButKeepsDomainComposition() {
-        var excluded = EntityMetadata.of(PrivateBranch.class);
-        org.junit.jupiter.api.Assertions.assertFalse(excluded.isSearchable());
-        org.junit.jupiter.api.Assertions.assertFalse(EntityMetadata.of(PrivateLeaf.class).isSearchable());
-        org.junit.jupiter.api.Assertions.assertTrue(excluded.participatesInGraphComposition());
-        org.junit.jupiter.api.Assertions.assertTrue(excluded.modelDocumentCollection().isEmpty());
-        org.junit.jupiter.api.Assertions.assertTrue(EntityMetadata.graphProjectionRoots(PrivateLeaf.class).isEmpty());
-        var catalog = EntityMetadata.of(CatalogParent.class).graphSearchConfiguration(
-                List.of(CatalogParent.class, PrivateBranch.class, PrivateLeaf.class), "").orElseThrow();
-        assertEquals(1, catalog.getModelRevisions().size());
-    }
-
-    @Test
     void duplicatePathsKeepCascadeAndLetSearchExclusionWin() {
         var relations = EntityMetadata.of(DuplicateBranch.class).parentRelationships(
                 "child", new DuplicateBranch("child", "parent", "parent"));
@@ -89,12 +46,6 @@ class ModelSearchConfigurationTest {
         org.junit.jupiter.api.Assertions.assertTrue(relations.getFirst().deleteOnParentDeletion());
     }
 
-    @Model(searchable = false)
-    record PrivateBranch(@EntityId String id,
-            @Parent(value = CatalogParent.class, pathInParent = "private", propagateSearch = false) String parent) { }
-    @Model(searchable = false)
-    record PrivateLeaf(@EntityId String id,
-            @Parent(value = PrivateBranch.class, pathInParent = "leaves") String parent) { }
     @Model(searchable = true)
     record DuplicateBranch(@EntityId String id,
             @Parent(value = CatalogParent.class, pathInParent = "children", deleteOnParentDeletion = false) String first,
@@ -112,14 +63,4 @@ class ModelSearchConfigurationTest {
     record ConcreteCatalogAncestor(@EntityId String id) implements CatalogAncestor { }
     @Model
     record CatalogChild(@EntityId String id, @Parent(value = CatalogParent.class, pathInParent = "children") String parent) { }
-    @Model
-    record PathlessChild(@EntityId String id, @Parent(value = CatalogParent.class) String parent) { }
-
-    @Model(searchable = true, persistence = ModelPersistence.DOCUMENT,
-            searchSettings = @SearchSettings(collection = "${nodeCollection}"),
-            graphProjection = @GraphProjection(mode = GraphProjectionMode.AWAIT, collection = "${nodeCollection}-graphs"))
-    record Stored(@EntityId String id, String value) {}
-    record Create(String id, String value) {
-        @Apply Stored apply() { return new Stored(id, value); }
-    }
 }

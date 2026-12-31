@@ -6,14 +6,14 @@ Declare the unwrapped public view type and map persisted Model state without app
 
 ```java
 import io.fluxzero.sdk.Fluxzero;
-import io.fluxzero.sdk.modeling.Entity;
+import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.tracking.handling.HandleQuery;
 import io.fluxzero.sdk.tracking.handling.Request;
 
 public record GetAssetJob(AssetJobId assetJobId) implements Request<AssetJobView> {
     @HandleQuery
     AssetJobView handle() {
-        Entity<AssetJob> loaded = Fluxzero.loadModel(assetJobId);
+        Graph<AssetJob> loaded = Fluxzero.loadModel(assetJobId);
         AssetJob job = loaded.get();
         return job == null ? null : AssetJobView.from(job);
     }
@@ -24,7 +24,7 @@ public record GetAssetJob(AssetJobId assetJobId) implements Request<AssetJobView
 
 Keep `Request<AssetJobView>`, even though the handler can return `null` for an unknown ID. `Request<Optional<AssetJobView>>` is invalid because Fluxzero unwraps handler `Optional` values before validating the request result type. Read query result contracts for the equivalent `Optional<AssetJobView>` handler form.
 
-The view should expose only the promised public fields. For a durable coordinator, include its accepted request values, creation/deadline timestamps, stable component references and statuses, terminal status, and compensation-requested flags. A terminal Model remains loadable only when its terminal `@Apply` transitions retain a non-null Model. Recorded events alone do not guarantee a present Model: replaying an `@Apply` method that returns `null` yields an empty entity. Do not return `null` from a terminal transition when the public contract requires later lookup.
+The view should expose only the promised public fields. For a durable coordinator, include its accepted request values, creation/deadline timestamps, stable component references and statuses, terminal status, and compensation-requested flags. A terminal Model remains loadable only when its terminal `@Apply` transitions retain a non-null Model. Recorded events alone do not guarantee a present Model: replaying an `@Apply` method that returns `null` yields an empty Graph. Do not return `null` from a terminal transition when the public contract requires later lookup.
 
 ## Prove present, absent, terminal, and reconstructed lookup
 

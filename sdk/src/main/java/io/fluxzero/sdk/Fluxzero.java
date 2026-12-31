@@ -46,7 +46,6 @@ import io.fluxzero.sdk.configuration.client.Client;
 import io.fluxzero.sdk.configuration.spring.FluxzeroSpringConfig;
 import io.fluxzero.sdk.modeling.Aggregate;
 import io.fluxzero.sdk.modeling.Alias;
-import io.fluxzero.sdk.modeling.DelegatingEntity;
 import io.fluxzero.sdk.modeling.Entity;
 import io.fluxzero.sdk.modeling.EntityId;
 import io.fluxzero.sdk.modeling.Graph;
@@ -189,6 +188,7 @@ public interface Fluxzero extends AutoCloseable {
      * instance the system's UTC clock is returned.
      */
     static Clock currentClock() {
+        io.fluxzero.sdk.modeling.ApplyReads.noteOther();
         Fluxzero result = instance.get();
         if (result == null) {
             result = applicationInstance.get();
@@ -352,7 +352,7 @@ public interface Fluxzero extends AutoCloseable {
      * @return a unique, traceable identifier string
      */
     static String idForName(String name) {
-        return currentIdentityProvider().idForName(name);
+        return getOptionally().map(Fluxzero::identityProvider).orElseGet(UuidFactory::new).idForName(name);
     }
 
     /**
@@ -362,6 +362,7 @@ public interface Fluxzero extends AutoCloseable {
      * If there is no current Fluxzero instance, a new UUID factory is generated.
      */
     static IdentityProvider currentIdentityProvider() {
+        io.fluxzero.sdk.modeling.ApplyReads.noteOther();
         return getOptionally().map(Fluxzero::identityProvider).orElseGet(UuidFactory::new);
     }
 
@@ -599,7 +600,8 @@ public interface Fluxzero extends AutoCloseable {
      * and of parents that an apply exempts with
      * {@link io.fluxzero.sdk.persisting.eventsourcing.Apply#ancestorValidation()}. In the other direction, a model
      * that an apply returns in a collection or as a dynamically typed value without having read it is not looked up:
-     * if it exists already, only the commit fails, with a conflict.
+     * if it exists already, only the commit fails, with a conflict. An {@link io.fluxzero.sdk.modeling.Alias alias}
+     * that belongs to another model is not detected either: only the commit refuses it.
      * <p>
      * A check inside an active model operation sees the staged changes of that operation and leaves them as they are.
      * It does not check parent constraints, deadlines, or the rules of models that a deletion would also delete.
@@ -648,10 +650,17 @@ public interface Fluxzero extends AutoCloseable {
      * same. Payload validation can be turned off for the application with
      * {@link io.fluxzero.sdk.configuration.FluxzeroBuilder#disablePayloadValidation()}.
      * <p>
-     * Do not call this or another {@code assertAndApply} variant from an
-     * {@link io.fluxzero.sdk.persisting.eventsourcing.Apply @Apply} method: it is a separate commit, which stays when the
-     * update that is being applied fails and is repeated when that update is retried. The method runs again when its
-     * model is rebuilt from its events; these calls then commit nothing.
+     * When an {@link io.fluxzero.sdk.persisting.eventsourcing.Apply @Apply} method of a model calls this or another
+     * {@code assertAndApply} variant, the update becomes part of the commit of the update that is being applied. Its
+     * assertions and applies run once that apply is done, so the method does not see their result and cannot catch a
+     * refusal: a refusal refuses both updates. The call therefore returns, and asynchronous variants complete, before
+     * anything is stored. Inside {@link #assertLegal(Object)} the update is checked too, and nothing is stored. When a
+     * model is rebuilt from its events these calls do nothing, because each update has its own stored event.
+     * <p>
+     * An update that an {@link io.fluxzero.sdk.modeling.AssertLegal @AssertLegal} or
+     * {@link io.fluxzero.sdk.persisting.eventsourcing.InterceptApply @InterceptApply} method starts with these calls is a
+     * separate commit, which stays when the update being checked is refused. Return the updates from the
+     * {@code @InterceptApply} method to commit them together.
      *
      * @param update the update payload or message to assert and apply
      * @throws io.fluxzero.sdk.tracking.handling.validation.ValidationException if the payload violates a constraint
@@ -690,8 +699,9 @@ public interface Fluxzero extends AutoCloseable {
     }
 
     /**
-     * Runs and commits an update against the explicitly selected model graph, independently of any model ID carried by
-     * the update payload. Applies remain scoped to that Model type; Model-owned handlers retain their target filtering.
+     * Runs and commits an update against the explicitly selected model graph, also if the update payload carries another
+     * model ID; see {@link Graph#assertAndApply(Object)} for updates that refer to several models of its type. Applies
+     * remain scoped to that Model type; Model-owned handlers retain their target filtering.
      * Assertions on the effective update payload also run when they read other Model types, with those dependencies participating
      * in conflict handling. Event publication and commit guarantees otherwise match {@link #assertAndApply(Object)}.
      * <p>
@@ -701,13 +711,15 @@ public interface Fluxzero extends AutoCloseable {
      * @param target explicitly selected model graph
      * @param update update payload or message to assert and apply
      * @return the freshly loaded graph after the durable commit
+     * @throws UnsupportedOperationException if the graph was loaded from another namespace than that of the application
      */
     static <T> Graph<T> assertAndApply(Graph<T> target, Object update) {
         Objects.requireNonNull(target, "target");
+        io.fluxzero.sdk.modeling.Graphs.requireOwnNamespace(target);
         String repositoryId = target.id().toString();
         awaitModelCommit(get().executeModelCommit(
-                modelMessage(update), repositoryId, target.type()));
-        return io.fluxzero.sdk.modeling.Graphs.lazyRepositoryId(
+                modelMessage(update), repositoryId, io.fluxzero.sdk.modeling.Graphs.modelType(target)));
+        return io.fluxzero.sdk.modeling.Graphs.committed(
                 repositoryId, target.type(), currentModelRepository());
     }
 
@@ -718,14 +730,8 @@ public interface Fluxzero extends AutoCloseable {
      */
     static <T> Graph<T> assertAndApply(
             Graph<T> target, Object update, Metadata metadata) {
-        Objects.requireNonNull(target, "target");
-        String repositoryId = target.id().toString();
         Message message = modelMessage(update);
-        awaitModelCommit(get().executeModelCommit(
-                message.withMetadata(message.getMetadata().with(metadata)),
-                repositoryId, target.type()));
-        return io.fluxzero.sdk.modeling.Graphs.lazyRepositoryId(
-                repositoryId, target.type(), currentModelRepository());
+        return assertAndApply(target, message.withMetadata(message.getMetadata().with(metadata)));
     }
 
     /**
@@ -776,6 +782,9 @@ public interface Fluxzero extends AutoCloseable {
         }
         Fluxzero fluxzero = get();
         io.fluxzero.sdk.modeling.CommitAttempt.requireNoAtomicCallback(fluxzero.modelRepository());
+        if (io.fluxzero.sdk.modeling.CommitAttempt.ownsNestedUpdates(fluxzero.modelRepository())) {
+            return fluxzero.executeModelCommits(messages);
+        }
         ThreadLocalContext.Snapshot context = io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry.captureUpdateContext();
         CompletableFuture<Void> result = new CompletableFuture<>();
         Thread.ofVirtual().name("Fluxzero-model-commit-batch").start(context.wrap(() -> {
@@ -796,6 +805,9 @@ public interface Fluxzero extends AutoCloseable {
 
     private static CompletableFuture<Void> startModelCommit(Fluxzero fluxzero, Message message) {
         io.fluxzero.sdk.modeling.CommitAttempt.requireNoAtomicCallback(fluxzero.modelRepository());
+        if (io.fluxzero.sdk.modeling.CommitAttempt.ownsNestedUpdates(fluxzero.modelRepository())) {
+            return fluxzero.executeModelCommit(message);
+        }
         ThreadLocalContext.Snapshot context = io.fluxzero.sdk.modeling.ModelCommitHandlerRegistry.captureUpdateContext();
         CompletableFuture<Void> result = new CompletableFuture<>();
         Thread.ofVirtual().name("Fluxzero-model-commit").start(context.wrap(() -> {
@@ -1099,16 +1111,15 @@ public interface Fluxzero extends AutoCloseable {
      * <p>
      * If the aggregate is loaded while handling an event of the aggregate, the returned Aggregate will automatically be
      * played back to the event currently being handled. Otherwise, the most recent state of the aggregate is loaded.
-     * Typed identifiers whose declared type is an independent {@link Model} are delegated to the model repository. This
-     * preserves source-compatible typed loads while migrating an aggregate root to an independent model.
      *
      * @throws IllegalArgumentException if a known legacy aggregate root type does not declare or inherit
      *                                  {@link Aggregate}; an empty untyped root is checked when its type becomes known
+     * @throws UnsupportedOperationException if the ID is that of a {@link Model}; use {@link #loadModel(Id)} instead
      * @see Aggregate for more info on how to define an event-sourced aggregate root
      */
     static <T> Entity<T> loadAggregate(Id<T> aggregateId) {
         if (aggregateId.getType().isAnnotationPresent(Model.class)) {
-            return legacyModelEntity(loadModel(aggregateId), aggregateId, aggregateId.getType());
+            throw loadedAsModel(aggregateId, aggregateId.getType());
         }
         return playbackToHandledMessage(get().aggregateRepository().load(aggregateId));
     }
@@ -1136,11 +1147,12 @@ public interface Fluxzero extends AutoCloseable {
      *
      * @throws IllegalArgumentException if a known legacy aggregate root type does not declare or inherit
      *                                  {@link Aggregate}; an empty untyped root is checked when its type becomes known
+     * @throws UnsupportedOperationException if the type is a {@link Model}; use {@link #loadModel(Object, Class)} instead
      * @see Aggregate for more info on how to define an event-sourced aggregate root
      */
     static <T> Entity<T> loadAggregate(Object aggregateId, Class<T> aggregateType) {
         if (aggregateType.isAnnotationPresent(Model.class)) {
-            return legacyModelEntity(loadModel(aggregateId, aggregateType), aggregateId, aggregateType);
+            throw loadedAsModel(aggregateId, aggregateType);
         }
         return playbackToHandledMessage(get().aggregateRepository().load(aggregateId, aggregateType));
     }
@@ -1151,9 +1163,15 @@ public interface Fluxzero extends AutoCloseable {
      * The typed ID's repository representation is wrapped in any prefix or postfix declared by the model's
      * {@link EntityId @EntityId}. When no primary model has that identity, a current {@link Alias @Alias} value may
      * resolve the model instead.
+     * <p>
+     * The value is read right away, from the cache when possible. Relationships cost nothing until they are requested,
+     * and then belong to the same moment as the value: the Graph never combines a value with the parents or children
+     * of a later version. Load the Model again, or use {@link Graph#current()}, to see later changes.
+     * While a Model update is evaluated, the update counts what it read of this Graph and is evaluated again when that
+     * changed before its commit. A missing Model is an empty Graph, whose {@link Graph#get()} returns {@code null}.
      */
-    static <T> Entity<T> loadModel(Id<T> modelId) {
-        return currentModelRepository().load(modelId);
+    static <T> Graph<T> loadModel(Id<T> modelId) {
+        return loadModel(modelId, true);
     }
 
     /**
@@ -1162,16 +1180,16 @@ public interface Fluxzero extends AutoCloseable {
      * <p>
      * A primary model ID is tried first, followed by a current {@link Alias @Alias} value.
      */
-    static <T> Entity<T> loadModel(Object modelId) {
-        return currentModelRepository().load(modelId);
+    static <T> Graph<T> loadModel(Object modelId) {
+        return loadModel(modelId, true);
     }
 
     /**
      * Untyped counterpart of {@link #loadModel(Object, Class, boolean)}. A typed ID supplies its model type;
      * an untyped ID is already literal and discovers its type from storage in either mode.
      */
-    static <T> Entity<T> loadModel(Object modelId, boolean applyAffixes) {
-        return currentModelRepository().load(modelId, applyAffixes);
+    static <T> Graph<T> loadModel(Object modelId, boolean applyAffixes) {
+        return io.fluxzero.sdk.modeling.Graphs.loadModel(modelId, currentModelRepository(), applyAffixes);
     }
 
     /**
@@ -1179,8 +1197,8 @@ public interface Fluxzero extends AutoCloseable {
      * <p>
      * A primary model ID is tried first, followed by a current {@link Alias @Alias} value.
      */
-    static <T> Entity<T> loadModel(Object modelId, Class<T> modelType) {
-        return currentModelRepository().load(modelId, modelType);
+    static <T> Graph<T> loadModel(Object modelId, Class<T> modelType) {
+        return loadModel(modelId, modelType, true);
     }
 
     /**
@@ -1192,23 +1210,23 @@ public interface Fluxzero extends AutoCloseable {
      *
      * @param applyAffixes whether to convert a functional ID using the model's ID type and EntityId metadata
      */
-    static <T> Entity<T> loadModel(Object modelId, Class<T> modelType, boolean applyAffixes) {
-        return currentModelRepository().load(modelId, modelType, applyAffixes);
+    static <T> Graph<T> loadModel(Object modelId, Class<T> modelType, boolean applyAffixes) {
+        return io.fluxzero.sdk.modeling.Graphs.loadModel(modelId, modelType, currentModelRepository(), applyAffixes);
     }
 
     /** Typed-ID counterpart of {@link #loadModel(Object, Class, boolean)}. */
-    static <T> Entity<T> loadModel(Id<T> modelId, boolean applyAffixes) {
-        return currentModelRepository().load(modelId, applyAffixes);
+    static <T> Graph<T> loadModel(Id<T> modelId, boolean applyAffixes) {
+        return io.fluxzero.sdk.modeling.Graphs.loadModel(modelId, currentModelRepository(), applyAffixes);
     }
-
 
     /**
      * Loads a parent-scoped model by functional child ID and explicit parent type.
      */
-    static <T> Entity<T> loadModel(
+    static <T> Graph<T> loadModel(
             Object parentId, Class<?> parentType,
             Object modelId, Class<T> modelType) {
-        return currentModelRepository().load(parentId, parentType, modelId, modelType);
+        return io.fluxzero.sdk.modeling.Graphs.loadModel(
+                parentId, parentType, modelId, modelType, currentModelRepository());
     }
 
     /**
@@ -1228,6 +1246,9 @@ public interface Fluxzero extends AutoCloseable {
 
     /**
      * Lazily loads the independently stored model identified by the typed ID as a relationship graph.
+     * <p>
+     * This is {@link #loadModel(Id)} for code that may not need the value: nothing is read until something of the
+     * Graph is requested, and that first read always goes to storage.
      * <p>
      * The source model is loaded only when its value, history or relationship contents are requested. A typed ancestor
      * lookup can normally resolve directly from stored relationship identities.
@@ -1307,8 +1328,8 @@ public interface Fluxzero extends AutoCloseable {
      * mutation, commits or deletes a Model, or its Model update tracking reports a newer change; the next call then
      * resolves again. A change made elsewhere, such as by a nested command that another instance handled, can
      * therefore be missing from a repeated call for a brief moment. Use {@link Graph#current()} on the earlier Graph
-     * when the view must be resolved again regardless. Calls outside a message, and calls that see pending changes
-     * of the surrounding message batch, always resolve.
+     * when the view must be resolved again regardless. Calls outside a message always resolve. A call waits
+     * until the changes of earlier messages in the surrounding message batch are stored or refused.
      * <p>
      * Use this when deliberately inspecting current intent, such as after a synchronous nested command or when
      * reconciling schedules triggered by an older event. Ordinary {@link #loadGraph(Object, Class)} reads remain
@@ -1361,7 +1382,7 @@ public interface Fluxzero extends AutoCloseable {
      * Reconstructs a complete historical graph at the requested durable model-state boundary.
      */
     static <T> Graph<T> loadGraphAt(Id<T> modelId, long stateIndex) {
-        return currentModelRepository().loadGraphAt(modelId, stateIndex);
+        return io.fluxzero.sdk.modeling.Graphs.past(currentModelRepository().loadGraphAt(modelId, stateIndex));
     }
 
     /**
@@ -1369,17 +1390,17 @@ public interface Fluxzero extends AutoCloseable {
      *
      * <p>The native repository batches stream I/O and reconstruction while preserving input order.</p>
      */
-    static <T> List<Entity<T>> loadModels(
+    static <T> List<Graph<T>> loadModels(
             List<?> modelIds, Class<T> modelType) {
-        return currentModelRepository().loadAll(modelIds, modelType);
+        return loadModels(modelIds, modelType, true);
     }
 
     /**
      * Loads several models at one coherent boundary with optional affixes, retaining alias resolution and input order.
      * False uses each supplied string representation unchanged; the existing overload defaults to true.
      */
-    static <T> List<Entity<T>> loadModels(List<?> modelIds, Class<T> modelType, boolean applyAffixes) {
-        return currentModelRepository().loadAll(modelIds, modelType, applyAffixes);
+    static <T> List<Graph<T>> loadModels(List<?> modelIds, Class<T> modelType, boolean applyAffixes) {
+        return io.fluxzero.sdk.modeling.Graphs.loadModels(modelIds, modelType, currentModelRepository(), applyAffixes);
     }
 
     private static ModelRepository currentModelRepository() {
@@ -1438,6 +1459,8 @@ public interface Fluxzero extends AutoCloseable {
      * <p>
      * If the entity is loaded while handling an event its aggregate, the returned entity will automatically be played
      * back to the event currently being handled. Otherwise, the most recent state of the entity is loaded.
+     *
+     * @throws UnsupportedOperationException if the ID is that of a {@link Model}; use {@link #loadModel(Object)} instead
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     static <T> Entity<T> loadEntity(Object entityId) {
@@ -1452,13 +1475,13 @@ public interface Fluxzero extends AutoCloseable {
                 return aggregateEntity;
             }
             try {
-                return loadModel(entityId);
+                return requireNoModel(currentModelRepository().load(entityId));
             } catch (EventSourcingException ignored) {
                 return aggregateEntity;
             }
         } catch (EventSourcingException aggregateFailure) {
             try {
-                return loadModel(entityId);
+                return requireNoModel(currentModelRepository().load(entityId));
             } catch (EventSourcingException modelFailure) {
                 aggregateFailure.addSuppressed(modelFailure);
                 throw aggregateFailure;
@@ -1474,24 +1497,25 @@ public interface Fluxzero extends AutoCloseable {
      * <p>
      * If the entity is loaded while handling an event its aggregate, the returned entity will automatically be played
      * back to the event currently being handled. Otherwise, the most recent state of the entity is loaded.
+     *
+     * @throws UnsupportedOperationException if the ID is that of a {@link Model}; use {@link #loadModel(Id)} instead
      */
     static <T> Entity<T> loadEntity(Id<T> entityId) {
-        if (entityId.getType().isAnnotationPresent(Model.class)) {
-            return loadModel(entityId);
-        }
         return loadEntity(entityId, entityId.getType());
     }
 
     /**
      * Loads an entity by functional ID and expected type. The type makes {@link EntityId} affixes available for
-     * independent models and entities embedded in legacy aggregates, including members added to an active
+     * entities embedded in legacy aggregates, including members added to an active
      * aggregate in the current handler before commit. An absent unmarked member yields an empty
      * entity retaining its ID and type; it can be inspected or validated but cannot be persisted as a standalone
      * aggregate. Create members through their owning root. Marked roots retain the normal aggregate fallback.
+     *
+     * @throws UnsupportedOperationException if the type is a {@link Model}; use {@link #loadModel(Object, Class)} instead
      */
     static <T> Entity<T> loadEntity(Object entityId, Class<T> entityType) {
         if (entityType.isAnnotationPresent(Model.class)) {
-            return loadModel(entityId, entityType);
+            throw loadedAsModel(entityId, entityType);
         }
         String repositoryId = io.fluxzero.sdk.modeling.EntityMetadata.of(entityType).repositoryId(entityId);
         return loadAggregateFor(repositoryId).getEntity(entityId, entityType)
@@ -1499,33 +1523,17 @@ public interface Fluxzero extends AutoCloseable {
                         get().aggregateRepository().loadEntityFallback(entityId, entityType)));
     }
 
-    private static <T> Entity<T> legacyModelEntity(
-            Entity<T> initial, Object modelId, Class<T> modelType) {
-        return new DelegatingEntity<>(initial) {
-            @Override
-            public Entity<T> update(java.util.function.UnaryOperator<T> function) {
-                delegate = delegate.update(function);
-                return this;
-            }
+    private static <T> Entity<T> requireNoModel(Entity<T> entity) {
+        if (entity.type() != null && entity.type().isAnnotationPresent(Model.class)) {
+            throw loadedAsModel(entity.id(), entity.type());
+        }
+        return entity;
+    }
 
-            @Override
-            public Entity<T> apply(Message eventMessage) {
-                Fluxzero.get().executeStoredModelEvent(eventMessage).join();
-                delegate = Fluxzero.loadModel(modelId, modelType);
-                return this;
-            }
-
-            @Override
-            public <E extends Exception> Entity<T> assertLegal(Object update) throws E {
-                Fluxzero.assertLegal(update);
-                return this;
-            }
-
-            @Override
-            public Entity<T> commit() {
-                return this;
-            }
-        };
+    private static UnsupportedOperationException loadedAsModel(Object id, Class<?> type) {
+        return new UnsupportedOperationException(
+                "%s '%s' is a Model, which has no Entity. Load it as a Graph with Fluxzero.loadModel() instead."
+                        .formatted(type.getSimpleName(), id));
     }
 
     /**
@@ -2150,6 +2158,17 @@ public interface Fluxzero extends AutoCloseable {
             Message update, String modelId, Class<?> modelType) {
         return CompletableFuture.failedFuture(new UnsupportedOperationException(
                 "This Fluxzero implementation does not support targeted model commits"));
+    }
+
+    /**
+     * Executes one model commit like {@link #executeModelCommit(Message, String, Class)}, but without the constraints
+     * and assertions that could refuse the update. This is the infrastructure extension used by
+     * {@link Graph#apply(Object)}; custom implementations supporting independent models may override it alongside
+     * {@link #executeModelCommit(Message, String, Class)}.
+     */
+    default CompletableFuture<Void> executeModelApply(Message update, String modelId, Class<?> modelType) {
+        return CompletableFuture.failedFuture(new UnsupportedOperationException(
+                "This Fluxzero implementation does not support targeted model applies"));
     }
 
     /**

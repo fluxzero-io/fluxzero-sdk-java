@@ -63,9 +63,7 @@ public final class WebSocketCapabilities {
 
     /** True only when the peer advertises the managed value protocol on this session. */
     public static boolean supportsProtectedValueErasure(Map<String, List<String>> headers) {
-        return headers != null && headers.entrySet().stream().anyMatch(entry ->
-                PROTECTED_VALUE_ERASURE_HEADER.equalsIgnoreCase(entry.getKey())
-                && entry.getValue() != null && entry.getValue().contains(PROTECTED_VALUE_ERASURE_VERSION));
+        return advertises(headers, PROTECTED_VALUE_ERASURE_HEADER, PROTECTED_VALUE_ERASURE_VERSION);
     }
 
     /** Whether the server normalizes namespace identifiers to lowercase before storage. */
@@ -90,11 +88,15 @@ public final class WebSocketCapabilities {
 
     /** Missing or unknown capability versions never permit live migration materialization. */
     public static boolean supportsLiveModelMigration(Map<String, List<String>> headers) {
-        return headers != null && headers.entrySet().stream()
-                .filter(entry -> LIVE_MODEL_MIGRATION_VERSION_HEADER.equalsIgnoreCase(entry.getKey()))
-                .filter(entry -> entry.getValue() != null)
-                .flatMap(entry -> entry.getValue().stream())
-                .anyMatch("1"::equals);
+        return advertises(headers, LIVE_MODEL_MIGRATION_VERSION_HEADER, "1");
+    }
+
+    /** Event boundaries include every internal effect of one migrated published event. */
+    public static final String MODEL_EVENT_EFFECTS_VERSION_HEADER = "Fluxzero-Model-Event-Effects-Version";
+
+    /** Missing or unknown versions never permit atomic migration-event boundaries. */
+    public static boolean supportsModelEventEffects(Map<String, List<String>> headers) {
+        return advertises(headers, MODEL_EVENT_EFFECTS_VERSION_HEADER, "1");
     }
 
     /** Explicit primary/alias selection and atomic alias-owner observations understood by the server. */
@@ -102,11 +104,7 @@ public final class WebSocketCapabilities {
 
     /** Missing or unknown capability versions never enable explicit identity selection. */
     public static boolean supportsModelIdentitySelection(Map<String, List<String>> headers) {
-        return headers != null && headers.entrySet().stream()
-                .filter(entry -> MODEL_IDENTITY_SELECTION_VERSION_HEADER.equalsIgnoreCase(entry.getKey()))
-                .filter(entry -> entry.getValue() != null)
-                .flatMap(entry -> entry.getValue().stream())
-                .anyMatch("1"::equals);
+        return advertises(headers, MODEL_IDENTITY_SELECTION_VERSION_HEADER, "1");
     }
 
     /** A tracking client that can decode compact mixed result batches advertises version 1. */
@@ -153,9 +151,15 @@ public final class WebSocketCapabilities {
     public static final String MODEL_RECONSTRUCTION_VERSION_HEADER = "Fluxzero-Model-Reconstruction-Version";
 
     public static boolean supportsModelReconstruction(Map<String, List<String>> headers) {
-        return headers != null && headers.entrySet().stream()
-                .filter(e -> MODEL_RECONSTRUCTION_VERSION_HEADER.equalsIgnoreCase(e.getKey()))
-                .filter(e -> e.getValue() != null).flatMap(e -> e.getValue().stream()).anyMatch("1"::equals);
+        return advertises(headers, MODEL_RECONSTRUCTION_VERSION_HEADER, "1");
+    }
+
+    /** Peer support for storing and returning the state that an event gave a Model. */
+    public static final String MODEL_OUTCOME_VERSION_HEADER = "Fluxzero-Model-Outcome-Version";
+
+    /** Missing or unknown versions never exchange outcomes: events are then stored and read without them. */
+    public static boolean supportsModelOutcomes(Map<String, List<String>> headers) {
+        return advertises(headers, MODEL_OUTCOME_VERSION_HEADER, "1");
     }
 
     private WebSocketCapabilities() {
@@ -320,6 +324,12 @@ public final class WebSocketCapabilities {
         } catch (IllegalArgumentException ignored) {
             return Optional.empty();
         }
+    }
+
+    private static boolean advertises(Map<String, List<String>> headers, String headerName, String version) {
+        return headers != null && headers.entrySet().stream()
+                .filter(entry -> headerName.equalsIgnoreCase(entry.getKey()) && entry.getValue() != null)
+                .flatMap(entry -> entry.getValue().stream()).anyMatch(version::equals);
     }
 
     private static Optional<String> getHeaderValue(Map<String, List<String>> headers, String headerName) {

@@ -12,6 +12,9 @@
  */
 package io.fluxzero.sdk.modeling;
 
+import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import java.time.Duration;
+import java.time.Instant;
 import io.fluxzero.common.MessageType;
 import io.fluxzero.common.api.search.GetDocument;
 import io.fluxzero.sdk.Fluxzero;
@@ -193,4 +196,26 @@ class GraphReindexTest {
                     assertEquals(99, Fluxzero.loadGraph("node", ReindexLive.class).get().version());
                 }).expectSuccessfulResult().expectNoErrors();
     }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void reindexKeepsTheSearchTime(boolean document) {
+        Instant created = Instant.parse("2024-01-01T00:00:00Z");
+        Class<?> type = document ? DocumentBook.class : EventBook.class;
+        TestFixture.create(EventBook.class, DocumentBook.class).atFixedTime(created)
+                .givenCommands(document ? new PutDocumentBook("book") : new PutEventBook("book"))
+                .givenElapsedTime(Duration.ofDays(400))
+                .given(fc -> {
+                    fc.cache().clear();
+                    Fluxzero.loadGraph("book", type).reindex();
+                })
+                .whenApplying(fc -> fc.client().getSearchClient().fetchModelDocument(new GetDocument(
+                        "book", EntityMetadata.of(type).modelSourceDocumentCollection("").orElseThrow(), true, true))
+                        .getDocument().getTimestamp())
+                .expectResult(created.toEpochMilli());
+    }
+
+    @Model(searchable = true) record EventBook(@EntityId String bookId) {}
+    @Model(persistence = ModelPersistence.DOCUMENT, searchable = true) record DocumentBook(@EntityId String bookId) {}
+    record PutEventBook(String bookId) { @Apply EventBook apply() { return new EventBook(bookId); } }
+    record PutDocumentBook(String bookId) { @Apply DocumentBook apply() { return new DocumentBook(bookId); } }
 }

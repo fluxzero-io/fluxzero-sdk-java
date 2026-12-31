@@ -130,6 +130,6 @@ public class ModelReplayPrefetchBenchmark {
                         List.of(new ModelEventMembership(
                                 sequenceNumber, sequenceNumber,
                                 sequenceNumber == 0L ? -1L : sequenceNumber - 1L,
-                                "commit-" + sequenceNumber, 0)))));
+                                "commit-" + sequenceNumber, 0, null)))));
     }
 }

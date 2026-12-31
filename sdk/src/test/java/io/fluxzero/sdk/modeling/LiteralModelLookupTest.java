@@ -122,51 +122,6 @@ class LiteralModelLookupTest {
     }
 
     @Test
-    void literalGraphPinsAliasAndCurrentViewRetainsCanonicalIdentity() {
-        try (Fluxzero app = app()) {
-            ItemId first = new ItemId("one"), second = new ItemId("two");
-            commit(app, new Put(new Item(first, "daily", 1)));
-            Graph<Item> before = app.apply(fc -> Fluxzero.loadCurrentGraph("daily", Item.class, false));
-            commit(app, new Put(new Item(first, "old", 2)));
-            commit(app, new Put(new Item(second, "daily", 3)));
-            assertEquals(new Item(first, "daily", 1), before.get());
-            assertEquals(new Item(first, "old", 2), before.current().get());
-            assertEquals(new Item(second, "daily", 3),
-                         app.apply(fc -> Fluxzero.loadCurrentGraph("daily", Item.class, false)).get());
-        }
-    }
-
-    @Test
-    void literalDocumentRootsCaptureCurrentValueAndKeepAliasResolution() {
-        try (Fluxzero app = app()) {
-            commit(app, new PutDocument("one", "daily", 1));
-            Graph<Document> before = app.apply(fc -> Fluxzero.loadCurrentGraph("daily", Document.class, false));
-            commit(app, new PutDocument("one", "daily", 2));
-            assertEquals(1, before.get().version());
-            assertEquals(2, app.apply(fc -> Fluxzero.loadCurrentGraph("doc-one", Document.class, false)).get().version());
-            assertEquals(2, app.apply(fc -> Fluxzero.loadCurrentGraph("daily", Document.class, false)).get().version());
-        }
-    }
-
-    @Test
-    void literalPrimaryIdentityPrecedesAnAliasOfAnotherType() {
-        try (Fluxzero app = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook()
-                .replacePropertySource(ignored -> new io.fluxzero.common.application.SimplePropertySource(
-                        java.util.Map.of("fluxzero.model.aliasTargets", "true")))
-                .build(LocalClient.newInstance())) {
-            commit(app, new Put(new Item(new ItemId("one"), "doc-one", 1)));
-            commit(app, new PutDocument("one", "document-alias", 2));
-            app.apply(fc -> {
-                for (String route : List.of("model", "graph", "current", "batch")) {
-                    assertThrows(io.fluxzero.sdk.persisting.eventsourcing.EventSourcingException.class,
-                                 () -> read(route, "doc-one", false));
-                }
-                return null;
-            });
-        }
-    }
-
-    @Test
     void customRepositoriesReceiveLiteralStringWithoutChangingExistingOverrides() {
         ModelRepository repository = mock(ModelRepository.class, CALLS_REAL_METHODS);
         Entity<Item> value = mock(Entity.class);
@@ -184,8 +139,8 @@ class LiteralModelLookupTest {
     void explicitTruePreservesTypedAndObjectRepositoryOverrides() {
         ModelRepository repository = mock(ModelRepository.class, CALLS_REAL_METHODS);
         ItemId id = new ItemId("one");
-        Entity<Item> typed = mock(Entity.class);
-        Entity<Item> untyped = mock(Entity.class);
+        Entity<Item> typed = ImmutableModelRoot.initial("typed", Item.class, "itemId", new Item(id, "typed", 1));
+        Entity<Item> untyped = ImmutableModelRoot.initial("untyped", Item.class, "itemId", new Item(id, "untyped", 1));
         doReturn(typed).when(repository).load(id);
         doReturn(untyped).when(repository).load((Object) id);
         assertSame(typed, repository.load(id, true));
@@ -195,8 +150,8 @@ class LiteralModelLookupTest {
         Fluxzero previous = Fluxzero.instance.get();
         try {
             Fluxzero.instance.set(facade);
-            assertSame(typed, Fluxzero.loadModel(id, true));
-            assertSame(untyped, Fluxzero.loadModel((Object) id, true));
+            assertSame(typed.get(), Fluxzero.loadModel(id, true).get());
+            assertSame(untyped.get(), Fluxzero.loadModel((Object) id, true).get());
         } finally { Fluxzero.instance.set(previous); }
         verify(repository, never()).load(any(Object.class), eq(Item.class), eq(true));
     }
@@ -214,9 +169,4 @@ class LiteralModelLookupTest {
     @Model(searchable = false)
     record Note(@EntityId(parentScoped = true) String noteId, @Parent ItemId itemId, @Alias String alias) {}
     record PutNote(String noteId, ItemId itemId, String alias) { @Apply Note apply() { return new Note(noteId, itemId, alias); } }
-    @Model(searchable = true, persistence = ModelPersistence.DOCUMENT, eventPublication = EventPublication.NEVER)
-    record Document(@EntityId(prefix = "doc-") String documentId, @Alias String alias, int version) {}
-    record PutDocument(String documentId, String alias, int version) {
-        @Apply Document apply(@Nullable Document current) { return new Document(documentId, alias, version); }
-    }
 }

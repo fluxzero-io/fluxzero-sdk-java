@@ -38,8 +38,28 @@ ongoing mutation's boundary. Outside mutations, ordinary event reads stay event-
 a fresh view for reconciliation, such as checking current schedule intent. See `/docs/sdk/entities/assert-legal`
 for binding, conflict policy and the limits of separate search/state reads.
 
-Use `graph.delete()` to stage logical deletion of a selected node; return or explicitly commit that resulting graph
-according to the surrounding handler contract.
+Writes on a loaded Graph are stored when the call returns: `graph.assertAndApply(update)`, `graph.apply(update)` (skips
+constraints and rules), `graph.update(...)` and `graph.delete()` are each a Model commit of their own and need no
+`commit()`. They return the Graph as stored; the original Graph keeps showing its own state. The function
+of `graph.update(...)` gets the current value, which can be newer than the Graph shows, and can run more than once. It can
+read other Models, but storing another change inside it fails with an `IllegalStateException`. Use
+`graph.stageChanges()` to collect several changes, also in other Models of the Graph, look at the result and store them
+with one atomic `commit()`. If a Model changed in the meantime, the commit repeats all staged changes in order on the
+current state. A staged creation of a Model that exists by then is refused. A staged Graph that is not committed stores
+nothing, so it also serves as a preview.
+
+An update through a Graph only changes Models of the type of that Graph. If its `@Apply` methods also change other types,
+those changes are left out; use `Fluxzero.assertAndApply(update)` to store everything that an update changes.
+
+Inside `@Apply`, `@AssertLegal` and `@InterceptApply`, and on a historical Graph, `apply`, `update` and `delete` only
+change the Graph in memory, also in a handler that such a method calls on its own thread. An apply or interceptor
+returns the changed Graph to make it part of the running commit. `assertAndApply` always stores: inside `@Apply` as part
+of the running commit, elsewhere as a commit of its own.
+
+A `Message` is stored once: applying the same one again to its Model repeats nothing, and to a second Model is refused.
+Give each Model the payload instead. This protection does not cover changes that are staged and committed again.
+An update that an interceptor adds changes the Model of the Graph, unless it names another Model
+than the intercepted update does.
 
 Use `optional()`, `map(...)`, `mapIfPresent(...)` or `filterPresent()` for wrapper/value handling that must not load
 relationships. `stream()` walks every placement lazily in deterministic order; `find(idOrAlias)` and

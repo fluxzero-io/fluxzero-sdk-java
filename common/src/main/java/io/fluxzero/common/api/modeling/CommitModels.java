@@ -22,6 +22,7 @@ import io.fluxzero.common.api.Command;
 import io.fluxzero.common.api.RetryAwareRequest;
 import lombok.AccessLevel;
 import lombok.EqualsAndHashCode;
+import lombok.SneakyThrows;
 import lombok.Value;
 import lombok.With;
 import lombok.experimental.NonFinal;
@@ -42,7 +43,7 @@ import java.util.List;
 @EqualsAndHashCode(callSuper = true)
 @Value
 @NonFinal
-public class CommitModels extends Command implements RetryAwareRequest {
+public class CommitModels extends Command implements RetryAwareRequest, Cloneable {
 
     /**
      * Durable idempotency key shared by every substep in this commit.
@@ -62,6 +63,7 @@ public class CommitModels extends Command implements RetryAwareRequest {
     /**
      * Original events/state transitions in evaluation order.
      */
+    @NonFinal
     List<ModelCommitStep> substeps;
 
     /**
@@ -198,6 +200,34 @@ public class CommitModels extends Command implements RetryAwareRequest {
         if (getReadRelationships().equals(source.getReadRelationships())) {
             readRelationshipStateIndices = source.readRelationshipStateIndices;
         }
+    }
+
+    /** Whether any target carries the state that its event gave the Model. */
+    public boolean hasOutcomes() {
+        for (ModelCommitStep substep : substeps) {
+            for (ModelCommitTarget target : substep.getTargets()) {
+                if (target.getOutcome() != null) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns this commit for a store that does not support outcomes, as the same kind of request with the same request
+     * ID. The store then keeps the events alone, as it does for older clients.
+     */
+    @SneakyThrows
+    public CommitModels withoutOutcomes() {
+        if (!hasOutcomes()) {
+            return this;
+        }
+        CommitModels result = (CommitModels) clone();
+        result.substeps = substeps.stream().map(substep -> substep.toBuilder().targets(
+                substep.getTargets().stream().map(target -> target.getOutcome() == null ? target
+                        : target.toBuilder().outcome(null).build()).toList()).build()).toList();
+        return result;
     }
 
     /** State index at which the read Model at this position of {@link #readModelIds} was observed. */
@@ -338,10 +368,12 @@ public class CommitModels extends Command implements RetryAwareRequest {
         int relationCount = 0;
         int directDocumentCount = 0;
         int snapshotCount = 0;
+        int outcomeCount = 0;
         int publishedEventCount = 0;
         long eventBytes = 0L;
         long directDocumentBytes = 0L;
         long snapshotBytes = 0L;
+        long outcomeBytes = 0L;
         ModelMetricSample targetModelIds = new ModelMetricSample();
         ModelMetricSample targetModelTypes = new ModelMetricSample();
         for (ModelCommitStep substep : substeps) {
@@ -373,15 +405,19 @@ public class CommitModels extends Command implements RetryAwareRequest {
                             target.getSnapshot()
                                     .getBytes());
                 }
+                if (target.getOutcome() != null) {
+                    outcomeCount++;
+                    outcomeBytes = addSaturated(outcomeBytes, target.getOutcome().getBytes());
+                }
             }
         }
         return new Metric(
                 readModelIds.size(), ModelMetricSample.of(readModelIds), substeps.size(), targetCount,
                 targetModelIds.count(), targetModelIds.values(), targetModelTypes.values(), storedTargetCount,
                 relationCount, directDocumentCount,
-                snapshotCount, publishedEventCount,
+                snapshotCount, outcomeCount, publishedEventCount,
                 eventBytes, directDocumentBytes,
-                snapshotBytes,
+                snapshotBytes, outcomeBytes,
                 ModelConflictPolicy.resolve(conflictPolicy));
     }
 
@@ -415,10 +451,13 @@ public class CommitModels extends Command implements RetryAwareRequest {
         int relationCount;
         int directDocumentCount;
         int snapshotCount;
+        /** Number of targets that keep the resulting state with their event. */
+        int outcomeCount;
         int publishedEventCount;
         long eventBytes;
         long directDocumentBytes;
         long snapshotBytes;
+        long outcomeBytes;
         ModelConflictPolicy conflictPolicy;
 
         @Override

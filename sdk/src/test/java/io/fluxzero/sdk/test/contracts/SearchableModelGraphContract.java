@@ -266,6 +266,11 @@ public abstract class SearchableModelGraphContract extends GraphSchemaMigrationC
                         .filter(stat -> stat.getName().equals("label"))
                         .collect(java.util.stream.Collectors.toMap(stat -> stat.getValue(), stat -> stat.getCount()));
                 assertEquals(Map.of("alpha", 1, "beta", 1), labels);
+                Map<String, Integer> statuses = graphs(mode).facetStats().stream()
+                        .filter(stat -> stat.getName().equals("children/status"))
+                        .collect(java.util.stream.Collectors.toMap(stat -> stat.getValue(), stat -> stat.getCount()));
+                assertEquals(Map.of("open", 1, "closed", 2), statuses);
+                assertEquals(1L, graphs(mode).matchFacet("children/status", "open").count());
                 assertEquals(graphs(mode).facetStats(), graphs(mode).facetStatsAsync().join());
                 assertEquals(0L, graphs(mode).match("missing", "label").count());
                 assertTrue(graphs(mode).match("missing", "label").facetStats().isEmpty());

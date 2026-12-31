@@ -122,6 +122,71 @@ class ModelCommitWireCodecTest {
     }
 
     @Test
+    void outcomesRoundTripAndDoNotChangeOtherCommits() throws Exception {
+        CommitModels ordinary = commit("ordinary", false), last = commit("last", true);
+        CommitModels stored = withOutcome(commit("stored", false),
+                                          new ModelOutcome(new Data<>(new byte[]{1, 2}, "order", 3, "custom")));
+        CommitModels empty = withOutcome(commit("empty", true), new ModelOutcome(new Data<>(new byte[0], "order", 0)));
+        var batch = new RequestBatch<>(List.of(ordinary));
+        byte[] ordinaryBytes = ModelCommitWireCodec.tryEncode(batch);
+        var mixed = new RequestBatch<>(List.of(ordinary, stored, empty, last));
+
+        assertEquals(mixed, ModelCommitWireCodec.tryDecode(ModelCommitWireCodec.tryEncode(mixed)));
+        for (var format : WebSocketTransportFormat.values()) {
+            var codec = WebSocketTransportCodecs.forFormat(format, JsonUtils.writer, List.of(ModelWebSocketCodec.INSTANCE));
+            assertEquals(mixed, codec.decode(codec.encode(mixed)), format.toString());
+        }
+        assertFalse(JsonUtils.valueToTree(ordinary).findParents("modelId").getFirst().has("outcome"));
+        assertArrayEquals(ordinaryBytes, ModelCommitWireCodec.tryEncode(batch));
+        assertSame(ordinary, ordinary.withoutOutcomes());
+        CommitModels stripped = stored.withoutOutcomes();
+        assertFalse(stripped.hasOutcomes());
+        assertEquals(stored.getRequestId(), stripped.getRequestId());
+        assertTrue(stored.hasOutcomes());
+        // An older store receives exactly the bytes that an older client sends.
+        assertArrayEquals(ModelCommitWireCodec.tryEncode(new RequestBatch<>(List.of(
+                                  withOutcome(stored, null)))),
+                          ModelCommitWireCodec.tryEncode(new RequestBatch<>(List.of(stripped))));
+        assertEquals(1, stored.toMetric().getOutcomeCount());
+        assertEquals(2L, stored.toMetric().getOutcomeBytes());
+    }
+
+    @Test
+    void everyKindOfCommitCanBeSentWithoutOutcomes() {
+        CommitModels stored = withOutcome(commit("kinds", false), new ModelOutcome(null));
+        stored.setProtectedValueKeys(List.of(List.of("fz-protected-1:one")));
+        String id = stored.getReadModelIds().getFirst();
+        for (CommitModels request : List.of(
+                new CommitModelsWithDocumentProjections(stored),
+                new CommitModelsWithLiveMigrationDocuments(new CommitModels(
+                        stored.getCommitId(), 1L, stored.getReadModelIds(), stored.getSubsteps(),
+                        stored.getConflictPolicy(), stored.getGuarantee(), false, true)),
+                new CommitModelsWithAliasReads(stored, List.of("alias")),
+                new CommitModelsWithRelationships(stored, List.of(
+                        new ModelRelationshipRead(id, ModelRelationshipRead.Direction.CHILDREN, null))),
+                new CommitModelsWithIdentityReads(stored, List.of(new ModelAliasObservation("alias", id))),
+                stored.withDeadlineUpdates(List.of(new ModelDeadlineUpdate(id, "expiry", "schedule", null, true, null))))) {
+            CommitModels stripped = request.withoutOutcomes();
+            assertSame(request.getClass(), stripped.getClass());
+            assertFalse(stripped.hasOutcomes());
+            assertEquals(request.getRequestId(), stripped.getRequestId());
+            assertEquals(request.getProtectedValueKeys(), stripped.getProtectedValueKeys());
+            assertEquals(request.getReadAliasIds(), stripped.getReadAliasIds());
+            assertEquals(request.getReadRelationships(), stripped.getReadRelationships());
+            assertEquals(request.getAliasObservations(), stripped.getAliasObservations());
+            assertEquals(request.getDeadlineUpdates(), stripped.getDeadlineUpdates());
+        }
+    }
+
+    private static CommitModels withOutcome(CommitModels commit, ModelOutcome outcome) {
+        ModelCommitStep step = commit.getSubsteps().getFirst();
+        ModelCommitTarget target = step.getTargets().getFirst().toBuilder().outcome(outcome).build();
+        return new CommitModels(commit.getRequestId(), commit.getCommitId(), commit.getReadStateIndex(),
+                                commit.getReadModelIds(), List.of(step.toBuilder().targets(List.of(target)).build()),
+                                commit.getConflictPolicy(), commit.getGuarantee(), commit.isPossibleDuplicate(), false);
+    }
+
+    @Test
     void routedCommitEventsRequireAnExplicitNativeEnvelopeCapability() throws Exception {
         var commit = commit("routed", false);
         commit.getSubsteps().getFirst().getEvent().setRoute("partition/one");

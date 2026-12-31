@@ -100,8 +100,8 @@ class SenderIdInjectionTest {
                                              new UserId("reviewer")), o.project());
                     if (idMetadata) {
                         assertEquals("alice", o.storedUser());
-                        // only the Sender parameter costs a provider lookup during replay
-                        assertEquals(List.of("alice"), o.replayLookups());
+                        // the Sender parameter was looked up, so the result was stored: replay needs no lookup
+                        assertEquals(List.of(), o.replayLookups());
                     } else {
                         assertTrue(o.storedUser().startsWith("{"), o.storedUser());
                         assertEquals(List.of(), o.replayLookups());

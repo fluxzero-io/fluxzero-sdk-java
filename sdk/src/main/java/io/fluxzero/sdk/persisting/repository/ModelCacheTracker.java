@@ -244,6 +244,9 @@ final class ModelCacheTracker implements AutoCloseable {
             CompletableFuture<Void> refresh =
                     entry.refresh;
             if (refresh != null) {
+                if (entry.latestUpdate > materializedCursor) {
+                    return null;
+                }
                 try {
                     refresh.join();
                 } catch (CompletionException ignored) {
@@ -920,6 +923,33 @@ final class ModelCacheTracker implements AutoCloseable {
                && !staleModelIds.isEmpty()) {
             scheduleRefresh();
         }
+        if (cursor > materializedCursor) {
+            updates.forEach(this::releaseReaders);
+        }
+    }
+
+    /**
+     * Lets readers that already wait for a refresh continue without the cache, as later readers do: the refresh cannot
+     * include this update before its document is stored, which the tracker may only learn from its next long poll.
+     */
+    private void releaseReaders(ModelUpdate update) {
+        for (ModelCommitTargetResult target : update.getTargets()) {
+            Entry entry = entries.get(target.getModelId());
+            if (entry == null) {
+                continue;
+            }
+            CompletableFuture<Void> current;
+            synchronized (entry) {
+                current = entry.refresh;
+                if (current == null || entry.latestUpdate <= materializedCursor) {
+                    continue;
+                }
+                // Readers that come once the document is stored can wait for its refresh again.
+                entry.refresh = null;
+                ensureRefreshWaiter(entry);
+            }
+            current.complete(null);
+        }
     }
 
     private boolean markUpdated(
@@ -1110,9 +1140,11 @@ final class ModelCacheTracker implements AutoCloseable {
 
     private void publishCacheUpdates(RefreshedBatch refreshed, Map<String, Entry> targetEntries,
                                      Map<String, ModelCache.ReadToken> tokens) {
-        cache.updateAll(refreshed.cacheUpdates().entrySet(), Map.Entry::getKey, (update, current) -> {
-            Entry expected = targetEntries.get(update.getKey());
-            if (expected == null || expected.retired || closed.get()) {
+        // Replaying an event can also have read other Models than those of this batch.
+        List<Map.Entry<String, Entity<?>>> updates = refreshed.cacheUpdates().entrySet().stream()
+                .filter(update -> targetEntries.containsKey(update.getKey())).toList();
+        cache.updateAll(updates, Map.Entry::getKey, (update, current) -> {
+            if (targetEntries.get(update.getKey()).retired || closed.get()) {
                 return current;
             }
             long currentState = current instanceof ModelRoot<?> model ? model.stateIndex() : -1L;

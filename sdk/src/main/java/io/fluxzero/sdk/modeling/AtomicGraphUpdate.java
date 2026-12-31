@@ -93,6 +93,7 @@ final class AtomicGraphUpdate<T> {
         if (!repository.sharesReadContext(current)) {
             throw new IllegalArgumentException("The Graph belongs to a different application or namespace");
         }
+        CommitAttempt.requireOutsideChange();
         if (Entity.isLoading() || ImmutableRoot.isReplayingModel()
             || CommitAttempt.currentReadContext(repository) != null) {
             throw new IllegalStateException("Atomic Graph operations cannot run inside a Model mutation or replay");
@@ -140,6 +141,8 @@ final class AtomicGraphUpdate<T> {
                     context.readStateIndex(), false, value, entity -> ((Entity<T>) entity).update(ignored -> value));
             return Change.resolve(mutation, previous, value).checkedReplacement();
         });
+        context.startStaging();
+        context.stage(context, List.of(change), false);
         context.evaluated(context.readStateIndex(), List.of(modelId), Map.of(modelId, modelType),
                           List.of(new CommitAttempt.Step(message.withPayload(input), List.of(change))));
         context.finishReadBoundary();

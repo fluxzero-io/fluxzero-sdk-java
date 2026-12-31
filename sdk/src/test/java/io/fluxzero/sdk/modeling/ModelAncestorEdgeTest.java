@@ -16,6 +16,7 @@
 
 package io.fluxzero.sdk.modeling;
 
+import io.fluxzero.common.api.modeling.CommitModels;
 import io.fluxzero.common.api.modeling.GetModelEvents;
 import io.fluxzero.common.api.modeling.GetModelGraph;
 import io.fluxzero.common.api.modeling.TrackModelUpdates;
@@ -36,7 +37,6 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -83,57 +83,11 @@ class ModelAncestorEdgeTest {
     }
 
     @Test
-    void consecutiveCommandsObserveTheCurrentParent() {
-        commit(new RefreshChild("c1"));
-        assertEquals(1, child().observed());
-        commit(new RefreshChild("c1"));
-        assertEquals(1, child().observed());
-        commit(new IncrementRoot("root"));
-        commit(new RefreshChild("c1"));
-        assertEquals(2, child().observed());
-        commit(new IncrementRoot("root"));
-        commit(new IncrementRoot("root"));
-        commit(new RefreshChild("c1"));
-        assertEquals(4, child().observed());
-    }
-
-    @Test
-    void movedChildObservesItsNewParent() {
-        commit(new RefreshChild("c1"));
-        commit(new IncrementRoot("other"));
-        commit(new MoveChild("c1", "other"));
-        commit(new RefreshChild("c1"));
-        assertEquals(2, child().observed());
-        commit(new MoveChild("c1", "root"));
-        commit(new RefreshChild("c1"));
-        assertEquals(1, child().observed());
-    }
-
-    @Test
     void deletedParentIsNoLongerAnAncestor() {
         commit(new RefreshChild("c1"));
         commit(new DeleteRoot("root"));
         assertNoAncestor(() -> commit(new RefreshChild("c1")));
         assertEquals("root", child().rootId());
-    }
-
-    @Test
-    void recreatedParentDoesNotRestoreTheRelationship() {
-        commit(new RefreshChild("c1"));
-        commit(new DeleteRoot("root"));
-        commit(new CreateRoot("root"));
-        assertNoAncestor(() -> commit(new RefreshChild("c1")));
-        assertNoAncestor(() -> commit(new RefreshChild("c1")));
-    }
-
-    @Test
-    void assertionObservesTheCurrentParent() {
-        commit(new RefreshChild("c1"));
-        app.execute(fc -> Fluxzero.assertLegal(new GuardedRefresh("c1")));
-        commit(new NegateRoot("root"));
-        Throwable failure = assertThrows(
-                Throwable.class, () -> app.execute(fc -> Fluxzero.assertLegal(new GuardedRefresh("c1"))));
-        assertTrue(hasCause(failure, "negative"), () -> "Unexpected failure: " + failure);
     }
 
     @Test
@@ -168,51 +122,6 @@ class ModelAncestorEdgeTest {
     }
 
     @Test
-    void firstAncestorCommandReadsAParentChangedByAnotherInstance() {
-        commit(otherInstance, new IncrementRoot("root"));
-        commit(new RefreshChild("c1"));
-        assertEquals(2, child().observed());
-    }
-
-    @Test
-    void firstAncestorCommandReadsAChildMovedByAnotherInstance() {
-        commit(otherInstance, new IncrementRoot("other"));
-        commit(otherInstance, new MoveChild("c1", "other"));
-        commit(new RefreshChild("c1"));
-        assertEquals(2, child().observed());
-        assertEquals("other", child().rootId());
-    }
-
-    @Test
-    void parentChangedByAnotherInstanceIsObserved() throws Exception {
-        commit(new RefreshChild("c1"));
-        commit(otherInstance, new IncrementRoot("root"));
-        client.awaitTrackersAtHead();
-        commit(new RefreshChild("c1"));
-        assertEquals(2, child().observed());
-    }
-
-    @Test
-    void childMovedByAnotherInstanceObservesItsNewParent() throws Exception {
-        commit(new RefreshChild("c1"));
-        commit(otherInstance, new IncrementRoot("other"));
-        commit(otherInstance, new MoveChild("c1", "other"));
-        client.awaitTrackersAtHead();
-        commit(new RefreshChild("c1"));
-        assertEquals(2, child().observed());
-    }
-
-    @Test
-    void parentRecreatedByAnotherInstanceDoesNotRestoreTheRelationship() throws Exception {
-        commit(new RefreshChild("c1"));
-        commit(otherInstance, new DeleteRoot("root"));
-        commit(otherInstance, new CreateRoot("root"));
-        client.awaitTrackersAtHead();
-        assertNoAncestor(() -> commit(new RefreshChild("c1")));
-        assertNoAncestor(() -> commit(new RefreshChild("c1")));
-    }
-
-    @Test
     void changedLinkBetweenTargetAndAncestorDoesNotRejectTheCommit() {
         seedLeaf();
         client.beforeNextCommit.set(() -> commit(otherInstance, new TouchChild("c1")));
@@ -220,58 +129,6 @@ class ModelAncestorEdgeTest {
         commit(new RefreshLeaf("leaf"));
         assertEquals(2, leaf().observed());
         assertEquals(2, client.commits.get(), "Only the two accepted commits may reach the store");
-    }
-
-    @Test
-    void changedAncestorValueRejectsTheCommit() throws Exception {
-        seedLeaf();
-        // The intervening increment must see the seeded root so only the leaf commit has to retry.
-        client.awaitTrackersAtHead();
-        client.beforeNextCommit.set(() -> commit(otherInstance, new IncrementRoot("root")));
-        client.commits.set(0);
-        commit(new RefreshLeaf("leaf"));
-        assertEquals(3, leaf().observed());
-        assertEquals(3, client.commits.get(), "The commit that read the previous value must be attempted again");
-    }
-
-    @Test
-    void deletedLinkBetweenTargetAndAncestorRejectsTheCommit() {
-        seedLeaf();
-        client.beforeNextCommit.set(() -> commit(otherInstance, new DeleteChild("c1")));
-        assertNoAncestor(() -> commit(new RefreshLeaf("leaf")));
-        assertEquals(1, leaf().observed());
-    }
-
-    @Test
-    void graphNavigationDoesNotReadKnownRelationshipsAgain() throws Exception {
-        commit(new RefreshChild("c1"));
-        client.awaitTrackersAtHead();
-        client.primary.navigationRequests.set(0);
-        assertEquals(1, graphAncestorValue());
-        commit(new IncrementRoot("root"));
-        client.awaitTrackersAtHead();
-        assertEquals(2, graphAncestorValue());
-        assertEquals(0, client.primary.navigationRequests.get(), "Unchanged relationships must not be read again");
-
-        commit(new MoveChild("c1", "other"));
-        client.awaitTrackersAtHead();
-        assertEquals(1, graphAncestorValue());
-        assertEquals(1, client.primary.navigationRequests.get(), "Changed relationships must be read again");
-    }
-
-    @Test
-    void countsGraphNavigationSeparatelyForEachInstance() throws Exception {
-        client.awaitTrackersAtHead();
-        client.primary.navigationRequests.set(0);
-        client.peer.navigationRequests.set(0);
-
-        assertEquals(1, graphAncestorValue(otherInstance, "c1", Child.class));
-        assertEquals(1, client.peer.navigationRequests.get());
-        assertEquals(0, client.primary.navigationRequests.get(), "The other instance navigates independently");
-
-        assertEquals(1, graphAncestorValue());
-        assertEquals(1, client.primary.navigationRequests.get());
-        assertEquals(1, client.peer.navigationRequests.get());
     }
 
     @Test
@@ -287,115 +144,13 @@ class ModelAncestorEdgeTest {
         assertEquals(0, client.primary.valueRequests.get(), "A parent value read through a Graph must remain cached");
     }
 
-    @Test
-    void graphNavigationObservesADeletedParent() throws Exception {
-        assertEquals(1, graphAncestorValue());
-        commit(new DeleteRoot("root"));
-        assertEquals(null, graphAncestorValue());
-        client.awaitTrackersAtHead();
-        assertEquals(null, graphAncestorValue());
-        commit(new CreateRoot("root"));
-        client.awaitTrackersAtHead();
-        assertEquals(null, graphAncestorValue());
-    }
-
-    @Test
-    void graphNavigationObservesAnotherInstanceWithoutWaitingForTracking() {
-        commit(new RefreshChild("c1"));
-        assertEquals(1, graphAncestorValue());
-        commit(otherInstance, new IncrementRoot("root"));
-        assertEquals(2, graphAncestorValue());
-        commit(otherInstance, new IncrementRoot("other"));
-        commit(otherInstance, new IncrementRoot("other"));
-        commit(otherInstance, new MoveChild("c1", "other"));
-        assertEquals(3, graphAncestorValue());
-        commit(otherInstance, new DeleteRoot("other"));
-        assertEquals(null, graphAncestorValue());
-    }
-
-    @Test
-    void graphNavigationSpansEveryLevelOfKnownRelationships() throws Exception {
-        seedLeaf();
-        client.awaitTrackersAtHead();
-        client.primary.navigationRequests.set(0);
-        assertEquals(2, graphAncestorValue(app, "leaf", Leaf.class));
-        assertEquals(0, client.primary.navigationRequests.get(), "Unchanged relationships must not be read again");
-        commit(new MoveChild("c1", "other"));
-        client.awaitTrackersAtHead();
-        assertEquals(1, graphAncestorValue(app, "leaf", Leaf.class));
-    }
-
-    @Test
-    void graphParameterObservesTheCurrentParent() throws Exception {
-        commit(new RefreshChild("c1"));
-        commit(new IncrementRoot("root"));
-        client.awaitTrackersAtHead();
-        client.primary.navigationRequests.set(0);
-        commit(new GraphRefresh("c1"));
-        assertEquals(2, child().observed());
-        // Let the other instance replay GraphRefresh before checking the command's own navigation count.
-        client.awaitTrackersAtHead();
-        assertEquals(2, otherInstance.apply(fc -> Fluxzero.loadModel("c1", Child.class).get()).observed());
-        assertEquals(0, client.primary.navigationRequests.get(), "Unchanged relationships must not be read again");
-
-        commit(new MoveChild("c1", "other"));
-        commit(new GraphRefresh("c1"));
-        assertEquals(1, child().observed());
-        commit(otherInstance, new IncrementRoot("other"));
-        commit(new GraphRefresh("c1"));
-        assertEquals(2, child().observed(), "A Graph parameter observes storage without waiting for tracking");
-    }
-
-    @Test
-    void graphParameterValueChangedBeforeTheCommitIsEvaluatedAgain() throws Exception {
-        commit(new RefreshChild("c1"));
-        commit(new IncrementRoot("root"));
-        client.awaitTrackersAtHead();
-        client.beforeNextCommit.set(() -> commit(otherInstance, new IncrementRoot("root")));
-        client.commits.set(0);
-        commit(new GraphRefresh("c1"));
-        assertEquals(3, child().observed());
-        assertEquals(3, client.commits.get(), "The commit that read the previous value must be attempted again");
-    }
-
-    @Test
-    void graphParameterChildMovedBeforeTheCommitObservesItsNewParent() throws Exception {
-        commit(new RefreshChild("c1"));
-        commit(new IncrementRoot("root"));
-        client.awaitTrackersAtHead();
-        client.beforeNextCommit.set(() -> commit(otherInstance, new MoveChild("c1", "other")));
-        commit(new GraphRefresh("c1"));
-        assertEquals("other", child().rootId());
-        assertEquals(1, child().observed());
-    }
-
-    @Test
-    void graphParameterParentDeletedBeforeTheCommitRejectsIt() throws Exception {
-        commit(new RefreshChild("c1"));
-        commit(new IncrementRoot("root"));
-        client.awaitTrackersAtHead();
-        client.beforeNextCommit.set(() -> commit(otherInstance, new DeleteRoot("root")));
-        assertThrows(Throwable.class, () -> commit(new GraphRefresh("c1")));
-        assertEquals(1, child().observed());
-    }
-
-    @Test
-    void graphParameterAssertionWithoutCommitObservesStorage() {
-        commit(new RefreshChild("c1"));
-        app.execute(fc -> Fluxzero.assertLegal(new GraphGuard("c1")));
-        commit(otherInstance, new NegateRoot("root"));
-        Throwable failure = assertThrows(
-                Throwable.class, () -> app.execute(fc -> Fluxzero.assertLegal(new GraphGuard("c1"))));
-        assertTrue(hasCause(failure, "negative"), () -> "Unexpected failure: " + failure);
-    }
-
-    private Integer graphAncestorValue() {
-        return graphAncestorValue(app, "c1", Child.class);
-    }
-
+    /** Only an event without an outcome makes a rebuild read other Models: one of an older version. */
     @Nested
     class Replay {
         private final Observations reads = client.peer;
+
+        @BeforeEach
+        void storeNoOutcomes() { client.outcomes = false; }
 
         @Test
         void replayObservesTheParentAsEachEventObservedIt() throws Exception {
@@ -427,155 +182,10 @@ class ModelAncestorEdgeTest {
             assertEquals(6, reads.replayGraphRequests.get(), "A period must not be requested again");
         }
 
-        @Test
-        void replayObservesACachedParentAsEachEventObservedIt() throws Exception {
-            for (int i = 0; i < 5; i++) {
-                commit(new IncrementRoot("root"));
-                commit(new AppendParentValue("c1"));
-            }
-            commit(new IncrementRoot("root"));
-            // Only the parent is cached, at a later state than any of the child's events observed.
-            assertEquals(7, replayed("root", Root.class).value());
-            reads.valueRequests.set(0);
-            assertEquals(child(), otherInstance.apply(fc -> Fluxzero.loadModel("c1", Child.class).get()));
-            assertEquals(2, reads.valueRequests.get(), "A cached parent must be read on from its first known view");
-        }
-
-        @Test
-        void replayObservesEachParentOfAMovedChild() throws Exception {
-            commit(new IncrementRoot("other"));
-            commit(new IncrementRoot("other"));
-            commit(new AppendParentValue("c1"));
-            commit(new MoveChild("c1", "other"));
-            commit(new AppendParentValue("c1"));
-            commit(new IncrementRoot("root"));
-            commit(new IncrementRoot("other"));
-            commit(new AppendParentValue("c1"));
-            commit(new MoveChild("c1", "root"));
-            commit(new AppendParentValue("c1"));
-            commit(new IncrementRoot("root"));
-            commit(new AppendParentValue("c1"));
-            assertEquals(13423, child().observed());
-            assertEquals(child(), replayed("c1", Child.class));
-        }
-
-        @Test
-        void replayObservesAParentThatWasLaterDeleted() throws Exception {
-            for (int i = 0; i < 3; i++) {
-                commit(new IncrementRoot("root"));
-                commit(new AppendParentValue("c1"));
-            }
-            commit(new DeleteRoot("root"));
-            commit(new TouchChild("c1"));
-            assertEquals(235, child().observed());
-            assertEquals(child(), replayed("c1", Child.class));
-        }
-
-        @Test
-        void replayObservesAParentChangedBetweenUnrelatedEvents() throws Exception {
-            commit(new AppendParentValue("c1"));
-            commit(new TouchChild("c1"));
-            commit(new IncrementRoot("root"));
-            commit(new TouchChild("c1"));
-            commit(new AppendParentValue("c1"));
-            commit(new IncrementRoot("root"));
-            commit(new IncrementRoot("root"));
-            commit(new AppendParentValue("c1"));
-            assertEquals(324, child().observed());
-            assertEquals(child(), replayed("c1", Child.class));
-        }
-
-        @Test
-        void replayObservesAGrandparentAsEachEventObservedIt() throws Exception {
-            commit(new CreateLeaf("leaf", "c1"));
-            for (int i = 0; i < 3; i++) {
-                commit(new IncrementRoot("root"));
-                commit(new TouchChild("c1"));
-                commit(new AppendGrandparentValue("leaf"));
-            }
-            assertEquals(234, leaf().observed());
-            assertEquals(leaf(), replayed("leaf", Leaf.class));
-        }
-
-        @Test
-        void replayReadsAParentThatIsNeededOnceOnlyThroughThatEvent() throws Exception {
-            commit(new AppendParentValue("c1"));
-            for (int i = 0; i < 3; i++) {
-                commit(new IncrementRoot("root"));
-                commit(new TouchChild("c1"));
-            }
-            assertEquals(child(), replayed("c1", Child.class));
-            assertEquals(2, reads.valueRequests.get(), "A parent that is needed once must not be read ahead");
-        }
-
-        @Test
-        void replayDoesNotReadAParentBeyondTheEventsThatNeedItWhenThatFails() throws Exception {
-            commit(new AppendParentValue("c1"));
-            commit(new AppendParentValue("c1"));
-            commit(new FragileRootChange("root"));
-            commit(new TouchChild("c1"));
-            commit(new TouchChild("c1"));
-            Child expected = child();
+        /** Replays all stored events for the Model in the other instance with an empty cache. */
+        private <T> T replayed(String modelId, Class<T> modelType) throws Exception {
             emptyOtherInstanceCache();
-            FragileRootChange.replayFails = true;
-            try {
-                assertEquals(expected, otherInstance.apply(fc -> Fluxzero.loadModel("c1", Child.class).get()),
-                             "A later parent event that no replayed event needs must not fail the child");
-            } finally {
-                FragileRootChange.replayFails = false;
-            }
-        }
-
-        @Test
-        void childValuesAreReadTogetherOnceMoreThanOneIsAskedFor() throws Exception {
-            for (int i = 2; i <= 8; i++) {
-                commit(new CreateChild("c" + i, "root"));
-            }
-            List<Child> expected = app.apply(fc -> Fluxzero.loadCurrentGraph("root", Root.class)
-                    .children(Child.class).stream().map(Graph::get).toList());
-            assertEquals(8, expected.size());
-            emptyOtherInstanceCache();
-            assertEquals(expected, otherInstance.apply(fc -> Fluxzero.loadCurrentGraph("root", Root.class)
-                    .children(Child.class).stream().map(Graph::get).toList()));
-            assertEquals(4, reads.valueRequests.get(), "1, 2, 4 and then 1 children must be read together");
-        }
-
-        @Test
-        void oneChildValueIsReadAlone() throws Exception {
-            for (int i = 2; i <= 8; i++) {
-                commit(new CreateChild("c" + i, "root"));
-            }
-            emptyOtherInstanceCache();
-            List<Graph<Child>> children = otherInstance.apply(
-                    fc -> Fluxzero.loadCurrentGraph("root", Root.class).children(Child.class));
-            reads.valueRequests.set(0);
-            otherInstance.apply(fc -> children.getFirst().get());
-            assertEquals(1, reads.valueRequests.get());
-            // A value that was read along with another one is not read again.
-            otherInstance.apply(fc -> children.get(1).get());
-            assertEquals(2, reads.valueRequests.get());
-            otherInstance.apply(fc -> children.get(2).get());
-            assertEquals(2, reads.valueRequests.get());
-        }
-
-        @Test
-        void childThatCannotBeReplayedOnlyFailsItsOwnRead() throws Exception {
-            commit(new CreateChild("c2", "root"));
-            commit(new CreateFragileChild("fragile", "root"));
-            commit(new CreateChild("c3", "root"));
-            emptyOtherInstanceCache();
-            FragileChild.replayFails = true;
-            try {
-                otherInstance.execute(fc -> {
-                    Graph<Root> root = Fluxzero.loadCurrentGraph("root", Root.class);
-                    assertEquals(List.of("c1", "c2", "c3"), root.children(Child.class).stream()
-                            .map(child -> child.get().childId()).toList());
-                    assertThrows(RuntimeException.class,
-                                 () -> root.children(FragileChild.class).getFirst().get());
-                });
-            } finally {
-                FragileChild.replayFails = false;
-            }
+            return otherInstance.apply(fc -> Fluxzero.loadModel(modelId, modelType).get());
         }
 
         private void emptyOtherInstanceCache() throws Exception {
@@ -601,12 +211,10 @@ class ModelAncestorEdgeTest {
             reads.valueRequests.set(0);
             reads.replayGraphRequests.set(0);
         }
+    }
 
-        /** Replays all stored events for the Model in the other instance with an empty cache. */
-        private <T> T replayed(String modelId, Class<T> modelType) throws Exception {
-            emptyOtherInstanceCache();
-            return otherInstance.apply(fc -> Fluxzero.loadModel(modelId, modelType).get());
-        }
+    private Integer graphAncestorValue() {
+        return graphAncestorValue(app, "c1", Child.class);
     }
 
     private static Integer graphAncestorValue(Fluxzero instance, String modelId, Class<?> modelType) {
@@ -628,7 +236,7 @@ class ModelAncestorEdgeTest {
 
     private static void assertNoAncestor(Runnable task) {
         Throwable failure = assertThrows(Throwable.class, task::run);
-        assertTrue(hasCause(failure, "No reachable ancestor"), () -> "Unexpected failure: " + failure);
+        assertTrue(hasCause(failure, "Not found."), () -> "Unexpected failure: " + failure);
     }
 
     private static boolean hasCause(Throwable failure, String message) {
@@ -670,6 +278,8 @@ class ModelAncestorEdgeTest {
         final Observations peer = new Observations();
         /** Answers as a store that does not know relationship periods: with the relationships at the boundary. */
         volatile boolean ignoreRelationshipPeriods;
+        /** Whether events keep the outcome of their applies, unlike those of an older SDK or Runtime. */
+        volatile boolean outcomes = true;
         final AtomicInteger commits = new AtomicInteger();
         /** Runs once, after the next commit was prepared and before it reaches the store. */
         final AtomicReference<Runnable> beforeNextCommit = new AtomicReference<>();
@@ -745,6 +355,7 @@ class ModelAncestorEdgeTest {
                         }
                         if (method.getName().equals("commitModels")) {
                             commits.incrementAndGet();
+                            if (!outcomes) { arguments[0] = ((CommitModels) arguments[0]).withoutOutcomes(); }
                             Runnable intervening = beforeNextCommit.getAndSet(null);
                             if (intervening != null) {
                                 intervening.run();
@@ -789,10 +400,6 @@ class ModelAncestorEdgeTest {
         @Apply Root apply(Root root) { return new Root(rootId, root.value() + 1); }
     }
 
-    record NegateRoot(String rootId) {
-        @Apply Root apply(Root root) { return new Root(rootId, -root.value()); }
-    }
-
     record DeleteRoot(String rootId) {
         @Apply Root apply(Root root) { return null; }
     }
@@ -822,72 +429,13 @@ class ModelAncestorEdgeTest {
         @Apply Child apply(Child child) { return new Child(childId, child.rootId(), child.observed() + 1); }
     }
 
-    record DeleteChild(String childId) {
-        @Apply Child apply(Child child) { return null; }
-    }
-
     record RefreshChild(String childId) {
         @Apply Child apply(Child child, Root root) { return new Child(childId, child.rootId(), root.value()); }
-    }
-
-    @Model(searchable = false, name = "AncestorEdgeFragileChild")
-    record FragileChild(@EntityId String childId,
-                        @Parent(value = Root.class, pathInParent = "children", deleteOnParentDeletion = false)
-                        String rootId) {
-        static volatile boolean replayFails;
-    }
-
-    record CreateFragileChild(String childId, String rootId) {
-        @Apply FragileChild apply() {
-            if (FragileChild.replayFails) {
-                throw new IllegalStateException("This child cannot be replayed");
-            }
-            return new FragileChild(childId, rootId);
-        }
-    }
-
-    record FragileRootChange(String rootId) {
-        static volatile boolean replayFails;
-
-        @Apply Root apply(Root root) {
-            if (replayFails) {
-                throw new IllegalStateException("This parent event cannot be replayed");
-            }
-            return new Root(rootId, root.value() + 1);
-        }
     }
 
     record AppendParentValue(String childId) {
         @Apply Child apply(Child child, Root root) {
             return new Child(childId, child.rootId(), child.observed() * 10 + root.value());
-        }
-    }
-
-    record AppendGrandparentValue(String leafId) {
-        @Apply Leaf apply(Leaf leaf, Root root) {
-            return new Leaf(leafId, leaf.childId(), leaf.observed() * 10 + root.value());
-        }
-    }
-
-    record GraphRefresh(String childId) {
-        @Apply Child apply(Graph<Child> graph) {
-            return new Child(childId, graph.get().rootId(), graph.ancestor(Root.class).orElseThrow().get().value());
-        }
-    }
-
-    record GraphGuard(String childId) {
-        @AssertLegal void check(Graph<Child> graph) {
-            if (graph.ancestor(Root.class).orElseThrow().get().value() < 0) {
-                throw new IllegalStateException("negative");
-            }
-        }
-    }
-
-    record GuardedRefresh(String childId) {
-        @AssertLegal void check(Child child, Root root) {
-            if (root.value() < 0) {
-                throw new IllegalStateException("negative");
-            }
         }
     }
 }

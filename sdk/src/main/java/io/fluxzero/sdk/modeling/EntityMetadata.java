@@ -35,6 +35,7 @@ import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.tracking.handling.Association;
 import io.fluxzero.sdk.web.ApiDoc;
+import jakarta.annotation.Nullable;
 
 import java.lang.reflect.AccessibleObject;
 import java.lang.reflect.Constructor;
@@ -54,6 +55,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -103,7 +105,7 @@ public final class EntityMetadata {
 
     /**
      * Returns and validates the centrally cached metadata, including all statically typed parent relations reachable
-     * from this type.
+     * from this type, and that each {@link Member} of a Model can be updated without changing the Model itself.
      * <p>
      * Same-type recursive relations and relations using untyped IDs are checked for concrete ID cycles when their
      * relationship deltas are committed.
@@ -112,10 +114,11 @@ public final class EntityMetadata {
         EntityMetadata result = of(type);
         ReflectionUtils.getTypeMetadata(type)
                 .specializedMetadata(
-                        ParentGraphValidation.class,
+                        TypeValidation.class,
                         ignored -> {
                             result.validateParentGraph();
-                            return ParentGraphValidation.INSTANCE;
+                            if (result.isModel()) { EmbeddedModelPlan.requireWithers(type); }
+                            return TypeValidation.INSTANCE;
                         });
         return result;
     }
@@ -145,6 +148,51 @@ public final class EntityMetadata {
         return !unmatchedDomainParameter;
     }
 
+    /** Returns the given concrete Model type and each of its supertypes that is a Model type as well. */
+    static List<Class<?>> modelTypes(Class<?> type) {
+        LinkedHashSet<Class<?>> types = new LinkedHashSet<>();
+        types.add(type);
+        for (Class<?> parent = type.getSuperclass(); parent != null; parent = parent.getSuperclass()) { types.add(parent); }
+        types.addAll(ReflectionUtils.getAllInterfaces(type));
+        return types.stream().filter(candidate -> candidate == type || of(candidate).isModel()).toList();
+    }
+
+    /** Returns the given type and, if it is sealed, each of its subtypes, supertypes first. */
+    static Set<Class<?>> permittedTypes(Class<?> type) {
+        Set<Class<?>> result = new LinkedHashSet<>(List.of(type));
+        if (type.isSealed()) {
+            for (Class<?> subtype : type.getPermittedSubclasses()) { result.addAll(permittedTypes(subtype)); }
+        }
+        return result;
+    }
+
+    /**
+     * Returns the widest type of the Model that the given type is or belongs to, such as the sealed interface of its
+     * records. A supertype without an ID of its own is not a type of the same Model.
+     */
+    static Class<?> widestModelType(Class<?> type) {
+        EntityMetadata metadata = of(type);
+        Class<?> result = metadata.widestModelType;
+        if (result == null) {
+            result = type;
+            for (Class<?> candidate : modelTypes(type)) {
+                if (candidate.isAssignableFrom(result) && of(candidate).entityIdName() != null) { result = candidate; }
+            }
+            metadata.widestModelType = result;
+        }
+        return result;
+    }
+
+    /** Returns the narrowest type of which both are a subtype. They must have the same {@link #widestModelType}. */
+    static Class<?> commonModelType(Class<?> left, Class<?> right) {
+        if (left.isAssignableFrom(right)) { return left; }
+        Class<?> result = widestModelType(left);
+        for (Class<?> candidate : modelTypes(left)) {
+            if (candidate.isAssignableFrom(right) && result.isAssignableFrom(candidate)) { result = candidate; }
+        }
+        return result;
+    }
+
     /** Returns whether two declared model types can describe the same runtime value. */
     public static boolean compatibleTypes(Class<?> left, Class<?> right) {
         return left.isAssignableFrom(right) || right.isAssignableFrom(left);
@@ -160,6 +208,8 @@ public final class EntityMetadata {
                 type, metadata.typeAnnotation(Model.class),
                 metadata.typeAnnotation(Aggregate.class)));
     }
+
+    private volatile Class<?> widestModelType;
 
     private EntityMetadata(Class<?> type) {
         this.type = type;
@@ -438,7 +488,7 @@ public final class EntityMetadata {
 
     private String nestedRepositoryId(Object functionalId) {
         if (entityId == null || !Id.class.isAssignableFrom(entityId.type())
-            || entityId.type().isInstance(functionalId)) {
+            || entityId.type().isInstance(functionalId) || Modifier.isAbstract(entityId.type().getModifiers())) {
             return functionalId.toString();
         }
         String value = functionalId instanceof Id<?> id ? id.getFunctionalId() : functionalId.toString();
@@ -502,6 +552,30 @@ public final class EntityMetadata {
     }
 
     /**
+     * Whether a Model with one of these values has the same parents as with the other one. Only if not, a commit stores
+     * the parents of the new value.
+     */
+    public static boolean sameParents(Object before, Object after) {
+        if (before == null || after == null) { return before == after; }
+        List<ParentReference> references = of(before.getClass()).parentReferences;
+        if (before.getClass() != after.getClass() && !references.equals(of(after.getClass()).parentReferences)) {
+            return false;
+        }
+        for (ParentReference reference : references) {
+            Iterator<?> previous = reference.readIds(before).iterator(), next = reference.readIds(after).iterator();
+            while (previous.hasNext() && next.hasNext()) {
+                Object first = previous.next(), second = next.next();
+                if (!Objects.equals(reference.repositoryId(first), reference.repositoryId(second))
+                    || !Objects.equals(reference.parentModelType(first), reference.parentModelType(second))) {
+                    return false;
+                }
+            }
+            if (previous.hasNext() || next.hasNext()) { return false; }
+        }
+        return true;
+    }
+
+    /**
      * Resolves and deduplicates the outgoing parent relationships of one model value.
      *
      * <p>This is the only runtime extraction of {@link Parent} values. Graph views, batch overlays, cascade
@@ -522,8 +596,7 @@ public final class EntityMetadata {
                         reference.repositoryId(parentId),
                         () -> "@Parent " + reference.property().name() + " returned a null ID string");
                 if (Objects.equals(modelId, repositoryId)) {
-                    throw new IllegalStateException(
-                            "Model '%s' cannot be its own parent".formatted(modelId));
+                    throw ModelErrors.ownAncestor(value.getClass());
                 }
                 Class<?> parentType = reference.parentModelType(parentId);
                 ParentRelationship relationship = new ParentRelationship(
@@ -750,6 +823,24 @@ public final class EntityMetadata {
                 .toList();
     }
 
+    /**
+     * Whether a Model of this type can have an ancestor of the given type, reached through the given path in that
+     * ancestor unless it is null. This follows from the declared parents. A type that leaves its parents to its
+     * subtypes can have any ancestor.
+     */
+    public static boolean mayHaveAncestor(Class<?> type, Class<?> ancestorType, @Nullable String path) {
+        return mayHaveAncestor(type, ancestorType, path, new java.util.HashSet<>());
+    }
+
+    private static boolean mayHaveAncestor(Class<?> type, Class<?> ancestorType, String path, Set<Class<?>> visited) {
+        if (!visited.add(type)) { return false; }
+        return java.lang.reflect.Modifier.isAbstract(type.getModifiers()) || Object.class.equals(type)
+               || of(type).parentReferences().stream().anyMatch(reference -> reference.parentModelTypes().isEmpty()
+                || reference.parentModelTypes().stream().anyMatch(parent ->
+                        (path == null || path.equals(reference.pathInParent())) && compatibleTypes(parent, ancestorType)
+                        || mayHaveAncestor(parent, ancestorType, path, visited)));
+    }
+
     /** Returns every materialized projection root reachable through this model's typed parent relationships. */
     public static List<GraphProjectionRoot> graphProjectionRoots(Class<?> modelType) {
         validate(modelType);
@@ -799,7 +890,7 @@ public final class EntityMetadata {
     }
 
     /**
-     * Inspects one arbitrary handler parameter for a model value or {@code Entity<Model>} dependency.
+     * Inspects one arbitrary handler parameter for a model value or {@code Graph<Model>} dependency.
      * <p>
      * This method is not limited to model-aware apply methods and can also be used by regular message-handler
      * parameter resolvers.
@@ -828,11 +919,16 @@ public final class EntityMetadata {
                           + "to select its ordered ID collection.");
         }
         return Optional.of(new ModelParameter(
-                parameter, parameterType.modelType(), parameterType.entityWrapped(), parameterType.graphWrapped(),
+                parameter, parameterType.modelType(), parameterType.graphWrapped(),
                 parameterType.collectionWrapped(),
                 associationProperty,
                 association != null
                 && association.excludeMetadata()));
+    }
+
+    /** Whether a handler asks for a Model, or the Graph of one, with this parameter. */
+    public static boolean isModelParameter(Parameter parameter) {
+        return modelParameters(parameter.getDeclaringExecutable()).parameters().containsKey(parameter);
     }
 
     static ExecutableParameters modelParameters(Executable executable) {
@@ -1193,6 +1289,10 @@ public final class EntityMetadata {
             return new ApplyResult(
                     List.of(resultType), false, false);
         }
+        if (model != null && !Object.class.equals(resultType) && resultType.isAssignableFrom(type)) {
+            // A Model that is updated by a method it shares with other types, which returns the shared type.
+            return new ApplyResult(List.of(type), false, false);
+        }
         if (Graph.class.isAssignableFrom(resultType)) {
             return graphApplyResult(result);
         }
@@ -1386,7 +1486,7 @@ public final class EntityMetadata {
 
     private static Optional<ParameterType> modelParameterType(Parameter parameter) {
         if (isModelType(parameter.getType())) {
-            return Optional.of(new ParameterType(parameter.getType(), false, false, false));
+            return Optional.of(new ParameterType(parameter.getType(), false, false));
         }
         if (List.class.equals(parameter.getType()) || Collection.class.equals(parameter.getType())) {
             List<Type> collectionArguments = ReflectionUtils.getTypeArguments(parameter.getParameterizedType());
@@ -1401,7 +1501,7 @@ public final class EntityMetadata {
             }
             Class<?> modelType = concreteType(graphArguments.getFirst());
             return isModelType(modelType)
-                    ? Optional.of(new ParameterType(modelType, false, true, true))
+                    ? Optional.of(new ParameterType(modelType, true, true))
                     : Optional.empty();
         }
         boolean entity = Entity.class.isAssignableFrom(parameter.getType());
@@ -1414,9 +1514,15 @@ public final class EntityMetadata {
             return Optional.empty();
         }
         Class<?> entityType = concreteType(arguments.getFirst());
-        return isModelType(entityType)
-                ? Optional.of(new ParameterType(entityType, entity, graph, false))
-                : Optional.empty();
+        if (!isModelType(entityType)) {
+            return Optional.empty();
+        }
+        if (entity) {
+            throw invalid("Parameter %s in %s cannot be an Entity, because %s is a Model. Use %s or Graph<%s> instead."
+                                  .formatted(parameter, parameter.getDeclaringExecutable().toGenericString(),
+                                             entityType.getName(), entityType.getSimpleName(), entityType.getSimpleName()));
+        }
+        return Optional.of(new ParameterType(entityType, true, false));
     }
 
     private static Class<?> concreteType(Type type) {
@@ -1813,14 +1919,14 @@ public final class EntityMetadata {
     }
 
     /**
-     * A model value, {@code Entity<Model>}, {@code Graph<Model>} or ordered graph collection parameter needed by a
+     * A model value, {@code Graph<Model>} or ordered graph collection parameter needed by a
      * handler.
      *
      * @param associationProperty explicit payload/metadata property qualifier, or {@code null} for automatic matching
      * @param associationExcludeMetadata whether the explicit qualifier must ignore message metadata
      */
     public record ModelParameter(
-            Parameter parameter, Class<?> modelType, boolean entityWrapped, boolean graphWrapped,
+            Parameter parameter, Class<?> modelType, boolean graphWrapped,
             boolean collectionWrapped,
             String associationProperty,
             boolean associationExcludeMetadata) {
@@ -2053,14 +2159,14 @@ public final class EntityMetadata {
     }
 
     private record ParameterType(
-            Class<?> modelType, boolean entityWrapped, boolean graphWrapped, boolean collectionWrapped) {
+            Class<?> modelType, boolean graphWrapped, boolean collectionWrapped) {
     }
 
-    private static final class ParentGraphValidation {
-        private static final ParentGraphValidation INSTANCE =
-                new ParentGraphValidation();
+    private static final class TypeValidation {
+        private static final TypeValidation INSTANCE =
+                new TypeValidation();
 
-        private ParentGraphValidation() {
+        private TypeValidation() {
         }
     }
 

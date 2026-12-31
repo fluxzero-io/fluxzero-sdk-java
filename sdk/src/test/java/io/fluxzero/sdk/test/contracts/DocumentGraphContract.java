@@ -69,6 +69,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
+import static io.fluxzero.common.ObjectUtils.unwrapException;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Shared public-API contract, inherited by LocalClient and PostgreSQL/WebSocket suites. */
@@ -76,6 +77,11 @@ import static org.junit.jupiter.api.Assertions.*;
 public abstract class DocumentGraphContract {
     /** Supplies separate application clients sharing one isolated namespace. */
     protected abstract Client[] clients(String namespace);
+
+    /** Allows the historical reader test to run outside the default lookback window. */
+    protected Client[] lateReaderClients(String namespace) {
+        return clients(namespace);
+    }
 
     @Test
     void atomicDocumentReplacementAndConsumeOnce() {
@@ -131,6 +137,36 @@ public abstract class DocumentGraphContract {
                     })));
             assertInstanceOf(ModelCommitConflictException.class, io.fluxzero.common.ObjectUtils.unwrapException(failure));
             assertEquals(1, calls.get());
+        }
+    }
+
+    @Test
+    void losingAPinnedDocumentDuringInterceptionReportsAReadConflict() {
+        try (var h = new Harness()) {
+            write(h.writer, new SetRoot("root", 1));
+            h.set(1);
+            var calls = new AtomicInteger();
+            var message = new Message(new ObserveDuringInterception("root", calls));
+            h.beforeDocument.set(() -> h.set(2));
+
+            var failure = assertThrows(Exception.class,
+                    () -> h.reader.apply(fc -> fc.executeModelCommit(message).join()));
+            assertEquals(1, h.gates.get());
+            assertEquals(1, calls.get(), "An intercepted decision must not run twice");
+            assertEquals(0, h.commits.get());
+            var conflict = assertInstanceOf(ModelCommitConflictException.class, unwrapException(failure));
+            assertNull(conflict.getResult());
+            assertEquals("doc-one", conflict.getReadConflict().modelId());
+            assertEquals(message.getMessageId(), conflict.getReadConflict().commitId());
+        }
+    }
+
+    public record ObserveDuringInterception(String rootId, @JsonIgnore AtomicInteger calls) {
+        @InterceptApply
+        SetRoot intercept(Graph<Root> root) {
+            calls.incrementAndGet();
+            assertEquals(1, root.get().version());
+            return new SetRoot(rootId, graph(false, "one").get().version());
         }
     }
 
@@ -235,47 +271,6 @@ public abstract class DocumentGraphContract {
             assertEquals(2, result.get().version());
             assertEquals(99, h.writer.<Integer>apply(fc -> graph(true, "one").get().version()).intValue());
             assertTrue(result.revisionStateIndex() < h.writer.apply(fc -> graph(true, "one").revisionStateIndex()));
-        }
-    }
-
-    @Test
-    void atomicCallbackIgnoresUncommittedBatchChildrenAndDoesNotReevaluate() {
-        try (var h = new Harness()) {
-            write(h.writer, new SetRoot("parent", 1));
-            h.reader.apply(fc -> graph(true, "one").get());
-            var gate = new CompletableFuture<Void>();
-            var producer = new AtomicReference<CompletableFuture<Void>>();
-            AtomicInteger calls = new AtomicInteger();
-            h.commitGate = gate;
-            try {
-                h.reader.apply(fc -> {
-                    var messages = List.of("producer", "atomic").stream().map(payload ->
-                            new DeserializingMessage(new Message(payload), MessageType.COMMAND, fc.serializer())).toList();
-                    DeserializingMessage.forEachInBatch(messages, message -> {
-                        if (DeserializingMessage.getMessageBatchIndex() == 0) {
-                            producer.set(fc.executeModelCommit(new Message(new SetDocument("one", "parent", "alias", 1))));
-                            assertFalse(producer.get().isDone());
-                        } else {
-                            h.commitGate = null;
-                            Graph<Root> before = Fluxzero.loadCurrentGraph("parent", Root.class).getAndUpdate(g -> {
-                                calls.incrementAndGet();
-                                assertTrue(g.children("children", Document.class).isEmpty());
-                                assertNull(Fluxzero.loadGraph("doc-one").get());
-                                return g.delete();
-                            });
-                            assertEquals(1, before.get().version());
-                            assertFalse(producer.get().isDone());
-                        }
-                    });
-                    return null;
-                });
-            } finally {
-                h.commitGate = null;
-                gate.completeExceptionally(new IllegalStateException("Abort the deliberately uncommitted producer"));
-            }
-            assertThrows(Exception.class, () -> producer.get().join());
-            assertEquals(1, calls.get());
-            assertNull(h.writer.apply(fc -> Fluxzero.loadCurrentGraph("parent", Root.class).get()));
         }
     }
 
@@ -751,7 +746,7 @@ public abstract class DocumentGraphContract {
     @CsvSource({"false,replace", "true,replace", "false,delete", "true,delete",
                 "false,recreate", "true,recreate", "false,move", "true,move"})
     void historicalChangeGraphsUseCurrentDocumentsWithPinnedRelationships(boolean async, String change) {
-        Client[] clients = clients("historical-document-" + UUID.randomUUID());
+        Client[] clients = lateReaderClients("historical-document-" + UUID.randomUUID());
         try (Fluxzero writer = app(clients[0])) {
             write(writer, new SetRoot("root", 1));
             write(writer, new SetRoot("other", 1));
@@ -774,14 +769,16 @@ public abstract class DocumentGraphContract {
             write(writer, new SetDocument("later", "root", "later", 3));
             write(writer, new SetRoot("root", 3));
             CompletableFuture<Graph<Root>> retained = new CompletableFuture<>();
-            Object handler = new Object() {
+            @io.fluxzero.sdk.tracking.Consumer(name = "historical-document-reader", minIndex = 0L)
+            class Reader {
                 @HandleEvent
                 void changed(Graph<Root> graph, Message message) {
                     if (stored.getMetadata().get("$modelCommitId").equals(message.getMetadata().get("$modelCommitId"))) {
                         retained.complete(graph);
                     }
                 }
-            };
+            }
+            Object handler = new Reader();
             var reader = new TestFixture(
                     DefaultFluxzero.builder(),
                     fc -> List.of(), clients[1], !async) {};
@@ -937,19 +934,13 @@ public abstract class DocumentGraphContract {
                     assertEquals(1, root.version());
                     retained.set(document);
                 }
-                @HandleEvent
-                void observeEntity(ObserveEntity event, Graph<Document> document, Entity<Root> root) {
-                    assertEquals(1, root.get().version());
-                    retained.set(document);
-                }
             };
             var reader = new TestFixture(
                     DefaultFluxzero.builder(),
                     fc -> List.of(handler), countHeadRequests(clients[1], headRequests, largestHeadBatch), !async) {};
             for (Object event : List.of(new ObserveDocument("one"), new ObserveDocuments(List.of("one", "two")),
                                         new ObserveDocumentChild(new DocumentChildId("child")),
-                                        new ObserveMixed("one", "root"), new ObservePlain("one", "root"),
-                                        new ObserveEntity("one", "root"))) {
+                                        new ObserveMixed("one", "root"), new ObservePlain("one", "root"))) {
                 retained.set(null);
                 headRequests.set(0);
                 largestHeadBatch.set(0);
@@ -1053,57 +1044,6 @@ public abstract class DocumentGraphContract {
     public record ObserveDocument(String id) {}
     public record ObserveMixed(String id, String rootId) {}
     public record ObservePlain(String id, String rootId) {}
-    public record ObserveEntity(String id, String rootId) {}
-
-    @ParameterizedTest
-    @CsvSource({"canonical,replace", "alias,replace", "canonical,delete", "alias,delete", "alias,move"})
-    void currentRootUsesRealPendingBatchState(String lookup, String change) {
-        try (var h = new Harness()) {
-            h.set(1);
-            var pending = new SetDocument("one", null, change.equals("move") ? "new-alias" : "alias",
-                    change.equals("delete") ? null : 2);
-            String requested = lookup.equals("canonical") ? "one" : change.equals("move") ? "new-alias" : "alias";
-            var completion = new AtomicReference<CompletableFuture<Void>>();
-            var retained = new AtomicReference<Graph<Document>>();
-            var gate = new CompletableFuture<Void>();
-            h.commitGate = gate;
-            try {
-                h.reader.apply(fc -> {
-                    var messages = List.of("producer", "reader").stream().map(payload -> {
-                        var message = new DeserializingMessage(new Message(payload), MessageType.COMMAND, fc.serializer());
-                        message.getSerializedObject().setSegment(17);
-                        return message;
-                    }).toList();
-                    DeserializingMessage.forEachInBatch(messages, message -> {
-                        if (DeserializingMessage.getMessageBatchIndex() == 0) {
-                            completion.set(fc.executeModelCommit(new Message(pending)));
-                            assertFalse(completion.get().isDone());
-                        } else {
-                            // Reset after producer evaluation: only the consumer's unnecessary body reads are forbidden.
-                            h.documentReads.set(0);
-                            Graph<Document> current = Fluxzero.loadCurrentGraph(requested, Document.class);
-                            retained.set(current);
-                            assertEquals(change.equals("delete") ? null : new Document("one", null, pending.alias(), 2),
-                                    current.get());
-                            assertEquals(0, h.documentReads.get(), "Winning pending state must avoid durable body reads");
-                            if (change.equals("move")) {
-                                assertNull(Fluxzero.loadCurrentGraph("alias", Document.class).get());
-                            }
-                            // Foreign application must retain the durable value despite the caller's active batch.
-                            assertEquals(1, h.writer.apply(other -> Fluxzero.loadCurrentGraph("one", Document.class).get().version()).intValue());
-                            h.commitGate = null;
-                            gate.complete(null);
-                        }
-                    });
-                    return null;
-                });
-            } finally { h.commitGate = null; gate.complete(null); }
-            completion.get().orTimeout(5, TimeUnit.SECONDS).join();
-            assertEquals(change.equals("delete") ? null : new Document("one", null, pending.alias(), 2),
-                    h.writer.apply(fc -> Fluxzero.loadCurrentGraph("one", Document.class).get()));
-            assertEquals(change.equals("delete") ? null : new Document("one", null, pending.alias(), 2), retained.get().get());
-        }
-    }
 
     protected final class Harness implements AutoCloseable {
         final AtomicReference<Runnable> afterHead = new AtomicReference<>();

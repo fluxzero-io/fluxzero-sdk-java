@@ -18,10 +18,16 @@ package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.api.modeling.CommitModelsResult;
 
+import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
 
-/** One direct Graph mutation waiting to be resolved against a commit-scoped Model value. */
+/**
+ * One direct Graph mutation waiting to be resolved against a commit-scoped Model value. The parts are the successive
+ * changes from which it was made, or empty if there is one.
+ */
 record GraphMutation(
         String modelId,
         Class<?> modelType,
@@ -29,7 +35,13 @@ record GraphMutation(
         Long readStateIndex,
         boolean initiallyAbsent,
         Object preview,
-        UnaryOperator<Entity<?>> replay) {
+        UnaryOperator<Entity<?>> replay,
+        List<GraphMutation> parts) {
+
+    GraphMutation(String modelId, Class<?> modelType, Long expectedStateIndex, Long readStateIndex,
+                  boolean initiallyAbsent, Object preview, UnaryOperator<Entity<?>> replay) {
+        this(modelId, modelType, expectedStateIndex, readStateIndex, initiallyAbsent, preview, replay, List.of());
+    }
 
     GraphMutation {
         Objects.requireNonNull(modelId, "modelId");
@@ -46,8 +58,39 @@ record GraphMutation(
         }
         return new GraphMutation(
                 modelId, modelType, expectedStateIndex, readStateIndex, initiallyAbsent, addition.preview,
-                current -> addition.replay.apply(replay.apply(current)));
+                current -> addition.replay.apply(replay.apply(current)),
+                Stream.concat(changes(), addition.changes()).toList());
     }
+
+    private Stream<GraphMutation> changes() { return parts.isEmpty() ? Stream.of(this) : parts.stream(); }
+
+    /**
+     * Returns what is left of this change without the parts that were already made, and adds those parts to them. Graphs
+     * that were derived from the same changed Graph have its changes in common.
+     */
+    Stream<GraphMutation> remaining(Set<GraphMutation> made) {
+        List<GraphMutation> remaining = changes().filter(made::add).toList();
+        return remaining.size() == Math.max(1, parts.size()) ? Stream.of(this)
+                : remaining.stream().reduce(GraphMutation::then).stream();
+    }
+
+    /** This change as one that creates the Model, which is refused when the Model exists by then. */
+    GraphMutation creating() {
+        return new GraphMutation(modelId, modelType, expectedStateIndex, readStateIndex, true, preview, current -> {
+            if (current.isPresent()) { throw ModelErrors.ALREADY_EXISTS_EXCEPTION; }
+            return replay.apply(current);
+        });
+    }
+
+    /** This change with a known result, which holds as long as the Model has the value from which it was computed. */
+    GraphMutation withResult(Object before, Object after) {
+        return new GraphMutation(modelId, modelType, expectedStateIndex, readStateIndex, initiallyAbsent, preview,
+                                 current -> !ModelValue.changed(before, current.get())
+                                         ? current.update(ignored -> result(after)) : replay.apply(current));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> T result(Object value) { return (T) value; }
 
     /** Reevaluate the original intent at the retry boundary without losing its absence precondition. */
     GraphMutation forRetry(CommitModelsResult conflict) {

@@ -26,11 +26,9 @@ import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.persisting.eventsourcing.client.LocalEventStoreClient;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -44,7 +42,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -52,14 +49,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ModelReplayReadBatcherTest {
-    @Test
-    void synchronousReadPreservesTheOriginalCompletionFailure() {
-        var client = mock(EventStoreClient.class);
-        var failure = new CompletionException(new IllegalArgumentException("invalid read"));
-        when(client.getModelEvents(any())).thenThrow(failure);
-        var subject = new ModelReplayCursor.ReadBatcher(client, 16);
-        assertSame(failure, assertThrows(CompletionException.class, () -> subject.get(request("failed"))));
-    }
 
     @Test
     void interruptedReaderStopsWaitingWithoutInterruptingSharedReads() throws Exception {
@@ -144,29 +133,6 @@ class ModelReplayReadBatcherTest {
     }
 
     @Test
-    void boundsBatchesWhileDrainingWorkCollectedDuringACall() throws Exception {
-        try (GatedClient gate = new GatedClient()) {
-            var subject = new ModelReplayCursor.ReadBatcher(gate.client, 2);
-            var first = subject.getAsync(request("first"));
-            Call initial = gate.next();
-            var pending = List.of("a", "b", "c", "d").stream()
-                    .map(id -> subject.getAsync(request(id))).toList();
-            initial.complete(11L);
-            first.get(2, SECONDS);
-            Call second = gate.next();
-            assertEquals(List.of("a", "b"), ids(second.request));
-            second.complete(12L);
-            Call third = gate.next();
-            assertEquals(List.of("c", "d"), ids(third.request));
-            third.complete(13L);
-            for (int i = 0; i < pending.size(); i++) {
-                assertEquals(i < 2 ? 12L : 13L, pending.get(i).get(2, SECONDS).getStateIndex());
-            }
-            assertEquals(1, gate.maxActive.get());
-        }
-    }
-
-    @Test
     void keepsIncompatibleCursorsInSeparateCalls() throws Exception {
         try (GatedClient gate = new GatedClient()) {
             var subject = new ModelReplayCursor.ReadBatcher(gate.client, 16);
@@ -192,68 +158,6 @@ class ModelReplayReadBatcherTest {
     }
 
     @Test
-    void cancellationDoesNotInterruptTheCallOrDiscardOtherReaders() throws Exception {
-        try (GatedClient gate = new GatedClient()) {
-            var subject = new ModelReplayCursor.ReadBatcher(gate.client, 16);
-            var first = subject.getAsync(request("first"));
-            Call initial = gate.next();
-            var cancelled = subject.getAsync(request("cancelled"));
-            var surviving = subject.getAsync(request("surviving"));
-            assertTrue(first.cancel(true));
-            assertTrue(cancelled.cancel(true));
-            assertFalse(initial.response.isDone());
-            initial.complete(11L);
-            Call next = gate.next();
-            assertEquals(List.of("surviving"), ids(next.request));
-            next.complete(12L);
-            assertEquals(12L, surviving.get(2, SECONDS).getStateIndex());
-            assertTrue(first.isCancelled());
-            assertTrue(cancelled.isCancelled());
-            assertEquals(1, gate.maxActive.get());
-        }
-    }
-
-    @Test
-    void propagatesFailuresToTheAffectedReadersAndContinuesDraining() throws Exception {
-        try (GatedClient gate = new GatedClient()) {
-            var subject = new ModelReplayCursor.ReadBatcher(gate.client, 16);
-            var first = subject.getAsync(request("first"));
-            Call initial = gate.next();
-            var a = subject.getAsync(request("a"));
-            var b = subject.getAsync(request("b"));
-            var failure = new IllegalStateException("read failed");
-            initial.response.completeExceptionally(failure);
-            assertSame(failure, assertThrows(ExecutionException.class, () -> first.get(2, SECONDS)).getCause());
-            Call grouped = gate.next();
-            assertEquals(List.of("a", "b"), ids(grouped.request));
-            var later = subject.getAsync(request("later"));
-            grouped.response.completeExceptionally(failure);
-            assertSame(failure, assertThrows(ExecutionException.class, () -> a.get(2, SECONDS)).getCause());
-            assertSame(failure, assertThrows(ExecutionException.class, () -> b.get(2, SECONDS)).getCause());
-            Call next = gate.next();
-            assertEquals(List.of("later"), ids(next.request));
-            next.complete(13L);
-            assertEquals(13L, later.get(2, SECONDS).getStateIndex());
-        }
-    }
-
-    @Test
-    void startsALoneReadAndDrainsWorkEnqueuedByItsCompletion() throws Exception {
-        try (GatedClient gate = new GatedClient()) {
-            var subject = new ModelReplayCursor.ReadBatcher(gate.client, 16);
-            var first = subject.getAsync(request("first"));
-            Call initial = gate.next();
-            var chained = first.thenCompose(ignored -> subject.getAsync(request("next")));
-            initial.complete(11L);
-            Call next = gate.next();
-            assertEquals(List.of("next"), ids(next.request));
-            next.complete(12L);
-            assertEquals(12L, chained.get(2, SECONDS).getStateIndex());
-            assertEquals(1, gate.maxActive.get());
-        }
-    }
-
-    @Test
     void keepsHistoricalAndEmptyReadsOnTheCallingThread() {
         EventStoreClient client = mock(EventStoreClient.class);
         AtomicReference<Thread> invocationThread = new AtomicReference<>();
@@ -270,24 +174,6 @@ class ModelReplayReadBatcherTest {
             assertSame(Thread.currentThread(), invocationThread.get());
             verify(client).getModelEvents(request);
         }
-    }
-
-    @Test
-    void executesLargeNativeRequestsDirectly() {
-        EventStoreClient client = mock(EventStoreClient.class);
-        when(client.getModelEvents(any())).thenAnswer(
-                invocation -> response(invocation.getArgument(0)));
-        ModelReplayCursor.ReadBatcher subject =
-                new ModelReplayCursor.ReadBatcher(client, 4_096);
-        List<ModelEventStreamRequest> streams = new ArrayList<>(1_024);
-        for (int index = 0; index < 1_024; index++) {
-            streams.add(new ModelEventStreamRequest("model-" + index, -1L, 16));
-        }
-        GetModelEvents request = new GetModelEvents(
-                streams, ModelReadBoundary.current(), 1_024L);
-
-        assertEquals(1_024, subject.get(request).getStreams().size());
-        verify(client).getModelEvents(request);
     }
 
     private static List<String> ids(GetModelEvents request) {

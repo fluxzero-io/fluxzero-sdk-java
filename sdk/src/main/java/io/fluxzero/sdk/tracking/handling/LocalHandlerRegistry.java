@@ -32,6 +32,7 @@ import io.fluxzero.common.handling.HandlerMethodPlanner;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.ClientUtils;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
+import io.fluxzero.sdk.modeling.CommitAttempt;
 import io.fluxzero.sdk.publishing.DispatchInterceptor;
 import io.fluxzero.sdk.publishing.internal.AutomaticMetrics;
 import io.fluxzero.sdk.scheduling.Schedule;
@@ -621,6 +622,7 @@ public class LocalHandlerRegistry implements HandlerRegistry {
                     }
                 } catch (Throwable e) {
                     if (passive) {
+                        CommitAttempt.stopIfRepeated(e);
                         log.error("Passive handler {} failed to handle a {}", invoker, m.getPayloadClass(),
                                   e);
                     } else {

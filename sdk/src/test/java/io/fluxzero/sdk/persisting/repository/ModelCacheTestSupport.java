@@ -36,6 +36,20 @@ public final class ModelCacheTestSupport {
         }
     }
 
+    /** The tracker has examined every change that was stored before this call, so that it can vouch for cached values. */
+    public static void awaitCacheTrackedToHead(Fluxzero app) {
+        awaitCacheTracking(app);
+        ModelCacheTracker tracker = ((DefaultModelRepository) app.modelRepository()).modelCacheTracker;
+        long head = app.client().getEventStoreClient().trackModelUpdates(new TrackModelUpdates(-1L, 1, 0L)).join()
+                .getCurrentStateIndex();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        for (Long observed = tracker.observedBoundary(); observed == null || observed < head;
+             observed = tracker.observedBoundary()) {
+            if (System.nanoTime() > deadline) { throw new AssertionError("Tracker did not process state " + head); }
+            Thread.onSpinWait();
+        }
+    }
+
     /** Callers own this cache and issue clears sequentially, so no older clear notification is outstanding. */
     public static void clearCacheAndAwait(Fluxzero app) {
         CompletableFuture<Void> completed = new CompletableFuture<>();

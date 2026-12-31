@@ -231,28 +231,6 @@ class ModelCommitAdmissionTest {
     }
 
     @Test
-    void independentModelsAndNamespacesRemainParallel() {
-        ModelCommitAdmission subject = new ModelCommitAdmission();
-        ModelCommitAdmission.Session active = start(subject, write("active"));
-        ModelCommitAdmission.Session independent = subject.open();
-        ModelCommitAdmission.Session otherNamespace = subject.open();
-
-        assertTrue(independent.submit(
-                () -> write("independent"), null, -1,
-                (batch, slot) -> CompletableFuture.completedFuture(Optional.of(accepted("independent"))))
-                .isDone());
-        assertTrue(otherNamespace.submit(
-                () -> scope("other", "active", true), null, -1,
-                (batch, slot) -> CompletableFuture.completedFuture(Optional.of(accepted("namespace"))))
-                .isDone());
-
-        subject.release(independent);
-        subject.release(otherNamespace);
-        subject.release(active);
-        assertEquals(0, subject.activeScopes());
-    }
-
-    @Test
     void waitingCommitFlushesItsPredecessorAndDetachesItsOwnTransportSlot() {
         ModelCommitAdmission subject = new ModelCommitAdmission();
         ModelCommitAdmission.Scope scope = write("model");

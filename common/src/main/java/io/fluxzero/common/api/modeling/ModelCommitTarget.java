@@ -134,4 +134,19 @@ public class ModelCommitTarget {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     @JsonSetter(nulls = Nulls.SET)
     List<String> aliases;
+
+    /**
+     * State after this transition, stored with the event membership when reconstruction could not derive it from the
+     * event and the previous state of this model alone. Older stores ignore it.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    ModelOutcome outcome;
+
+    /**
+     * Whether this target adds a revision to its Model. Otherwise it only relates a published event to the Model, which
+     * keeps its current state and position, or remains absent.
+     */
+    public boolean changesModel() {
+        return storeEvent || updateState;
+    }
 }

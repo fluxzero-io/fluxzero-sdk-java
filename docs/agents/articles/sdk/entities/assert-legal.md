@@ -27,6 +27,9 @@ For Models, injected state and actual Graph navigation participate in the evalua
 for assertion invariants; `ACCEPT` retains apply dependencies only. Empty child scopes count, whereas arbitrary
 search/query results are not automatically protected. Read Model and Graph conflicts for the precise boundaries.
 
+A Model can be an interface with several records. An update runs the rules and `@Apply` methods of the stored record,
+whether the interface or the record declares them. It is enough to register the interface.
+
 ## Order
 
 A rule with a higher `priority` runs first. With the same priority, rules with `cascade = true` run first, then the
@@ -47,16 +50,25 @@ check is stricter than sending in one respect: it also runs the matching `cascad
 reads, and of parents that an apply exempts with `ancestorValidation = DISABLED`.
 
 `graph.assertLegal(command)` checks the command for the Model of that Graph, as `graph.assertAndApply(command)` would
-execute it: on the current state, also if the Graph shows an older one. Changes made in the Graph itself count, so
-`graph.apply(first).assertLegal(second)` checks `second` after `first`.
+execute it: on the current state, also if the Graph shows an older one. Staged changes count, so
+`graph.stageChanges().apply(first).assertLegal(second)` checks `second` after `first`. The matching rules of that Model
+and the matching `cascade` rules of its parents always run, also if the command itself has no rule, `@Apply` or ID for it.
 
 Some refusals still come only from the commit: a Model that an apply returns in a list or as a dynamically typed value
-without reading it is not looked up, so an existing one gives a conflict later. A check inside a rule or interceptor
-also leaves parent constraints, deadlines and the rules of Models that a deletion would delete along with it unchecked.
+without reading it is not looked up, so an existing one gives a conflict later. An alias that already belongs to
+another Model, and a parent that is below the Model itself, are also only refused by the commit. A check inside a rule or
+interceptor also leaves parent constraints, deadlines and the rules of Models that a deletion would delete along with it
+unchecked.
 
 Do not call it inside a Model `@Apply`; use an `@AssertLegal` rule. In an `@Apply` it checks only the live update: while
-a Model is rebuilt from its events, `Fluxzero.assertLegal` checks nothing and `Fluxzero.assertAndApply` commits nothing.
+a Model is rebuilt from its events, `Fluxzero.assertLegal` checks nothing and `Fluxzero.assertAndApply` applies nothing.
 Catching the refusal there to choose the new state gives a different state after a rebuild.
+
+`Fluxzero.assertAndApply` inside a live Model `@Apply` joins the active commit. The update runs after that apply returns,
+stores its own event, and commits or is refused together with the outer update; inside `Fluxzero.assertLegal` it is only
+checked. The apply cannot read its result or catch its refusal. Prefer returning several updates from `@InterceptApply`.
+An update that an `@AssertLegal` or `@InterceptApply` method starts this way is a separate commit, which stays when the
+outer update is refused.
 
 ## A separately addressed Model invariant
 
@@ -119,7 +131,7 @@ can have changed them.
 | --- | --- |
 | Injected `T` / `Graph<T>` | Attempt snapshot; injected values and inspected relationships are dependencies |
 | Synchronous `loadGraph`, `loadCurrentGraph`, `graph.current()` on its repository/namespace | Same attempt snapshot and staged state; inspected values/relationships join its readset, including empty collections |
-| Arbitrary `loadModel` in a helper | Authoritative load and applicable handler/cache boundary; does not itself register a new dependency: inject the Model or read its Graph |
+| Synchronous `loadModel` / `loadModels` in a helper on the same repository/namespace | Same attempt snapshot and staged state as a Graph read; the value and inspected relationships are dependencies |
 | Search / `loadCurrentModelState` | Search/document read contract, not a commit dependency or an event-bound Graph |
 | Historical `previous()` / `at...` | Historical view, not a current invariant dependency |
 

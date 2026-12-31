@@ -128,14 +128,16 @@ public interface Graph<T> {
      * @return {@code true} while a Model is rebuilt from its stored events on this thread
      */
     static boolean isLoading() {
-        return ModelApplyPublicationGuard.loading();
+        return ImmutableRoot.isReplayingModel();
     }
 
     /**
      * Returns the current model value, or {@code null} for a missing or deleted model. An unknown metadata node fails
      * explicitly instead of masquerading as absent; inspect {@link #knownType()} before accessing its value.
+     * <p>
+     * As with {@link Entity#get()}, the possible {@code null} is not declared as an annotation, so Kotlin callers that
+     * know that the Model exists can use the value directly.
      */
-    @Nullable
     T get();
 
     /** Returns whether this graph currently contains a model value. */
@@ -206,6 +208,8 @@ public interface Graph<T> {
      * Historical relationships and proven absence remain pinned. Each value is retained after its first read;
      * different nodes do not form an atomic current snapshot. The choice follows parents, children and previous
      * views. Event-sourced replay errors remain errors; mutations, assertions and replay always stay strict.
+     * With true, {@link #previous()} of a Model of which the previous revision was not kept does not fail: it returns the
+     * predecessor that is still in memory, or null.
      * An older Runtime may still reject a historical read when it cannot return the required head metadata,
      * regardless of this policy. Upgrading the SDK first does not require changing this view setting.
      *
@@ -309,8 +313,8 @@ public interface Graph<T> {
      * <p>
      * A Graph that an event or notification handler receives or loads is bound to the state its message produced
      * and returns that index from the start; asking for it resolves that boundary when no read has done so yet.
-     * Outside such a handler, a Graph that was loaded lazily by ID and type pins its boundary on its first read
-     * and returns {@code -1} until then.
+     * Outside such a handler, a Graph that was loaded with {@code Fluxzero.loadGraph(...)} by ID and type pins its
+     * boundary on its first read and returns {@code -1} until then.
      */
     long stateIndex();
 
@@ -744,31 +748,95 @@ public interface Graph<T> {
     }
 
     /**
-     * Applies the update to this graph's current model and returns the resulting graph.
-     * To compose domain updates in {@code @InterceptApply}, return the update payload itself.
+     * Collects the changes that are made through the returned graph, instead of storing each of them right away, until
+     * {@link #commit()} stores all of them at once:
+     * <pre>{@code
+     * Graph<Order> order = Fluxzero.loadModel(orderId, Order.class).stageChanges();
+     * order.apply(new ConfirmOrder(orderId));
+     * order.children(OrderLine.class).forEach(line -> line.update(OrderLine::reserve));
+     * order.commit();
+     * }</pre>
+     * All graphs that are reached from the returned graph, such as its children, share the same changes: each of them
+     * shows the changes made so far, and each can commit them. A graph that is loaded separately does not. Changes that
+     * are never committed are lost, also when they are made in a handler.
+     * <p>
+     * Every change is first tried in memory. If it is refused, the changes before it are kept. Updates passed to
+     * {@link #assertAndApply(Object)} and {@link #assertLegal(Object)} are checked against the changes before them.
+     * {@code commit()} evaluates all changes again in the same order, and once more if a model that they read was
+     * changed in the meantime, so functions passed to {@link #update(UnaryOperator)} may not have side effects. Rules
+     * on the final result, such as {@link AssertLegal#afterHandler()} rules and constraints on parents, are checked by
+     * the commit only, which also deletes the children that are to be deleted together with their parent.
+     * <p>
+     * After {@code commit()}, continue with the graph that it returns. That one stores its changes directly again.
+     *
+     * @throws IllegalStateException when called while a model is being changed, checked or rebuilt, for example in an
+     * {@code @Apply} or {@code @InterceptApply} method, or on a graph that shows an earlier state
+     * @throws UnsupportedOperationException if this graph is not that of a stored {@link Model} of this application
+     */
+    default Graph<T> stageChanges() {
+        throw new UnsupportedOperationException("Only the changes of a stored Model can be staged");
+    }
+
+    /**
+     * Applies the update to this graph's {@link Model}, stores the result and returns the resulting graph, like
+     * {@link #assertAndApply(Object)} but without checking anything that could refuse the update: no
+     * {@link AssertLegal} rules and no constraints of the payload. Use {@link #stageChanges()} to store several changes
+     * at once.
+     * <p>
+     * A payload becomes a message of its own. A {@link io.fluxzero.sdk.common.Message} is stored once, so that handling
+     * it again repeats nothing; applying the same one to a second model is refused with an
+     * {@link IllegalStateException}. That does not hold after {@link #stageChanges()}: each {@link #commit()} of a new
+     * set of changes stores them.
+     * <p>
+     * Inside {@code @InterceptApply} and {@link AssertLegal} methods, and in a handler that such a method calls on its own
+     * thread, this only computes what a commit would store. The {@code @InterceptApply} methods of the update do not run
+     * then. To compose domain updates in
+     * {@code @InterceptApply}, return the update payload itself. Outside these methods, {@link #stageChanges()} gives the
+     * result of all of it without storing it.
+     * <p>
+     * On the graph of an earlier state, such as {@link #previous()}, and on a graph that is not that of a stored model,
+     * this only computes the new value of that model or aggregate.
+     * <p>
+     * Do not use this inside an {@code @Apply} method: the update or earlier changes can have
+     * no effect there. Compute the new value there with ordinary methods of your model instead.
      */
     Graph<T> apply(Object update);
 
     /** Applies one update with explicit metadata. */
-    Graph<T> apply(Object update, Metadata metadata);
+    default Graph<T> apply(Object update, Metadata metadata) {
+        return apply((Object) Graphs.message(update, metadata));
+    }
 
     /** Applies a deserializing message. */
-    Graph<T> apply(DeserializingMessage update);
+    default Graph<T> apply(DeserializingMessage update) { return apply((Object) update); }
 
     /** Applies a complete message. */
-    Graph<T> apply(Message update);
+    default Graph<T> apply(Message update) { return apply((Object) update); }
 
-    /** Applies the supplied updates in order. */
-    Graph<T> apply(Object... updates);
+    /** Applies the supplied updates in order. Each of them is stored separately. */
+    default Graph<T> apply(Object... updates) { return apply(List.of(updates)); }
 
-    /** Applies the supplied updates in order. */
-    Graph<T> apply(Collection<?> updates);
+    /** Applies the supplied updates in order. Each of them is stored separately. */
+    default Graph<T> apply(Collection<?> updates) {
+        Graph<T> result = this;
+        for (Object update : List.copyOf(updates)) { result = result.apply(update); }
+        return result;
+    }
 
     /**
-     * Updates the current value directly. When returned by an apply interceptor, the staged update joins that
+     * Updates the current value directly and stores the result, in the same situations as {@link #apply(Object)}.
+     * <p>
+     * Inside an {@code @InterceptApply} method the update is only staged. When returned by an apply interceptor, the staged update joins that
      * interceptor's atomic model commit and is replayed against fresh state after an accepted conflict. The operator
-     * must therefore be deterministic and free of external side effects. Return a domain update payload from the
-     * interceptor when its apply handler should govern event publication.
+     * must therefore be deterministic and free of external side effects. It can read other models and check updates, but
+     * storing another change inside it is refused with an {@link IllegalStateException}. Return several updates from an
+     * {@code @InterceptApply} method, or use {@link #stageChanges()}, for changes that belong together.
+     * The operator receives the current value, which can be newer than the one that this graph shows, and can run more
+     * than once. With {@link io.fluxzero.common.api.modeling.ModelConflictPolicy#FAIL}, and if this graph shows no value
+     * while the model exists by now, the update is refused with a {@link ModelCommitConflictException} instead.
+     * Load any other Model that it needs inside the operator: a value that was
+     * loaded before can be outdated, and a concurrent change of that Model is then not noticed.
+     * Return a domain update payload from the interceptor when its apply handler should govern event publication.
      */
     Graph<T> update(UnaryOperator<T> update);
 
@@ -828,14 +896,19 @@ public interface Graph<T> {
     }
 
     /**
-     * Marks this model as deleted and returns the staged resulting graph. Return it from model handling so it joins the
-     * surrounding commit, or call {@link #commit()} for an explicit graph operation.
+     * Deletes this model and stores that, in the same situations as {@link #apply(Object)}. Inside an
+     * {@code @InterceptApply} method the deletion is only staged: return the resulting graph from that method so that
+     * it joins the surrounding commit.
      */
     default Graph<T> delete() {
         return update(ignored -> null);
     }
 
-    /** Explicitly commits staged changes. Normal handler processing commits automatically. */
+    /**
+     * Stores the changes that were collected since {@link #stageChanges()} at once, or none of them if they are refused,
+     * and returns a graph of the stored state. The changes are committed once: another call has the same outcome.
+     * Without staged changes there is nothing left to store, as each change was stored when it was made.
+     */
     Graph<T> commit();
 
     /**
@@ -867,10 +940,14 @@ public interface Graph<T> {
      * <p>
      * For an independent {@link Model} this throws the error that {@link #assertAndApply(Object)} on this graph would
      * throw, except from rules marked with {@link AssertLegal#afterHandler()}; see {@link Fluxzero#assertLegal(Object)}
-     * for what a check covers. The graph selects the Model, also if the update carries another ID. Like
-     * {@code assertAndApply}, the check uses the current state, not an older state that this graph shows. Unlike
-     * {@code assertAndApply}, it includes changes made in this graph with {@link #apply(Object)},
-     * {@link #update(UnaryOperator)} or {@link #delete()}: those values replace the stored ones.
+     * for what a check covers. The graph selects the Model, also if the update carries another ID, as described for
+     * {@code assertAndApply}. Like {@code assertAndApply}, the check uses the current state, not an older state that
+     * this graph shows. Unlike {@code assertAndApply}, it includes changes of this graph that are not stored, such as
+     * those made after {@link #stageChanges()}: those values replace the stored ones. As with
+     * {@code Fluxzero.assertLegal}, an {@link Alias} that belongs to another Model is only refused by the commit. So is
+     * an update that does not change this graph's Model at all: its rules can be checked, but it cannot be applied.
+     * The matching rules of this graph's Model always run, and so do the matching {@link AssertLegal#cascade()} rules of
+     * its parents, also if nothing in the update refers to that Model.
      * <p>
      * A graph of a namespace that the current application does not commit to, and a graph of any other type, checks the
      * update against its own value only. Rules with a Model parameter do not run in that case.
@@ -885,14 +962,21 @@ public interface Graph<T> {
      * Assertions on the update payload run, including assertions that read other Models; their reads participate
      * in the configured conflict policy.
      * Returns after the selected model commit is durable; payload IDs do not replace this graph's explicit
-     * identity. Interceptor payload transformations retain that identity, while returning an explicit
-     * {@link io.fluxzero.sdk.common.Message} starts a separately routed update. Aggregate-backed graphs retain their
+     * identity. A parameter of this graph's type without an {@link io.fluxzero.sdk.tracking.handling.Association} always
+     * receives this graph's model. A parameter with an association receives the model that it selects, unless the
+     * only model that the update changes is selected by that association. An update that selects only other models of
+     * this type to change is refused with an {@link IllegalArgumentException}.
+     * An update that an interceptor returns keeps this graph's identity, unless it names another model of this
+     * type than the intercepted update does, or changes models of other types only. Such an update, or an
+     * explicit {@link io.fluxzero.sdk.common.Message}, selects its own models. Aggregate-backed graphs retain their
      * surrounding aggregate lifecycle.
      */
     Graph<T> assertAndApply(Object update);
 
     /** Verifies and applies the supplied update with explicit metadata. */
-    Graph<T> assertAndApply(Object update, Metadata metadata);
+    default Graph<T> assertAndApply(Object update, Metadata metadata) {
+        return assertAndApply((Object) Graphs.message(update, metadata));
+    }
 
     /** Verifies and applies the supplied updates in order. */
     default Graph<T> assertAndApply(Object... updates) {

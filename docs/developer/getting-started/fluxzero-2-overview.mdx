@@ -394,7 +394,7 @@ Existing commands can also be composed into one operation with `@InterceptApply`
 
 Changing several Models together is only half the story. A business decision can also depend on Models it does not change. For example, adding a Task may be allowed only while its Project has fewer than five Tasks.
 
-To inspect that relationship, we use a **Graph**. If you know `Entity<T>` from earlier Fluxzero versions, `Graph<T>` plays a similar role: it gives you the state plus operations for navigating and changing it. But a Graph can follow relationships between independently stored Models. `Graph<Project>` gives you the Project through `get()` and access to its Tasks through `childModels(Task.class)`. Related state is loaded when you use it.
+To inspect that relationship, we use a **Graph**. If you know `Entity<T>` from earlier Fluxzero versions, `Graph<T>` takes its place for Models: it gives you the state plus operations for navigating and changing it. But a Graph can follow relationships between independently stored Models. `Graph<Project>` gives you the Project through `get()` and access to its Tasks through `childModels(Task.class)`. Related state is loaded when you use it.
 
 Here the assertion counts the Project's Tasks. It rejects the command if there are already five; otherwise the apply creates the new Task.
 

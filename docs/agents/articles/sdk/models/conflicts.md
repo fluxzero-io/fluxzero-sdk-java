@@ -27,7 +27,8 @@ The default conflict budget is three retries after the initial attempt. Override
 A changed Product or parent collection therefore reevaluates a new child's creation. This does not make a factory an
 upsert: the normal apply-compatibility check still rejects an occupied target after retry. An intentionally nullable
 existing-Model apply is a separate upsert choice. A staged Graph update that started from absence also cannot overwrite
-a concurrent creation. Explicit ACCEPT still fails a first-creation conflict instead of rebasing it into an overwrite.
+a concurrent creation. Explicit ACCEPT rebases a creation too when something else changed. It fails only if the same
+Model was created concurrently, because rebasing would then overwrite it.
 ACCEPT validates apply dependencies and writes, excluding
 assertion-/interceptor-only reads; RETRY and FAIL validate the full evaluation readset. Conflict-free eligible Runtime
 commits use the same cached-head/atomic-boundary optimization regardless of policy.
@@ -37,20 +38,22 @@ document materialization. If a newer document has already replaced the requested
 to a consistent boundary before rerunning the action. This does not move an already evaluated or historical snapshot,
 and it does not retry a business assertion that rejects the newly loaded state.
 
-With ASYNC consumer handling, automatic Model commits that start after the handler also coordinate overlapping
-readsets within the tracking batch. Evaluation stays parallel; a ready commit first waits for earlier evaluations to
-discover their readsets, then waits only for overlapping predecessors in the same namespace and reevaluates before
-committing. Disjoint scopes can commit concurrently. A Model command that read pending state waits for its producer
-to finish, then reevaluates even if that producer failed. Its own assertions determine its result; it does not inherit
-another command's rejection. A validation failure against pending state is provisional too: partial changes are never
-staged, and evaluation resumes after the discovered predecessors settle. This dependency coordination does not consume
-or increase the configured conflict retry budget. External writers and newly discovered readsets still require atomic
-conflict validation. Ordinary handlers that return results based on pending state retain their producer-success barrier;
-they cannot publish a successful result from state that was rejected.
+With ASYNC consumer handling, commands with different routing keys are evaluated in parallel. Commands with the same
+routing key are evaluated one after another, with the same result as if each had been stored before the next one was
+handled. A commit waits only for commits that were evaluated earlier in the batch and changed what it read or changed,
+or read what it changes; all others are stored concurrently. A Model command that read pending state waits for its
+producer to finish, then reevaluates even if that producer failed. Its own assertions determine its result; it does not
+inherit another command's rejection. A validation failure against pending state is provisional too: partial changes are
+never staged, and evaluation resumes after the predecessors settle. This coordination does not consume or increase the
+configured conflict retry budget. Commits by other consumers and applications still require atomic conflict validation.
+An ordinary handler only sees stored state: when it loads a Model or Graph that an earlier message of the batch
+changes, it waits until that change is stored or refused. It does not fail with a refused command. A local handler of
+an event sees the change that the event describes, and never waits for later messages of the batch.
 
 One terminal preparation failure is not a retryable storage rejection: deletion/cascade planning may lose a pinned
 DOCUMENT version to a concurrent replacement or deletion. It raises `ModelCommitConflictException` without submitting
-or reevaluating the mutation, even with RETRY or provisional predecessors. Inspect `getReadConflict()` for the commit
+or reevaluating the mutation, even with RETRY. Only if an earlier command of the same batch changed that document is
+the mutation evaluated again, after that command. Inspect `getReadConflict()` for the commit
 ID, unavailable canonical Model ID and pinned read index. `getResult()` is null for this local failure; for ordinary
 storage conflicts it remains populated and `getReadConflict()` is null. Do not automatically resubmit a stale deletion.
 JDBC needs an updated Runtime returning typed historical-read evidence. With an older Runtime, this early rejection
@@ -118,6 +121,10 @@ and `FLUXZERO_MODEL_CONFLICT_POLICY`; the compact aliases remain supported. The 
 concurrency but never replaces read-dependency validation.
 
 ## Graph reads during reconstruction
+
+A Model that was changed on the basis of another Model is rebuilt from the value that was stored with the event, without
+running that `@Apply` again. The rest of this section applies to events without such a value: those stored before, or by
+a Runtime that does not support it.
 
 During event-sourced reconstruction, synchronous Graph reads made by `@Apply` use that step's input context,
 just like injected Models/Graphs. Earlier substeps in the same commit and payload-to-Model phase updates remain

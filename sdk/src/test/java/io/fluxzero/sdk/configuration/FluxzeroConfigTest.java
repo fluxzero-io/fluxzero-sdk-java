@@ -32,6 +32,8 @@ import io.fluxzero.sdk.publishing.dataprotection.MissingProtectedDataPolicy;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import io.fluxzero.sdk.tracking.ConsumerHandlingMode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.ParameterizedTest;
 
 import java.util.Map;
 
@@ -114,6 +116,17 @@ public class FluxzeroConfigTest {
                      builder.configuredModelConflictPolicy());
         assertEquals(7,
                      builder.configuredMaxModelConflictRetries());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"fluxzero.model.conflictPolicy, sometimes",
+            "fluxzero.model.maxConflictRetries, -1", "fluxzero.model.maxConflictRetries, some"})
+    void anInvalidModelSettingIsRefusedByName(String property, String value) {
+        DefaultFluxzero.Builder builder = DefaultFluxzero.builder();
+        builder.replacePropertySource(ignored -> new SimplePropertySource(Map.of(property, value)));
+        IllegalArgumentException error = assertThrows(
+                IllegalArgumentException.class, () -> builder.build(LocalClient.newInstance()));
+        assertTrue(error.getMessage().contains(property), error.getMessage());
     }
 
     @Test

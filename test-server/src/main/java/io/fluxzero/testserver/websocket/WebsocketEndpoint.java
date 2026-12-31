@@ -517,6 +517,11 @@ public abstract class WebsocketEndpoint {
         return batch.getRequests().stream().map(r -> () -> handleMessage(session, r, requestReceivedTimestamp));
     }
 
+    /** Adapts a result to the capabilities of the session that receives it. */
+    protected RequestResult prepareResult(ServerWebsocketSession session, RequestResult result) {
+        return result;
+    }
+
     protected void sendResultBatch(ServerWebsocketSession session, List<RequestResult> results) {
         sendResultBatchAsync(session, results).join();
     }
@@ -533,7 +538,8 @@ public abstract class WebsocketEndpoint {
     private CompletableFuture<Void> sendResultBatchChunkAsync(ServerWebsocketSession session,
                                                               List<RequestResult> results) {
         try {
-            var result = results.size() == 1 ? results.getFirst() : new ResultBatch(results);
+            List<RequestResult> prepared = results.stream().map(r -> prepareResult(session, r)).toList();
+            var result = prepared.size() == 1 ? prepared.getFirst() : new ResultBatch(prepared);
             if (session.isOpen()) {
                 try {
                     byte[] bytes = getCompressionAlgorithm(session).compress(transportCodec(session).encode(result));

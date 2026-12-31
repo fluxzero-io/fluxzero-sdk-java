@@ -2,7 +2,9 @@
 
 ## Core rules
 
-1. Implement model state as immutable data classes and value objects.
+1. Implement model state as immutable data classes and value objects. An `@Apply` returns a new value.
+   A Model is refused at startup if it has a `@Member var` in a class that is not a data class, or in a data
+   class that also has properties in its body, other than `by lazy`: those would not be copied.
 2. Put action-specific `@AssertLegal`, `@InterceptApply` and `@Apply` methods on the command/update payload by default.
 3. Keep `@Apply` pure and deterministic. It is reused during event sourcing.
 4. Do not load, search, publish or perform I/O from `@Apply`.

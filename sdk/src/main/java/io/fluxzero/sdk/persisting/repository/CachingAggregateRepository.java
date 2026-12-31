@@ -24,6 +24,7 @@ import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.configuration.FluxzeroBuilder;
 import io.fluxzero.sdk.configuration.client.Client;
+import io.fluxzero.sdk.modeling.AnnotatedEntityHolder;
 import io.fluxzero.sdk.modeling.Entity;
 import io.fluxzero.sdk.modeling.ImmutableRoot;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
@@ -207,6 +208,8 @@ public class CachingAggregateRepository extends AbstractNamespaced<AggregateRepo
         try {
             handleBatch(serializer.deserializeMessages(messages.stream(), EVENT)).forEach(this::handleEvent);
         } finally {
+            // This thread handles all events, so it would keep the members of every version of an aggregate.
+            AnnotatedEntityHolder.clearLoadingEntityCache();
             messages.stream().reduce((a, b) -> b).map(SerializedMessage::getIndex).ifPresent(index -> {
                 lastEventIndex = index;
                 synchronized (cache) {

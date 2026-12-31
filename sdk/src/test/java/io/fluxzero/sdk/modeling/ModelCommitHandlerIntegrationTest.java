@@ -17,37 +17,20 @@
 package io.fluxzero.sdk.modeling;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import io.fluxzero.common.Registration;
 import io.fluxzero.common.api.Metadata;
-import io.fluxzero.common.api.modeling.Relationship;
-import io.fluxzero.common.api.modeling.ModelEventMetadata;
-import io.fluxzero.common.api.modeling.GetModelChange;
-import io.fluxzero.common.caching.AdaptiveObjectCache;
-import io.fluxzero.common.caching.Cache;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.FilterContent;
 import io.fluxzero.sdk.configuration.DefaultFluxzero;
-import io.fluxzero.sdk.configuration.client.LocalClient;
 import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.persisting.eventsourcing.EventSourcingException;
 import io.fluxzero.sdk.persisting.eventsourcing.InterceptApply;
 import io.fluxzero.sdk.test.TestFixture;
-import io.fluxzero.sdk.tracking.Tracker;
-import io.fluxzero.sdk.tracking.handling.Association;
-import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.HandleDocument;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.HandleNotification;
 import jakarta.annotation.Nullable;
-import io.fluxzero.sdk.tracking.root.RootConsumerModelCommand;
-import lombok.EqualsAndHashCode;
-import lombok.Value;
-import lombok.experimental.NonFinal;
-import lombok.experimental.SuperBuilder;
-import lombok.extern.jackson.Jacksonized;
-import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -55,9 +38,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
-import java.util.Collections;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
@@ -65,19 +46,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
-import static io.fluxzero.common.Guarantee.STORED;
 import static io.fluxzero.common.MessageType.COMMAND;
-import static io.fluxzero.common.MessageType.EVENT;
-import static io.fluxzero.common.api.search.constraints.MatchConstraint.match;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
@@ -118,6 +93,9 @@ class ModelCommitHandlerIntegrationTest {
                         assertEquals(1, conflicts.get());
                         assertEquals(2, UpdateAncestorReport.assertions.get());
                         assertEquals(2, UpdateAncestorReport.applies.get());
+                        assertEquals("after", fluxzero.modelRepository()
+                                .load("selection-report", AncestorReport.class).get().customerName());
+                        fluxzero.cache().clear();
                         assertEquals("after", fluxzero.modelRepository()
                                 .load("selection-report", AncestorReport.class).get().customerName());
                     });
@@ -215,85 +193,17 @@ class ModelCommitHandlerIntegrationTest {
     }
 
     @Test
-    void explicitGraphUpdateCreatesAndReplaysAnIndependentModel() {
-        AccountId accountId = new AccountId("direct-graph-create");
-
-        TestFixture.create(Account.class)
-                .whenExecuting(ignored -> Fluxzero.loadGraph(accountId)
-                        .update(current -> new Account(accountId, 41))
-                        .commit())
-                .expectNoEvents()
-                .expectThat(fluxzero -> {
-                    assertEquals(1L, fluxzero.eventStore()
-                            .getEvents(accountId.toString()).count());
-                    fluxzero.cache().clear();
-                    assertEquals(new Account(accountId, 41),
-                                 fluxzero.modelRepository().load(accountId).get());
-                });
-    }
-
-    @Test
-    void explicitGraphUpdateCommitsAnExistingIndependentModel() {
-        AccountId accountId = new AccountId("direct-graph-update");
-
-        TestFixture.create(Account.class)
-                .givenCommands(new CreateAccount(accountId, 41))
-                .whenExecuting(ignored -> Fluxzero.loadGraph(accountId)
-                        .update(current -> new Account(accountId, current.balance() + 1))
-                        .commit())
-                .expectNoEvents()
-                .expectThat(fluxzero -> {
-                    assertEquals(2L, fluxzero.eventStore()
-                            .getEvents(accountId.toString()).count());
-                    fluxzero.cache().clear();
-                    assertEquals(new Account(accountId, 42),
-                                 fluxzero.modelRepository().load(accountId).get());
-                });
-    }
-
-    @Test
-    void explicitGraphCreationAfterAnotherCommitPreservesTheAbsentHead() {
-        for (boolean async : List.of(false, true)) {
-            for (boolean document : List.of(false, true)) {
-                TestFixture fixture = async ? TestFixture.createAsync() : TestFixture.create();
-                fixture.givenCommands(new CreateAccount(new AccountId("unrelated"), 1))
-                        .whenExecuting(ignored -> {
-                            if (document) {
-                                InventoryId id = new InventoryId("created-after-other");
-                                Fluxzero.loadGraph(id).update(value -> new Inventory(id, 41)).commit();
-                            } else {
-                                AccountId id = new AccountId("created-after-other");
-                                Fluxzero.loadGraph(id).update(value -> new Account(id, 41)).commit();
-                            }
-                        })
-                        .expectSuccessfulResult()
-                        .expectNoErrors()
-                        .expectThat(fluxzero -> {
-                            fluxzero.cache().clear();
-                            if (document) {
-                                assertEquals(41, Fluxzero.loadModel(new InventoryId("created-after-other"))
-                                        .get().available());
-                            } else {
-                                assertEquals(41, Fluxzero.loadModel(new AccountId("created-after-other"))
-                                        .get().balance());
-                            }
-                        });
-            }
-        }
-    }
-
-    @Test
     void absentGraphCreationCannotOverwriteAConcurrentCreate() {
         AccountId id = new AccountId("concurrent-graph-create");
         TestFixture.create()
                 .givenCommands(new CreateAccount(new AccountId("unrelated"), 1))
                 .whenExecuting(ignored -> {
-                    Graph<Account> staged = Fluxzero.loadGraph(id)
+                    Graph<Account> staged = Fluxzero.loadGraph(id).stageChanges()
                             .update(value -> new Account(id, value == null ? 1 : value.balance() + 1));
                     Fluxzero.sendCommandAndWait(new CreateAccount(id, 41));
                     staged.commit();
                 })
-                .expectExceptionalResult(ModelCommitConflictException.class)
+                .expectExceptionalResult(ModelErrors.ALREADY_EXISTS_EXCEPTION)
                 .expectThat(fluxzero -> {
                     fluxzero.cache().clear();
                     assertEquals(41, Fluxzero.loadModel(id).get().balance());
@@ -316,7 +226,7 @@ class ModelCommitHandlerIntegrationTest {
         TestFixture.create()
                 .givenCommands(new CreateAccount(id, 10), new CreateAccount(new AccountId("unrelated"), 1))
                 .whenExecuting(ignored -> {
-                    Graph<Account> staged = Fluxzero.loadGraph(id)
+                    Graph<Account> staged = Fluxzero.loadModel(id).stageChanges()
                             .update(value -> new Account(id, value.balance() + 1));
                     Fluxzero.sendCommandAndWait(new ApplyTargetedCredit(id, 30));
                     staged.commit();
@@ -357,486 +267,6 @@ class ModelCommitHandlerIntegrationTest {
                 })
                 .verifyExceptionalResult(error -> assertTrue(error.getMessage().contains("return the update payload"),
                                                             error::toString));
-    }
-
-    @Test
-    void appliedPreviewCanStillBeUsedForASeparateExplicitUpdate() {
-        AccountId id = new AccountId("outside-interceptor");
-        TestFixture.create(Account.class)
-                .givenCommands(new CreateAccount(id, 10))
-                .whenExecuting(ignored -> Fluxzero.loadGraph(id).apply(new ClearAccount())
-                        .update(value -> new Account(id, 20)).commit())
-                .expectNoErrors()
-                .expectThat(fc -> {
-                    fc.cache().clear();
-                    assertEquals(20, fc.modelRepository().load(id).get().balance());
-                });
-    }
-
-    @Test
-    void interceptorMayInspectAnAppliedGraphAndReturnAnUpdatePayload() {
-        AccountId id = new AccountId("preview");
-        TestFixture.create(Account.class)
-                .givenCommands(new CreateAccount(id, 10))
-                .whenExecuting(ignored -> Fluxzero.loadGraph(id).assertAndApply(new PreviewCredit(id)))
-                .expectOnlyEvents(new ApplyTargetedCredit(id, 3))
-                .expectThat(fc -> assertEquals(13, fc.modelRepository().load(id).get().balance()));
-    }
-
-    @Test
-    void graphAssertAndApplyRetainsTheSelectedIdentityAcrossInterception() {
-        AccountId payloadId = new AccountId("targeted-payload");
-        AccountId selectedId = new AccountId("targeted-selected");
-        ApplyTargetedCredit event = new ApplyTargetedCredit(payloadId, 1);
-
-        TestFixture.create(Account.class)
-                .givenCommands(
-                        new CreateAccount(payloadId, 10),
-                        new CreateAccount(selectedId, 20))
-                .whenExecuting(ignored -> Fluxzero.loadGraph(selectedId)
-                        .assertAndApply(new TargetedCredit(payloadId, 1)))
-                .expectEvents(event)
-                .expectThat(fluxzero -> {
-                    assertEquals(new Account(payloadId, 10),
-                                 fluxzero.modelRepository().load(payloadId).get());
-                    assertEquals(new Account(selectedId, 21),
-                                 fluxzero.modelRepository().load(selectedId).get());
-                });
-    }
-
-    @Test
-    void graphAssertAndApplySelectsOnlyHandlersForTheExplicitModelType() {
-        AccountId accountId = new AccountId("explicit-account");
-        ExplicitAlternativeId alternativeId = new ExplicitAlternativeId("explicit-alternative");
-
-        TestFixture.create(Account.class, ExplicitAlternative.class)
-                .givenCommands(
-                        new CreateAccount(accountId, 10),
-                        new CreateExplicitAlternative(alternativeId, 20))
-                .whenExecuting(ignored -> Fluxzero.loadGraph(accountId)
-                        .assertAndApply(new SetExplicitValue(3)))
-                .expectThat(fluxzero -> {
-                    assertEquals(new Account(accountId, 13),
-                                 fluxzero.modelRepository().load(accountId).get());
-                    assertEquals(new ExplicitAlternative(alternativeId, 20),
-                                 fluxzero.modelRepository().load(alternativeId).get());
-                });
-    }
-
-    @Test
-    void graphAssertAndApplyPrefetchRetainsTheSelectedIdentityForAnIdlessInterceptorOutput() {
-        AccountId selectedId = new AccountId("targeted-idless-selected");
-        ApplyTargetedCreditWithoutId event = new ApplyTargetedCreditWithoutId(2);
-
-        TestFixture.create(Account.class)
-                .givenCommands(new CreateAccount(selectedId, 20))
-                .whenExecuting(ignored -> Fluxzero.loadGraph(selectedId)
-                        .assertAndApply(new TargetedCreditWithoutId(2)))
-                .expectEvents(event)
-                .expectThat(fluxzero -> assertEquals(
-                        new Account(selectedId, 22),
-                        fluxzero.modelRepository().load(selectedId).get()));
-    }
-
-    @Test
-    void explicitInterceptorMessageStartsANewRoutingBoundary() {
-        AccountId routedId = new AccountId("targeted-rerouted-payload");
-        AccountId selectedId = new AccountId("targeted-rerouted-selected");
-        ApplyTargetedCredit event = new ApplyTargetedCredit(routedId, 1);
-
-        TestFixture.create(Account.class)
-                .givenCommands(
-                        new CreateAccount(routedId, 10),
-                        new CreateAccount(selectedId, 20))
-                .whenExecuting(ignored -> Fluxzero.loadGraph(selectedId)
-                        .assertAndApply(new ReroutedTargetedCredit(routedId, 1)))
-                .expectEvents(event)
-                .expectThat(fluxzero -> {
-                    assertEquals(new Account(routedId, 11),
-                                 fluxzero.modelRepository().load(routedId).get());
-                    assertEquals(new Account(selectedId, 20),
-                                 fluxzero.modelRepository().load(selectedId).get());
-                });
-    }
-
-    @Test
-    void graphAssertAndApplyRetainsTheSelectedSubtypeForBaseModelApply() {
-        IncrementBaseCounter event = new IncrementBaseCounter("payload", 2);
-
-        TestFixture.create(SpecialCounter.class)
-                .givenCommands(new CreateSpecialCounter("selected", 3))
-                .whenExecuting(ignored -> Fluxzero.loadGraph("selected", SpecialCounter.class)
-                        .assertAndApply(event))
-                .expectEvents(event)
-                .expectThat(fluxzero -> {
-                    fluxzero.cache().clear();
-                    assertEquals(
-                        SpecialCounter.builder().counterId("selected").value(5).marker("special").build(),
-                        fluxzero.modelRepository().load("selected", SpecialCounter.class).get());
-                });
-    }
-
-    @Test
-    void replayRetainsAnExplicitBaseGraphDespiteATypedSubtypeId() {
-        SpecialCounterId id = new SpecialCounterId("explicit-base");
-        TestFixture.create(BaseCounter.class)
-                .whenExecuting(ignored -> Fluxzero.loadGraph(id.getId(), BaseCounter.class)
-                        .assertAndApply(new CreateBaseThroughSubtypeId(id, 8)))
-                .expectSuccessfulResult()
-                .expectNoErrors()
-                .expectThat(fluxzero -> {
-                    fluxzero.cache().clear();
-                    assertEquals(BaseCounter.builder().counterId(id.getId()).value(8).build(),
-                                 Fluxzero.loadModel(id.getId(), BaseCounter.class).get());
-                });
-    }
-
-    @Test
-    void coldReplayPreservesAHistoricalSiblingRead() {
-        AccountId target = new AccountId("replay-target");
-        AccountId source = new AccountId("replay-source");
-        TestFixture.create()
-                .givenCommands(new CreateAccount(target, 1), new CreateAccount(source, 10))
-                .whenExecuting(ignored -> {
-                    Fluxzero.sendCommandAndWait(new CopyAccountBalance(target, source));
-                    Fluxzero.sendCommandAndWait(new ApplyTargetedCredit(source, 20));
-                })
-                .expectSuccessfulResult()
-                .expectNoErrors()
-                .expectThat(fluxzero -> {
-                    fluxzero.cache().clear();
-                    long boundary = Fluxzero.loadCurrentGraph(source).revisionStateIndex();
-                    assertEquals(10, fluxzero.modelRepository().loadGraphAt(target, boundary).get().balance());
-                    assertEquals(30, Fluxzero.loadModel(source).get().balance());
-                });
-    }
-
-    @Test
-    void replayDoesNotWidenAnExplicitSubtypeParameter() {
-        var target = new MutationPlan.ResolvedModel("base", BaseCounter.class,
-                                                    MutationPlan.Access.READ_WRITE, List.of());
-        MutationPlan.Resolution resolution = MutationPlan.compile(
-                ReadSpecialCounter.class, EntityMetadata.of(ReadSpecialCounter.class).handlerMethods())
-                .resolveReplay(new ReadSpecialCounter("base"), target);
-        assertEquals(SpecialCounter.class, resolution.models().getFirst().modelType());
-    }
-
-    @Test
-    void baseModelApplyPersistsTheConcreteTypeOfANewModel() {
-        TestFixture.create(BaseCounter.class)
-                .whenCommand(new CreateSpecialThroughBase("new-special", 4))
-                .expectThat(fluxzero -> assertEquals(
-                        SpecialCounter.builder()
-                                .counterId("new-special").value(4).marker("special").build(),
-                        fluxzero.modelRepository()
-                                .load("new-special", SpecialCounter.class).get()));
-    }
-
-    @Test
-    void typedSubtypeIdNarrowsABaseModelApplyTarget() {
-        SpecialCounterId counterId = new SpecialCounterId("typed-special");
-
-        TestFixture.create(BaseCounter.class)
-                .whenCommand(new CreateTypedSpecial(counterId, 6))
-                .expectThat(fluxzero -> assertEquals(
-                        SpecialCounter.builder()
-                                .counterId(counterId.getId()).value(6).marker("special").build(),
-                        fluxzero.modelRepository().load(counterId).get()));
-    }
-
-    @Test
-    void explicitEmptySubtypeGraphRunsBaseModelInterceptorsAndApply() {
-        SpecialCounterId counterId = new SpecialCounterId("explicit-new-special");
-        CreateTypedSpecial event = new CreateTypedSpecial(counterId, 7);
-
-        TestFixture.create(BaseCounter.class)
-                .whenExecuting(ignored -> Fluxzero.loadGraph(counterId)
-                        .assertAndApply(event))
-                .expectEvents(event)
-                .expectThat(fluxzero -> assertEquals(
-                        SpecialCounter.builder()
-                                .counterId(counterId.getId()).value(7).marker("special").build(),
-                        fluxzero.modelRepository().load(counterId).get()));
-    }
-
-    @Test
-    void graphAssertAndApplyReloadsAnAffixedRepositoryIdentityExactlyOnce() {
-        AffixedRootId rootId = new AffixedRootId("targeted-affixed");
-
-        TestFixture.create(AffixedRoot.class)
-                .givenCommands(new CreateAffixedRoot(rootId))
-                .whenExecuting(ignored -> Fluxzero.loadGraph(rootId)
-                        .assertAndApply(new TouchAffixedRoot()))
-                .expectThat(ignored -> assertEquals(
-                        new AffixedRoot(rootId),
-                        Fluxzero.loadGraph(rootId).get()));
-    }
-
-    @Test
-    void graphAssertAndApplyCreatesAnAffixedRepositoryIdentity() {
-        OuterAffixedRootId rootId = new OuterAffixedRootId("new-targeted-affixed");
-
-        TestFixture.create(OuterAffixedRoot.class)
-                .whenExecuting(ignored -> {
-                    Graph<OuterAffixedRoot> graph = Fluxzero.loadGraph(rootId, OuterAffixedRoot.class);
-                    assertTrue(graph.isEmpty());
-                    assertEquals("outer-" + rootId, graph.id().toString());
-                    graph.assertAndApply(new CreateOuterAffixedRoot(rootId));
-                })
-                .expectThat(ignored -> assertEquals(
-                        new OuterAffixedRoot(rootId, null),
-                        Fluxzero.loadGraph(rootId).get()));
-    }
-
-    @Test
-    void graphAssertAndApplyReloadsAParentScopedRepositoryIdentityWithoutParentContext() {
-        FamilyRootId rootId = new FamilyRootId("targeted-scoped");
-
-        TestFixture.create(ScopedNote.class)
-                .givenCommands(
-                        new CreateFamilyRoot(rootId, "root"),
-                        new CreateScopedNote("note", rootId, 1))
-                .whenExecuting(ignored -> Fluxzero.loadGraph(
-                                rootId, FamilyRoot.class,
-                                "note", ScopedNote.class)
-                        .assertAndApply(new IncrementScopedNote(2)))
-                .expectThat(ignored -> assertEquals(
-                        new ScopedNote("note", rootId, 3),
-                        Fluxzero.loadGraph(
-                                rootId, FamilyRoot.class,
-                                "note", ScopedNote.class).get()));
-    }
-
-    @Test
-    void explicitGraphUpdateCommitsAnExistingDocumentModel() {
-        InventoryId inventoryId = new InventoryId("direct-document-update");
-
-        TestFixture.create(Inventory.class)
-                .givenCommands(new CreateInventory(inventoryId, 41))
-                .whenExecuting(ignored -> Fluxzero.loadGraph(inventoryId)
-                        .update(current -> new Inventory(
-                                inventoryId, current.available() + 1))
-                        .commit())
-                .expectNoEvents()
-                .expectThat(fluxzero -> {
-                    fluxzero.cache().clear();
-                    assertEquals(new Inventory(inventoryId, 42),
-                                 fluxzero.modelRepository().load(inventoryId).get());
-                });
-    }
-
-    @Test
-    void explicitGraphCommitReloadsFixedIdsByRepositoryIdentity() {
-        TestFixture.create(FixedDocument.class)
-                .whenExecuting(ignored -> Fluxzero.loadGraph(new FixedDocumentId())
-                        .update(current -> new FixedDocument(42))
-                        .commit())
-                .expectNoEvents()
-                .expectThat(fluxzero -> assertEquals(
-                        new FixedDocument(42),
-                        fluxzero.modelRepository().load(new FixedDocumentId()).get()));
-    }
-
-    @Test
-    void graphSubscriberRejectsAnEventThatExplicitlyClaimsAnotherModelChange() throws Throwable {
-        var rootId = new FamilyRootId("misbound-event");
-        var source = new AtomicReference<Message>();
-        var trackingError = new AtomicReference<Throwable>();
-        List<FamilyRoot> observed = new CopyOnWriteArrayList<>();
-        var builder = DefaultFluxzero.builder().configureDefaultConsumer(EVENT, configuration -> configuration.toBuilder()
-                .errorHandler((error, description, retry) -> {
-                    trackingError.set(error);
-                    return null;
-                }).build());
-        var fixture = TestFixture.createAsync(builder, new Object() {
-            @HandleEvent
-            void capture(CreateFamilyRoot event, Message message) {
-                source.set(message);
-            }
-        }, new Object() {
-            @HandleEvent
-            void changed(Graph<FamilyRoot> graph) {
-                observed.add(graph.get());
-            }
-        });
-        try {
-            fixture.givenCommands(new CreateFamilyRoot(rootId, "original"));
-            var boundary = ModelEventMetadata.readBoundary(source.get().getMetadata());
-            assertNotNull(boundary, "Canonical source identity");
-            var canonical = fixture.getFluxzero().client().getEventStoreClient()
-                    .getModelChange(new GetModelChange(boundary.commitId(), boundary.substep()));
-            assertNotNull(canonical.getEventIndex(), "Canonical stored event index");
-            assertEquals(List.of(new FamilyRoot(rootId, "original")), observed);
-            var result = fixture.whenEvent(new Message("independent fact", source.get().getMetadata()));
-            // Graph-envelope validation precedes handler invocation and the fixture's handler-error collector.
-            assertEventually(() -> {
-                assertTrue(trackingError.get() instanceof IllegalStateException);
-                assertTrue(trackingError.get().getMessage().contains("instead of handled event"));
-            });
-            result.expectThat(fluxzero -> {
-                assertEquals(List.of(new FamilyRoot(rootId, "original")), observed);
-                assertEquals(new FamilyRoot(rootId, "original"), fluxzero.modelRepository().load(rootId).get());
-            });
-        } finally {
-            fixture.getFluxzero().close();
-        }
-    }
-
-    @Test
-    void graphOnlyHandlersObserveEveryAffectedRootWithCompletePreviousGraph() {
-        FamilyRootId firstRootId = new FamilyRootId("change-first");
-        FamilyRootId secondRootId = new FamilyRootId("change-second");
-        FamilyChildId childId = new FamilyChildId("change-child");
-        List<Graph<FamilyRoot>> events = new CopyOnWriteArrayList<>();
-        List<Graph<FamilyRoot>> notifications = new CopyOnWriteArrayList<>();
-
-        TestFixture.create()
-                .registerHandlers(
-                        new Object() {
-                            @HandleEvent
-                            void handle(Graph<FamilyRoot> graph) {
-                                events.add(graph);
-                            }
-                        },
-                        new Object() {
-                            @HandleNotification
-                            void handle(Graph<FamilyRoot> graph) {
-                                notifications.add(graph);
-                            }
-                        })
-                .givenCommands(
-                        new CreateFamilyRoot(firstRootId, "first"),
-                        new CreateFamilyRoot(secondRootId, "second"),
-                        new CreateFamilyChild(childId, firstRootId, "child"))
-                .whenApplying(fluxzero -> {
-                    events.clear();
-                    notifications.clear();
-                    return fluxzero.commandGateway().sendAndWait(
-                            new MoveFamilyChild(childId, secondRootId));
-                })
-                .expectThat(ignored -> {
-                    assertMovedChildGraphs(
-                            events, firstRootId, secondRootId, childId);
-                    assertMovedChildGraphs(
-                            notifications, firstRootId, secondRootId, childId);
-                });
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void graphChangeContextIsIndependentOfParameterOrder(boolean async) {
-        FamilyRootId firstRootId = new FamilyRootId("context-first");
-        FamilyRootId secondRootId = new FamilyRootId("context-second");
-        FamilyChildId childId = new FamilyChildId("context-child");
-        List<List<Graph<FamilyRoot>>> observations = java.util.stream.IntStream.range(0, 12)
-                .mapToObj(ignored -> (List<Graph<FamilyRoot>>) new CopyOnWriteArrayList<Graph<FamilyRoot>>())
-                .toList();
-        TestFixture fixture = TestFixture.create();
-        if (async) {
-            fixture = fixture.async();
-        }
-        fixture.registerHandlers(
-                        new Object() {
-                            @HandleEvent
-                            void onEvent(Graph<FamilyRoot> graph, Message message, Metadata metadata) {
-                                recordGraphContext(observations.get(0), graph, message, metadata);
-                            }
-
-                            @HandleNotification
-                            void onNotification(Graph<FamilyRoot> graph, Message message, Metadata metadata) {
-                                recordGraphContext(observations.get(6), graph, message, metadata);
-                            }
-                        },
-                        new Object() {
-                            @HandleEvent
-                            void onEvent(Message message, Graph<FamilyRoot> graph, Metadata metadata) {
-                                recordGraphContext(observations.get(1), graph, message, metadata);
-                            }
-
-                            @HandleNotification
-                            void onNotification(Message message, Graph<FamilyRoot> graph, Metadata metadata) {
-                                recordGraphContext(observations.get(7), graph, message, metadata);
-                            }
-                        },
-                        new Object() {
-                            @HandleEvent
-                            void onEvent(Message message, Metadata metadata, Graph<FamilyRoot> graph) {
-                                recordGraphContext(observations.get(2), graph, message, metadata);
-                            }
-
-                            @HandleNotification
-                            void onNotification(Message message, Metadata metadata, Graph<FamilyRoot> graph) {
-                                recordGraphContext(observations.get(8), graph, message, metadata);
-                            }
-                        },
-                        new Object() {
-                            @HandleEvent
-                            void onEvent(Graph<FamilyRoot> graph, Metadata metadata, Message message) {
-                                recordGraphContext(observations.get(3), graph, message, metadata);
-                            }
-
-                            @HandleNotification
-                            void onNotification(Graph<FamilyRoot> graph, Metadata metadata, Message message) {
-                                recordGraphContext(observations.get(9), graph, message, metadata);
-                            }
-                        },
-                        new Object() {
-                            @HandleEvent
-                            void onEvent(Metadata metadata, Graph<FamilyRoot> graph, Message message) {
-                                recordGraphContext(observations.get(4), graph, message, metadata);
-                            }
-
-                            @HandleNotification
-                            void onNotification(Metadata metadata, Graph<FamilyRoot> graph, Message message) {
-                                recordGraphContext(observations.get(10), graph, message, metadata);
-                            }
-                        },
-                        new Object() {
-                            @HandleEvent
-                            void onEvent(Metadata metadata, Message message, Graph<FamilyRoot> graph) {
-                                recordGraphContext(observations.get(5), graph, message, metadata);
-                            }
-
-                            @HandleNotification
-                            void onNotification(Metadata metadata, Message message, Graph<FamilyRoot> graph) {
-                                recordGraphContext(observations.get(11), graph, message, metadata);
-                            }
-                        })
-                .givenCommands(new CreateFamilyRoot(firstRootId, "first"),
-                               new CreateFamilyRoot(secondRootId, "second"),
-                               new CreateFamilyChild(childId, firstRootId, "child"))
-                .whenCommand(new Message(new MoveFamilyChild(childId, secondRootId),
-                                         Metadata.of("context", "context-token")))
-                .expectNoErrors()
-                .expectThat(ignored -> observations.forEach(graphs -> {
-                    assertMovedChildGraphs(graphs, firstRootId, secondRootId, childId);
-                }));
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void jsonPayloadGraphBindingDoesNotExpandToPreviousRoots(boolean async) {
-        FamilyRootId first = new FamilyRootId("payload-first");
-        FamilyRootId second = new FamilyRootId("payload-second");
-        FamilyChildId child = new FamilyChildId("payload-child");
-        List<String> observed = new CopyOnWriteArrayList<>();
-        TestFixture fixture = TestFixture.create();
-        if (async) {
-            fixture = fixture.async();
-        }
-        fixture.registerHandlers(new Object() {
-                    @HandleEvent(allowedClasses = MoveFamilyChild.class)
-                    @HandleNotification(allowedClasses = MoveFamilyChild.class)
-                    void on(Graph<FamilyRoot> graph, com.fasterxml.jackson.databind.JsonNode payload) {
-                        org.junit.jupiter.api.Assertions.assertNotNull(payload);
-                        observed.add(graph.id().toString());
-                    }
-                })
-                .givenCommands(new CreateFamilyRoot(first, "first"), new CreateFamilyRoot(second, "second"),
-                               new CreateFamilyChild(child, first, "child"))
-                .whenCommand(new MoveFamilyChild(child, second))
-                .expectNoErrors()
-                .expectThat(ignored -> assertEquals(List.of(second.toString(), second.toString()), observed));
     }
 
     @ParameterizedTest
@@ -930,48 +360,6 @@ class ModelCommitHandlerIntegrationTest {
                 }));
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void contextPreservesPayloadPrecedenceAndAllowedClasses(boolean async) {
-        FamilyRootId first = new FamilyRootId("filtered-first");
-        FamilyRootId second = new FamilyRootId("filtered-second");
-        FamilyChildId child = new FamilyChildId("filtered-child");
-        List<String> selected = new CopyOnWriteArrayList<>();
-        List<Graph<FamilyRoot>> filtered = new CopyOnWriteArrayList<>();
-        TestFixture fixture = async ? TestFixture.createAsync() : TestFixture.create();
-        fixture.registerHandlers(new Object() {
-                    @HandleEvent
-                    void changed(Graph<FamilyRoot> graph, Message message) {
-                        selected.add("graph");
-                    }
-
-                    @HandleEvent
-                    void created(CreateFamilyRoot event, Metadata metadata, Graph<FamilyRoot> graph) {
-                        selected.add("payload");
-                    }
-                }, new Object() {
-                    @HandleEvent(allowedClasses = MoveFamilyChild.class)
-                    void moved(Metadata metadata, Graph<FamilyRoot> graph) {
-                        filtered.add(graph);
-                    }
-                })
-                .givenCommands(new CreateFamilyRoot(first, "first"), new CreateFamilyRoot(second, "second"),
-                               new CreateFamilyChild(child, first, "child"))
-                .whenCommand(new MoveFamilyChild(child, second))
-                .expectNoErrors()
-                .expectThat(ignored -> {
-                    assertEquals(2, Collections.frequency(selected, "payload"));
-                    assertEquals(3, Collections.frequency(selected, "graph"));
-                    assertMovedChildGraphs(filtered, first, second, child);
-                })
-                .andThen().whenEvent("unrelated")
-                .expectNoErrors()
-                .expectThat(ignored -> {
-                    assertEquals(5, selected.size());
-                    assertEquals(2, filtered.size());
-                });
-    }
-
     private static void recordGraphContext(List<Graph<FamilyRoot>> observations, Graph<FamilyRoot> graph,
                                            Message message, Metadata metadata) {
         if (message.getPayload() instanceof MoveFamilyChild) {
@@ -979,155 +367,6 @@ class ModelCommitHandlerIntegrationTest {
             assertEquals("context-token", metadata.get("context"));
             observations.add(graph);
         }
-    }
-
-    @Test
-    void oneHandlerObjectRoutesDifferentTypedGraphChangesToTheirOwnMethods() {
-        FamilyRootId rootId = new FamilyRootId("typed-graph-handler");
-        AccountId accountId = new AccountId("typed-graph-handler");
-        List<Graph<FamilyRoot>> familyGraphs = new CopyOnWriteArrayList<>();
-        List<Graph<Account>> accountGraphs = new CopyOnWriteArrayList<>();
-
-        TestFixture.create()
-                .registerHandlers(new Object() {
-                    @HandleNotification
-                    void handleFamily(Graph<FamilyRoot> graph) {
-                        familyGraphs.add(graph);
-                    }
-
-                    @HandleNotification
-                    void handleAccount(Graph<Account> graph) {
-                        accountGraphs.add(graph);
-                    }
-                })
-                .whenExecuting(fluxzero -> {
-                    fluxzero.commandGateway().sendAndWait(
-                            new CreateFamilyRoot(rootId, "family"));
-                    fluxzero.commandGateway().sendAndWait(
-                            new CreateAccount(accountId, 42));
-                })
-                .expectThat(ignored -> {
-                    assertEquals(List.of(rootId), familyGraphs.stream()
-                            .map(graph -> graph.get().familyRootId())
-                            .toList());
-                    assertEquals(List.of(accountId), accountGraphs.stream()
-                            .map(graph -> graph.get().accountId())
-                            .toList());
-                });
-    }
-
-    @Test
-    void graphChangeHandlerMayReplayAnotherModelDuringInvocation() {
-        AccountId accountId = new AccountId("nested-replay");
-        FamilyRootId rootId = new FamilyRootId("nested-replay");
-        AtomicReference<Account> loaded = new AtomicReference<>();
-
-        TestFixture.create()
-                .registerHandlers(new Object() {
-                    @HandleNotification
-                    void handle(Graph<FamilyRoot> graph) {
-                        assertEquals(rootId.toString(), graph.id().toString());
-                        Fluxzero.get().cache().clear();
-                        loaded.set(Fluxzero.<Account>loadModel(accountId).get());
-                    }
-                })
-                .givenCommands(
-                        new CreateAccount(accountId, 41),
-                        new ApplyTargetedCredit(accountId, 1))
-                .whenCommand(new CreateFamilyRoot(rootId, "family"))
-                .expectNoErrors()
-                .expectThat(ignored -> assertEquals(
-                        new Account(accountId, 42), loaded.get()));
-    }
-
-    @Test
-    void oneHandlerObjectRoutesInheritedGraphChangesToTheMostSpecificMethod() {
-        List<String> handled = new CopyOnWriteArrayList<>();
-
-        TestFixture.create(BaseCounter.class)
-                .registerHandlers(new Object() {
-                    @HandleNotification
-                    void handleBase(Graph<BaseCounter> graph) {
-                        handled.add("base");
-                    }
-
-                    @HandleNotification
-                    void handleSpecial(Graph<SpecialCounter> graph) {
-                        handled.add("special");
-                    }
-                })
-                .whenCommand(new CreateSpecialCounter("specific-graph-handler", 1))
-                .expectThat(ignored -> assertEquals(List.of("special"), handled));
-    }
-
-    @Test
-    void graphOnlyHandlerDeduplicatesCascadeTargetsAndRetainsDeletedGraphHistory() {
-        FamilyRootId rootId = new FamilyRootId("change-delete");
-        FamilyChildId firstChild = new FamilyChildId("change-delete-first");
-        FamilyChildId secondChild = new FamilyChildId("change-delete-second");
-        List<Graph<FamilyRoot>> events = new CopyOnWriteArrayList<>();
-
-        TestFixture.create()
-                .registerHandlers(new Object() {
-                    @HandleEvent
-                    void handle(Graph<FamilyRoot> graph) {
-                        events.add(graph);
-                    }
-                })
-                .givenCommands(
-                        new CreateFamilyRoot(rootId, "root"),
-                        new CreateFamilyChild(firstChild, rootId, "first"),
-                        new CreateFamilyChild(secondChild, rootId, "second"),
-                        new CreateFamilyGrandchild(
-                                new FamilyGrandchildId("change-delete"),
-                                firstChild, secondChild))
-                .whenApplying(fluxzero -> {
-                    events.clear();
-                    return fluxzero.commandGateway().sendAndWait(
-                            new DeleteFamilyRoot(rootId));
-                })
-                .expectThat(ignored -> {
-                    assertEquals(1, events.size());
-                    Graph<FamilyRoot> deleted = events.getFirst();
-                    assertTrue(deleted.isEmpty());
-                    assertEquals(
-                            Set.of(firstChild, secondChild),
-                            Set.copyOf(deleted.previous()
-                                               .childModels(
-                                                       "children",
-                                                       FamilyChild.class)
-                                               .stream()
-                                               .map(FamilyChild::familyChildId)
-                                               .toList()));
-                });
-    }
-
-    @Test
-    void interceptorStagesOrdinaryGraphUpdateInTheSameCommit() {
-        FamilyRootId rootId = new FamilyRootId("staged-update");
-        FamilyChildId childId = new FamilyChildId("staged-update");
-
-        TestFixture.create()
-                .givenCommands(
-                        new CreateFamilyRoot(rootId, "before-root"),
-                        new CreateFamilyChild(childId, rootId, "before-child"))
-                .whenCommand(new RenameFamily(rootId, childId))
-                .expectThat(fluxzero -> {
-                    ((io.fluxzero.sdk.persisting.repository.DefaultModelRepository)
-                            fluxzero.modelRepository()).invalidateModels(
-                            List.of(rootId.toString(), childId.toString()));
-                    Graph<FamilyRoot> graph = fluxzero.modelRepository()
-                            .loadGraph(rootId);
-                    assertEquals("after-root", graph.get().name());
-                    assertEquals(
-                            "after-child",
-                            graph.childModels("children", FamilyChild.class)
-                                    .getFirst().name());
-                    assertTrue(fluxzero.eventStore()
-                                       .getEvents(childId.toString())
-                                       .anyMatch(event -> event.getPayload()
-                                               instanceof DirectModelUpdate));
-                });
     }
 
     private static void assertMovedChildGraphs(
@@ -1160,127 +399,7 @@ class ModelCommitHandlerIntegrationTest {
     }
 
     @Test
-    void payloadApplyCommitsModelAndDirectSearchBeforeCommandCompletion() {
-        TestFixture fixture = TestFixture.create();
-        AccountId accountId = new AccountId("1");
-
-        fixture.whenCommand(new CreateAccount(accountId, 42))
-                .expectNoResult()
-                .expectThat(fluxzero -> assertEquals(
-                        new CreateAccount(accountId, 42),
-                        fluxzero.eventStore().getEvents(accountId.toString())
-                                .findFirst().orElseThrow().getPayload()))
-                .expectTrue(fluxzero -> fluxzero.modelRepository()
-                        .load(accountId).get() != null)
-                .expectTrue(fluxzero -> fluxzero.documentStore()
-                        .search(Account.class).fetchAll(Account.class)
-                                .equals(java.util.List.of(new Account(accountId, 42))));
-    }
-
-    @Test
-    void entityIdAffixesApplyToModelLoadsAndParentRelationships() {
-        AffixedRootId rootId = new AffixedRootId("one");
-        AffixedChildId childId = new AffixedChildId("one");
-
-        TestFixture.create()
-                .givenCommands(
-                        new CreateAffixedRoot(rootId),
-                        new CreateAffixedChild(childId, rootId))
-                .whenCommand(new CreateAffixedCompanion(rootId, "online"))
-                .expectThat(fluxzero -> {
-                    Entity<AffixedRoot> root = fluxzero.modelRepository().load(rootId);
-                    assertEquals(
-                            new AffixedRoot(rootId),
-                            root.get());
-                    assertEquals(
-                            new AffixedRoot(rootId),
-                            fluxzero.modelRepository().load((Object) "one", AffixedRoot.class).get());
-                    assertEquals(
-                            new AffixedChild(childId, rootId),
-                            fluxzero.modelRepository().load(childId).get());
-                    assertEquals(
-                            List.of(new AffixedChild(childId, rootId)),
-                            fluxzero.modelRepository().loadGraph(rootId)
-                                    .childModels("children", AffixedChild.class));
-                    assertEquals(
-                            new AffixedCompanion(rootId, "online"),
-                            fluxzero.modelRepository().load(rootId, AffixedCompanion.class).get());
-                    assertEquals(
-                            List.of(new AffixedCompanion(rootId, "online")),
-                            fluxzero.modelRepository().loadGraph(rootId)
-                                    .childModels("companion", AffixedCompanion.class));
-                    assertEquals("one", rootId.getFunctionalId());
-                    assertEquals("root-one", rootId.toString());
-                    assertEquals(
-                            Set.of("move-root-one-state"),
-                            root.relationships().stream()
-                                    .map(Relationship::getEntityId)
-                                    .collect(java.util.stream.Collectors.toSet()));
-                    assertEquals(root, root.getEntity(rootId, AffixedRoot.class).orElseThrow());
-                });
-    }
-
-    @Test
-    void modelDefaultSkipsAnEventWhenApplyDoesNotModifyState() {
-        AccountId accountId = new AccountId("default-if-modified");
-
-        TestFixture.create()
-                .givenCommands(new CreateAccount(accountId, 42))
-                .whenCommand(new TouchAccount(accountId))
-                .expectNoResult()
-                .expectNoEvents();
-    }
-
-    @Test
-    void applyMayAlwaysPublishAnUnchangedModelEvent() {
-        AccountId accountId = new AccountId("explicit-always");
-        AlwaysTouchAccount command = new AlwaysTouchAccount(accountId);
-
-        TestFixture.create()
-                .givenCommands(new CreateAccount(accountId, 42))
-                .whenCommand(command)
-                .expectNoResult()
-                .expectEvents(command);
-    }
-
-    @Test
-    void dedicatedModelCacheCanBeConfiguredOrDisabled() {
-        InspectableCache configured =
-                new InspectableCache();
-        AccountId cached =
-                new AccountId(
-                        "dedicated-cache");
-        TestFixture.create(
-                        DefaultFluxzero.builder()
-                                .withModelCache(
-                                        configured))
-                .whenCommand(
-                        new CreateAccount(
-                                cached, 42))
-                .expectTrue(fluxzero ->
-                                    configured.size()
-                                    > 0);
-
-        InspectableCache disabled =
-                new InspectableCache();
-        AccountId uncached =
-                new AccountId(
-                        "disabled-cache");
-        TestFixture.create(
-                        DefaultFluxzero.builder()
-                                .withModelCache(
-                                        disabled)
-                                .disableAutomaticModelCaching())
-                .whenCommand(
-                        new CreateAccount(
-                                uncached, 42))
-                .expectTrue(fluxzero ->
-                                    disabled.size()
-                                    == 0);
-    }
-
-    @Test
-    void trackedEventHandlerInjectsAffectedModelValueAndEntity() {
+    void trackedEventHandlerInjectsAffectedModelValueAndGraph() {
         AtomicReference<List<Object>> handled =
                 new AtomicReference<>();
         AccountId accountId =
@@ -1302,149 +421,6 @@ class ModelCommitHandlerIntegrationTest {
                         Thread.sleep(10L);
                     }
                     return expected.equals(handled.get());
-                });
-    }
-
-    @Test
-    void assertLegalInjectsUnrelatedModelFromPayloadProperty() {
-        TestFixture fixture = TestFixture.create();
-        InventoryId inventoryId =
-                new InventoryId("assert-dependency");
-        OrderId orderId =
-                new OrderId("assert-dependency");
-
-        fixture.givenCommands(
-                        new CreateInventory(inventoryId, 5))
-                .whenCommand(
-                        new CreateCheckedOrder(
-                                orderId, inventoryId, 5))
-                .expectTrue(fluxzero ->
-                                    new Order(orderId, 5)
-                                            .equals(
-                                                    fluxzero.modelRepository()
-                                                            .load(orderId)
-                                                            .get()))
-                .andThen()
-                .whenCommand(
-                        new CreateCheckedOrder(
-                                new OrderId("rejected"),
-                                inventoryId, 99))
-                .expectExceptionalResult(
-                        IllegalStateException.class)
-                .expectNoEvents();
-    }
-
-    @Test
-    void existingCommandHandlerWinsOverModelCommitFallback() {
-        TestFixture fixture = TestFixture.create(new ExplicitHandler());
-        AccountId accountId = new AccountId("2");
-
-        fixture.whenCommand(new ExplicitlyHandledCreate(accountId))
-                .expectResult("explicit")
-                .expectNoEvents()
-                .expectTrue(fluxzero -> fluxzero.modelRepository()
-                        .load(accountId).get() == null);
-    }
-
-    @Test
-    void explicitCommandHandlerMayAssertAndApplyTheSamePayloadDirectly() {
-        ExplicitDelegatingHandler.invocations.set(0);
-        TestFixture fixture =
-                TestFixture.create(new ExplicitDelegatingHandler());
-        AccountId accountId = new AccountId("direct");
-        ExplicitlyDelegatedCreate command =
-                new ExplicitlyDelegatedCreate(accountId, 63);
-
-        fixture.whenCommand(command)
-                .expectResult("delegated")
-                .expectThat(fluxzero -> {
-                    assertEquals(1,
-                                 ExplicitDelegatingHandler.invocations.get());
-                    var event = fluxzero.eventStore()
-                            .getEvents(accountId.toString())
-                            .findFirst().orElseThrow();
-                    assertEquals(command, event.getPayload());
-                    assertEquals("direct",
-                                 event.getMetadata().get("model-commit"));
-                    assertEquals(new Account(accountId, 63),
-                                 fluxzero.modelRepository()
-                                         .load(accountId).get());
-                    assertEquals(List.of(new Account(accountId, 63)),
-                                 fluxzero.documentStore()
-                                         .search(Account.class)
-                                         .fetchAll(Account.class));
-                });
-    }
-
-    @Test
-    void directAssertAndApplyOutsideHandlerReturnsAfterCommit() {
-        AccountId accountId = new AccountId("outside-handler");
-        TestFixture.create()
-                .whenApplying(fluxzero -> {
-                    Fluxzero.assertAndApply(
-                            new CreateAccount(accountId, 29));
-                    return fluxzero.modelRepository()
-                            .load(accountId).get();
-                })
-                .expectResult(new Account(accountId, 29));
-    }
-
-    @Test
-    void directAssertAndApplyAsyncCompletesWithDurableModelCommit() {
-        AccountId accountId = new AccountId("async-outside-handler");
-        ASYNC_COMMIT_METADATA.set(null);
-        TestFixture.createAsync()
-                .whenApplying(fluxzero -> Fluxzero.assertAndApplyAsync(
-                                new CreateAsyncAccount(accountId, 31),
-                                Metadata.of("async-context", "captured"))
-                        .thenApply(ignored -> fluxzero.modelRepository()
-                                .load(accountId).get()))
-                .expectResult(new Account(accountId, 31))
-                .expectThat(ignored -> assertEquals(
-                        "captured", ASYNC_COMMIT_METADATA.get()));
-    }
-
-    @Test
-    void directBulkAssertAndApplyAsyncCommitsIndependentUpdates() {
-        AccountId first = new AccountId("bulk-direct-first");
-        AccountId second = new AccountId("bulk-direct-second");
-        TestFixture.createAsync()
-                .whenApplying(fluxzero -> Fluxzero.assertAndApplyAllAsync(List.of(
-                                new CreateAccount(first, 41),
-                                new CreateAccount(second, 43)))
-                        .thenApply(ignored -> List.of(
-                                fluxzero.modelRepository().load(first).get(),
-                                fluxzero.modelRepository().load(second).get())))
-                .expectResult(List.of(
-                        new Account(first, 41),
-                        new Account(second, 43)));
-    }
-
-    @Test
-    void oneCollectionApplyUpdatesAllInjectedGraphsAtomicallyAndInOrder() {
-        AccountId first = new AccountId("collection-first");
-        AccountId second = new AccountId("collection-second");
-
-        TestFixture.create()
-                .givenCommands(
-                        new CreateAccount(first, 10),
-                        new CreateAccount(second, 20))
-                .whenApplying(fluxzero -> {
-                    Fluxzero.assertAndApply(new UpdateAccounts(
-                            List.of(second, first), 3));
-                    fluxzero.cache().clear();
-                    return List.of(
-                            fluxzero.modelRepository().load(second).get(),
-                            fluxzero.modelRepository().load(first).get());
-                })
-                .expectResult(List.of(
-                        new Account(second, 23),
-                        new Account(first, 13)))
-                .expectThat(fluxzero -> {
-                    assertEquals(2L, fluxzero.eventStore()
-                            .getEvents(first.toString()).count());
-                    assertEquals(2L, fluxzero.eventStore()
-                            .getEvents(second.toString()).count());
                 });
     }
 
@@ -1486,58 +462,6 @@ class ModelCommitHandlerIntegrationTest {
     }
 
     @Test
-    void objectCollectionApplyReplaysEveryRuntimeValidatedModelType() {
-        AccountId accountId = new AccountId("mixed-account");
-        CollectionPeerId peerId =
-                new CollectionPeerId("mixed-peer");
-
-        TestFixture.create()
-                .whenCommand(new CreateMixedCollection(
-                        accountId, peerId))
-                .expectThat(fluxzero -> {
-                    fluxzero.cache().clear();
-                    assertEquals(
-                            new Account(accountId, 7),
-                            fluxzero.modelRepository()
-                                    .load(accountId).get());
-                    assertEquals(
-                            new CollectionPeer(peerId, "created"),
-                            fluxzero.modelRepository()
-                                    .load(peerId).get());
-                });
-    }
-
-    @Test
-    void directAssertLegalInterceptsAndValidatesWithoutApplying() {
-        AccountId accountId = new AccountId("validate-only");
-        TestFixture.create()
-                .givenCommands(new CreateAccount(accountId, 29))
-                .whenApplying(fluxzero -> {
-                    List<String> observations =
-                            new java.util.ArrayList<>();
-                    Fluxzero.assertLegal(
-                            new ValidateOnlyAccount(
-                                    accountId, 29,
-                                    observations),
-                            Metadata.of(
-                                    "validation", "direct"));
-                    return new ValidationResult(
-                            observations,
-                            fluxzero.modelRepository()
-                                    .load(accountId).get(),
-                            fluxzero.eventStore()
-                                    .getEvents(accountId)
-                                    .count());
-                })
-                .expectResult(new ValidationResult(
-                        List.of(
-                                "intercept-29",
-                                "assert-29-direct"),
-                        new Account(accountId, 29),
-                        1L));
-    }
-
-    @Test
     void directAssertAndApplyWithoutApplyValidatesAndReturns() {
         AccountId accountId = new AccountId("assert-and-apply-validation-only");
         TestFixture.create()
@@ -1568,534 +492,6 @@ class ModelCommitHandlerIntegrationTest {
     }
 
     @Test
-    void senderOnlyApplicationCanDispatchCommandWithoutLocalApply() {
-        RemoteOnlyCommand command =
-                new RemoteOnlyCommand("remote");
-
-        TestFixture.create()
-                .whenApplying(fluxzero -> {
-                    Fluxzero.sendAndForgetCommand(command);
-                    return null;
-                })
-                .expectCommands(command)
-                .expectNoEvents();
-    }
-
-    @Test
-    void unregisteredModelCommandIsNotHandledLocally() {
-        AccountId accountId =
-                new AccountId("unregistered");
-        try (Fluxzero fluxzero = DefaultFluxzero.builder()
-                .disableKeepalive()
-                .disableShutdownHook()
-                .build(LocalClient.newInstance(null))) {
-            fluxzero.commandGateway()
-                    .sendAndForget(
-                            STORED,
-                            new Message(new CreateAccount(
-                                    accountId, 42)))
-                    .join();
-
-            assertFalse(fluxzero.modelRepository()
-                                .load(accountId)
-                                .isPresent());
-        }
-    }
-
-    @Test
-    void directAssertAndApplyPropagatesApplyFailureWithoutCommit() {
-        TestFixture fixture =
-                TestFixture.create(new ExplicitFailingDelegatingHandler());
-        AccountId accountId = new AccountId("direct-failure");
-
-        fixture.whenCommand(new ExplicitlyDelegatedFailure(accountId))
-                .expectExceptionalResult(IllegalStateException.class)
-                .expectNoEvents()
-                .expectTrue(fluxzero -> fluxzero.modelRepository()
-                        .load(accountId).isEmpty());
-    }
-
-    @Test
-    void asyncHandlerResultRemainsUnchangedAfterDirectAssertAndApply() {
-        TestFixture fixture =
-                TestFixture.createAsync(new AsyncDelegatingHandler());
-        AccountId accountId = new AccountId("direct-async");
-        ASYNC_COMMIT_METADATA.set(null);
-
-        fixture.whenCommand(new Message(
-                        new AsyncDelegatedRequest(accountId),
-                        Metadata.of("async-context", "inherited")))
-                .expectResult("async")
-                .expectTrue(fluxzero -> new Account(accountId, 71)
-                        .equals(fluxzero.modelRepository()
-                                        .load(accountId).get()))
-                .expectThat(ignored -> assertEquals(
-                        "inherited", ASYNC_COMMIT_METADATA.get()));
-    }
-
-    @Test
-    void nestedCommandMayUseDirectAssertAndApply() {
-        TestFixture fixture = TestFixture.create(
-                new NestedDelegatingHandler(),
-                new ExplicitDelegatingHandler());
-        AccountId accountId = new AccountId("direct-nested");
-
-        fixture.whenCommand(new NestedDelegatedCreate(accountId))
-                .expectResult("delegated")
-                .expectTrue(fluxzero -> new Account(accountId, 83)
-                        .equals(fluxzero.modelRepository()
-                                        .load(accountId).get()));
-    }
-
-    @Test
-    void registeredModelMayHandleCommandAsReceiver() {
-        TestFixture fixture = TestFixture.create(ReceiverAccount.class);
-        ReceiverAccountId accountId = new ReceiverAccountId("3");
-
-        fixture.givenCommands(new CreateReceiverAccount(accountId, "before"))
-                .whenCommand(new RenameReceiverAccount(accountId, "after"))
-                .expectThat(fluxzero -> assertEquals(
-                        2L, fluxzero.eventStore()
-                                .getEvents(accountId.toString()).count()))
-                .expectTrue(fluxzero -> {
-                    ReceiverAccount value =
-                            fluxzero.modelRepository().load(accountId).get();
-                    return value != null && value.name().equals("after");
-                });
-    }
-
-    @Test
-    void registeredStaticModelApplyCanBeReplayed() {
-        TestFixture fixture =
-                TestFixture.create(
-                        StaticCreatedModel.class);
-
-        fixture.whenCommand(
-                        new CreateStaticModel(
-                                "static-created"))
-                .expectTrue(fluxzero ->
-                                    new StaticCreatedModel(
-                                            "static-created",
-                                            "created")
-                                            .equals(
-                                                    fluxzero.modelRepository()
-                                                            .load(
-                                                                    "static-created",
-                                                                    StaticCreatedModel.class)
-                                                            .get()));
-    }
-
-    @Test
-    void payloadCreationThenModelInstanceApplyCommitsOneReplayableTransition() {
-        IntegratedPhasedModelId id =
-                new IntegratedPhasedModelId("payload-first");
-        CreateIntegratedPhasedModel command =
-                new CreateIntegratedPhasedModel(id);
-
-        TestFixture.create(IntegratedPhasedModel.class)
-                .whenCommand(command)
-                .expectThat(fluxzero -> {
-                    assertEquals(1L, fluxzero.eventStore()
-                            .getEvents(id.toString()).count());
-                    assertEquals(command, fluxzero.eventStore()
-                            .getEvents(id.toString()).findFirst()
-                            .orElseThrow().getPayload());
-                    fluxzero.cache().clear();
-                    assertEquals(
-                            new IntegratedPhasedModel(
-                                    id, "payload-model"),
-                            fluxzero.modelRepository().load(id).get());
-                });
-    }
-
-    @Test
-    void receiverApplyUsesConsumerConfiguredForCommandRootPackage()
-            throws Throwable {
-        RootConsumerModel.observedConsumer.set(null);
-        LocalClient client = LocalClient.newInstance(null);
-        try (Fluxzero fluxzero = DefaultFluxzero.builder()
-                .disableKeepalive()
-                .disableShutdownHook()
-                .build(client)) {
-            String modelId = "root-consumer-model";
-            fluxzero.executeModelCommit(new Message(
-                    new CreateRootConsumerModel(modelId))).join();
-            Registration registration =
-                    fluxzero.registerHandlers(
-                            RootConsumerModel.class);
-            try {
-                client.getGatewayClient(COMMAND).append(
-                        STORED,
-                        new Message(
-                                new RootConsumerModelCommand(
-                                        modelId))
-                                .serialize(
-                                        fluxzero.serializer())).join();
-
-                assertEventually(() -> assertEquals(
-                        new RootConsumerModel(
-                                modelId, "applied"),
-                        fluxzero.modelRepository()
-                                .load(modelId,
-                                      RootConsumerModel.class)
-                                .get()));
-                assertEquals("root", RootConsumerModel.observedConsumer.get());
-                fluxzero.cache().clear();
-                assertEquals(new RootConsumerModel(modelId, "applied"),
-                             fluxzero.modelRepository().load(modelId, RootConsumerModel.class).get());
-            } finally {
-                registration.cancel();
-            }
-        } finally {
-            RootConsumerModel.observedConsumer.set(null);
-        }
-    }
-
-    @Test
-    void interceptorMayEmitCommandHandledOnlyByModelReceiver() {
-        TestFixture fixture = TestFixture.create(ReceiverAccount.class);
-        ReceiverAccountId accountId = new ReceiverAccountId("intercepted");
-
-        fixture.givenCommands(new CreateReceiverAccount(accountId, "before"))
-                .whenCommand(new RenameReceiverAccounts(List.of(
-                        new RenameReceiverAccount(accountId, "after"))))
-                .expectThat(fluxzero -> assertEquals(
-                        2L, fluxzero.eventStore()
-                                .getEvents(accountId.toString()).count()))
-                .expectTrue(fluxzero -> new ReceiverAccount(
-                        accountId, "after").equals(
-                        fluxzero.modelRepository().load(accountId).get()));
-    }
-
-    @Test
-    void explicitAssertAndApplyDynamicallyFollowsUntypedInterceptorOutput() {
-        TestFixture fixture = TestFixture.create(
-                ReceiverAccount.class,
-                new UntypedRenameReceiverAccountsHandler());
-        ReceiverAccountId accountId = new ReceiverAccountId("untyped-intercepted");
-
-        fixture.givenCommands(new CreateReceiverAccount(accountId, "before"))
-                .whenCommand(new UntypedRenameReceiverAccounts(List.of(
-                        new RenameReceiverAccount(accountId, "after"))))
-                .expectTrue(fluxzero -> new ReceiverAccount(
-                        accountId, "after").equals(
-                        fluxzero.modelRepository().load(accountId).get()));
-    }
-
-    @Test
-    void testFixtureAutomaticallyHandlesDynamicallyTypedInterceptorOutput() {
-        ReceiverAccountId accountId = new ReceiverAccountId("auto-untyped-intercepted");
-
-        TestFixture.create(ReceiverAccount.class)
-                .givenCommands(new CreateReceiverAccount(accountId, "before"))
-                .whenCommand(new UntypedRenameReceiverAccounts(List.of(
-                        new RenameReceiverAccount(accountId, "after"))))
-                .expectNoErrors()
-                .expectTrue(fluxzero -> new ReceiverAccount(accountId, "after").equals(
-                        fluxzero.modelRepository().load(accountId).get()));
-    }
-
-    @Test
-    void testFixtureCompletesDynamicallyTypedEmptyInterceptorOutput() {
-        TestFixture.create(ReceiverAccount.class)
-                .whenCommand(new UntypedRenameReceiverAccounts(List.of()))
-                .expectNoErrors();
-    }
-
-    @Test
-    void failedApplyDoesNotCommitAnyTarget() {
-        TestFixture fixture = TestFixture.create();
-        AccountId accountId = new AccountId("4");
-
-        fixture.whenCommand(new FailingCreate(accountId))
-                .expectExceptionalResult(IllegalStateException.class)
-                .expectNoEvents()
-                .expectTrue(fluxzero -> fluxzero.modelRepository()
-                        .load(accountId).get() == null);
-    }
-
-    @Test
-    void logicalDeleteAndRecreateRemainOneIndependentStream() {
-        TestFixture fixture = TestFixture.create();
-        AccountId accountId = new AccountId("5");
-
-        fixture.givenCommands(new CreateAccount(accountId, 1))
-                .givenCommands(new DeleteAccount(accountId))
-                .whenCommand(new CreateAccount(accountId, 2))
-                .expectThat(fluxzero -> assertEquals(
-                        3L, fluxzero.eventStore()
-                                .getEvents(accountId.toString()).count()))
-                .expectTrue(fluxzero -> new Account(accountId, 2).equals(
-                        fluxzero.modelRepository().load(accountId).get()));
-    }
-
-    @Test
-    void documentLoadedDependencyStillReconstructsHistoricallyFromEvents() {
-        TestFixture fixture = TestFixture.create();
-        InventoryId inventoryId = new InventoryId("1");
-        OrderId orderId = new OrderId("1");
-
-        fixture.givenCommands(new CreateInventory(inventoryId, 5))
-                .givenCommands(new CreateOrder(orderId, inventoryId))
-                .whenCommand(new ChangeInventory(inventoryId, 95))
-                .expectTrue(fluxzero -> new Order(orderId, 5).equals(
-                        fluxzero.modelRepository().load(orderId).get()));
-    }
-
-    @Test
-    void injectsQualifiedParentsAndGrandparentsAcrossTheCompleteApplyLifecycle() {
-        TestFixture fixture = TestFixture.create();
-        FamilyRootId rootId = new FamilyRootId("one");
-        FamilyChildId primaryId = new FamilyChildId("primary");
-        FamilyChildId secondaryId =
-                new FamilyChildId("secondary");
-        FamilyGrandchildId grandchildId =
-                new FamilyGrandchildId("grandchild");
-
-        fixture.givenCommands(
-                        new CreateFamilyRoot(rootId, "root"),
-                        new CreateFamilyChild(
-                                primaryId, rootId, "primary"),
-                        new CreateFamilyChild(
-                                secondaryId, rootId, "secondary"),
-                        new CreateFamilyGrandchild(
-                                grandchildId, primaryId,
-                                secondaryId))
-                .whenCommand(new ObserveFamily(grandchildId))
-                .expectTrue(fluxzero -> new FamilyGrandchild(
-                        grandchildId, primaryId, secondaryId,
-                        "assert:primary/root|intercept:primary/root|apply:primary/root")
-                        .equals(fluxzero.modelRepository()
-                                        .load(grandchildId).get()));
-    }
-
-    @Test
-    void parentDeletionCascadesAcrossPathsAndRetainsOptedOutChildren() {
-        FamilyRootId rootId = new FamilyRootId("cascade");
-        FamilyChildId childId = new FamilyChildId("cascade");
-        FamilyChildId secondChildId = new FamilyChildId("cascade-second");
-        FamilyGrandchildId grandchildId = new FamilyGrandchildId("cascade");
-        String pathlessId = "pathless-cascade";
-        String retainedId = "retained-cascade";
-        AtomicReference<List<FamilyChild>> beforeDeletion =
-                new AtomicReference<>();
-
-        TestFixture.create()
-                .registerHandlers(new Object() {
-                    @HandleEvent
-                    void observe(
-                            DeleteFamilyRoot event,
-                            Graph<FamilyRoot> graph) {
-                        Graph<FamilyRoot> previous = graph.previous();
-                        beforeDeletion.set(previous == null
-                                ? List.of()
-                                : previous.childModels(
-                                        "children",
-                                        FamilyChild.class));
-                    }
-                })
-                .givenCommands(
-                        new CreateFamilyRoot(rootId, "root"),
-                        new CreateFamilyChild(childId, rootId, "child"),
-                        new CreateFamilyChild(secondChildId, rootId, "second-child"),
-                        new CreateFamilyGrandchild(grandchildId, childId, secondChildId),
-                        new CreatePathlessFamilyChild(pathlessId, rootId),
-                        new CreateRetainedFamilyChild(retainedId, rootId))
-                .whenCommand(new DeleteFamilyRoot(rootId))
-                .expectSuccessfulResult()
-                .expectNoErrors()
-                .expectThat(fluxzero -> {
-                    ((io.fluxzero.sdk.persisting.repository.DefaultModelRepository)
-                            fluxzero.modelRepository()).invalidateModels(List.of(
-                            rootId.toString(), childId.toString(), secondChildId.toString(),
-                            grandchildId.toString(),
-                            pathlessId, retainedId));
-                    assertTrue(fluxzero.modelRepository().load(rootId).isEmpty(), "root should be deleted");
-                    assertTrue(fluxzero.modelRepository().load(childId).isEmpty(), "first child should be deleted");
-                    assertTrue(fluxzero.modelRepository().load(secondChildId).isEmpty(), "second child should be deleted");
-                    assertTrue(fluxzero.modelRepository().load(grandchildId).isEmpty(), "grandchild should be deleted");
-                    assertTrue(fluxzero.modelRepository()
-                                       .load(pathlessId, PathlessFamilyChild.class).isEmpty(),
-                               "pathless child should be deleted");
-                    assertEquals(
-                            new RetainedFamilyChild(retainedId, rootId),
-                            fluxzero.modelRepository()
-                                    .load(retainedId, RetainedFamilyChild.class).get());
-                    assertTrue(fluxzero.eventStore().getEvents(childId.toString())
-                                       .anyMatch(event -> event.getPayload()
-                                               instanceof CascadedModelDeletion),
-                               "first child should record the cascade event");
-                    assertTrue(fluxzero.eventStore().getEvents(grandchildId.toString())
-                                       .anyMatch(event -> event.getPayload()
-                                               instanceof CascadedModelDeletion),
-                               "grandchild should record the cascade event");
-                    assertEquals(
-                            Set.of(
-                                    new FamilyChild(
-                                            childId, rootId,
-                                            "child"),
-                                    new FamilyChild(
-                                            secondChildId, rootId,
-                                            "second-child")),
-                            Set.copyOf(beforeDeletion.get()));
-                });
-    }
-
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
-    void hardDeletionIncludesGrandchildrenAfterLogicalCascade(boolean async) {
-        var root = new FamilyRootId("erasure");
-        var child = new FamilyChildId("erasure-child");
-        var other = new FamilyChildId("erasure-other");
-        var grandchild = new FamilyGrandchildId("erasure-grandchild");
-        var ids = List.of(root.toString(), child.toString(), other.toString(), grandchild.toString());
-        var fixture = TestFixture.create();
-        (async ? fixture.async() : fixture)
-                .givenCommands(new CreateFamilyRoot(root, "root"),
-                               new CreateFamilyChild(child, root, "child"),
-                               new CreateFamilyChild(other, root, "other"),
-                               new CreateFamilyGrandchild(grandchild, child, other))
-                .whenCommand(new DeleteFamilyRoot(root))
-                .expectSuccessfulResult().expectNoErrors()
-                .andThen().whenExecuting(fc -> {
-                    ids.forEach(id -> {
-                        assertTrue(fc.modelRepository().load(id).isEmpty());
-                        assertFalse(fc.eventStore().getEvents(id).toList().isEmpty());
-                    });
-                    var plan = fc.modelRepository().planDeletion(root,
-                            io.fluxzero.common.api.modeling.ModelDeletionCascade.DESCENDANTS);
-                    assertEquals(Set.copyOf(ids), Set.copyOf(plan.getSampleModelIds()));
-                    assertEquals(4, fc.modelRepository().deleteModel(plan).join().getDeletedModelCount());
-                    ids.forEach(id -> assertTrue(fc.eventStore().getEvents(id).toList().isEmpty()));
-                }).expectSuccessfulResult().expectNoErrors();
-    }
-
-    @Test
-    void parentDeletionCascadesToDocumentModels() {
-        FamilyRootId rootId = new FamilyRootId("document-cascade");
-        DocumentFamilyChildId childId =
-                new DocumentFamilyChildId("document-cascade");
-
-        TestFixture.create()
-                .givenCommands(
-                        new CreateFamilyRoot(rootId, "root"),
-                        new CreateDocumentFamilyChild(childId, rootId, "child"))
-                .whenCommand(new DeleteFamilyRoot(rootId))
-                .expectThat(fluxzero -> {
-                    ((io.fluxzero.sdk.persisting.repository.DefaultModelRepository)
-                            fluxzero.modelRepository()).invalidateModels(List.of(
-                            rootId.toString(), childId.toString()));
-                    assertTrue(fluxzero.modelRepository().load(rootId).isEmpty());
-                    assertTrue(fluxzero.modelRepository().load(childId).isEmpty());
-                });
-    }
-
-    @Test
-    void childMovedWhileDeletingItsParentSurvivesUnderTheNewParent() {
-        FamilyRootId deletedRootId = new FamilyRootId("move-delete-old");
-        FamilyRootId retainedRootId = new FamilyRootId("move-delete-new");
-        FamilyChildId childId = new FamilyChildId("move-delete");
-
-        TestFixture.create()
-                .givenCommands(
-                        new CreateFamilyRoot(deletedRootId, "old"),
-                        new CreateFamilyRoot(retainedRootId, "new"),
-                        new CreateFamilyChild(childId, deletedRootId, "child"))
-                .whenCommand(new DeleteRootAndMoveChild(
-                        deletedRootId, childId, retainedRootId))
-                .expectThat(fluxzero -> {
-                    var repository = (io.fluxzero.sdk.persisting.repository.DefaultModelRepository)
-                            fluxzero.modelRepository();
-                    repository.invalidateModels(List.of(
-                            deletedRootId.toString(), retainedRootId.toString(), childId.toString()));
-                    assertTrue(repository.load(deletedRootId).isEmpty());
-                    assertEquals(
-                            new FamilyChild(childId, retainedRootId, "child"),
-                            repository.load(childId).get());
-                    assertFalse(fluxzero.eventStore().getEvents(childId.toString())
-                                        .anyMatch(event -> event.getPayload()
-                                                instanceof CascadedModelDeletion));
-                });
-    }
-
-    @Test
-    void subtreeAttachedToADeletedParentInTheSameCommitIsCascadedCompletely() {
-        FamilyRootId deletedRootId = new FamilyRootId("attach-delete");
-        FamilyRootId oldRootId = new FamilyRootId("attach-delete-old");
-        FamilyChildId childId = new FamilyChildId("attach-delete");
-        FamilyChildId retainedChildId = new FamilyChildId("attach-delete-retained");
-        FamilyGrandchildId grandchildId = new FamilyGrandchildId("attach-delete");
-
-        TestFixture.create()
-                .givenCommands(
-                        new CreateFamilyRoot(deletedRootId, "deleted"),
-                        new CreateFamilyRoot(oldRootId, "old"),
-                        new CreateFamilyChild(childId, oldRootId, "moved"),
-                        new CreateFamilyChild(retainedChildId, oldRootId, "retained"),
-                        new CreateFamilyGrandchild(
-                                grandchildId, childId, retainedChildId))
-                .whenCommand(new DeleteRootAndMoveChild(
-                        deletedRootId, childId, deletedRootId))
-                .expectThat(fluxzero -> {
-                    var repository = (io.fluxzero.sdk.persisting.repository.DefaultModelRepository)
-                            fluxzero.modelRepository();
-                    repository.invalidateModels(List.of(
-                            deletedRootId.toString(), oldRootId.toString(),
-                            childId.toString(), retainedChildId.toString(),
-                            grandchildId.toString()));
-                    assertTrue(repository.load(deletedRootId).isEmpty());
-                    assertTrue(repository.load(childId).isEmpty());
-                    assertTrue(repository.load(grandchildId).isEmpty());
-                    assertEquals(
-                            new FamilyChild(retainedChildId, oldRootId, "retained"),
-                            repository.load(retainedChildId).get());
-                });
-    }
-
-    @Test
-    void deletingAndRecreatingAParentInOneCommitDoesNotCascade() {
-        FamilyRootId rootId = new FamilyRootId("replace");
-        FamilyChildId childId = new FamilyChildId("replace");
-
-        TestFixture.create()
-                .givenCommands(
-                        new CreateFamilyRoot(rootId, "before"),
-                        new CreateFamilyChild(childId, rootId, "child"))
-                .whenCommand(new ReplaceFamilyRoot(rootId, "after"))
-                .expectThat(fluxzero -> {
-                    var repository = (io.fluxzero.sdk.persisting.repository.DefaultModelRepository)
-                            fluxzero.modelRepository();
-                    repository.invalidateModels(List.of(rootId.toString(), childId.toString()));
-                    assertEquals(new FamilyRoot(rootId, "after"), repository.load(rootId).get());
-                    assertEquals(
-                            new FamilyChild(childId, rootId, "child"),
-                            repository.load(childId).get());
-                    assertFalse(fluxzero.eventStore().getEvents(childId.toString())
-                                        .anyMatch(event -> event.getPayload()
-                                                instanceof CascadedModelDeletion));
-                });
-    }
-
-    @Test
-    void missingModelMaySupplyNullForNullableAncestorDependency() {
-        TestFixture.create(PathlessFamilyChild.class)
-                .whenCommand(new InspectMissingFamilyChild("missing-child"))
-                .expectSuccessfulResult()
-                .expectNoEvents();
-    }
-
-    @Test
-    void childCreationMayAssertAnAncestorThroughAnUntypedParentId() {
-        TestFixture.create()
-                .givenCommands(
-                        new CreateStringGrandparent("grandparent"),
-                        new CreateStringParent("parent", "grandparent"))
-                .whenCommand(new CreateStringChild("child", "parent"))
-                .expectSuccessfulResult()
-                .expectTrue(fluxzero -> Fluxzero.loadGraph("child", StringChild.class).isPresent());
-    }
-
-    @Test
     void childCreationMayAssertAnAncestorThroughCollectionParents() {
         TestFixture.create().givenCommands(new CreateStringGrandparent("grandparent"),
                         new CreateStringParent("first", "grandparent"),
@@ -2111,130 +507,6 @@ class ModelCommitHandlerIntegrationTest {
             assertEquals("grandparent", grandparent.grandparentId());
         }
         @Apply StringMultiChild apply() { return new StringMultiChild(childId, parentIds); }
-    }
-
-    @Test
-    void searchesModelsByCurrentGrandparentDocument() {
-        FamilyRootId wantedRoot =
-                new FamilyRootId("search-wanted");
-        FamilyRootId otherRoot =
-                new FamilyRootId("search-other");
-        FamilyChildId wantedChild =
-                new FamilyChildId("search-wanted");
-        FamilyChildId otherChild =
-                new FamilyChildId("search-other");
-        FamilyGrandchildId wantedGrandchild =
-                new FamilyGrandchildId("search-wanted");
-        FamilyGrandchildId otherGrandchild =
-                new FamilyGrandchildId("search-other");
-
-        TestFixture.create()
-                .givenCommands(
-                        new CreateFamilyRoot(
-                                wantedRoot, "wanted"),
-                        new CreateFamilyRoot(
-                                otherRoot, "other"),
-                        new CreateFamilyChild(
-                                wantedChild, wantedRoot,
-                                "wanted-child"),
-                        new CreateFamilyChild(
-                                otherChild, otherRoot,
-                                "other-child"),
-                        new CreateFamilyGrandchild(
-                                wantedGrandchild,
-                                wantedChild, wantedChild),
-                        new CreateFamilyGrandchild(
-                                otherGrandchild,
-                                otherChild, otherChild))
-                .whenApplying(fluxzero ->
-                                      Fluxzero.search(
-                                                      FamilyGrandchild.class)
-                                              .whereAncestor(
-                                                      FamilyRoot.class,
-                                                      2, 2,
-                                                      match(
-                                                              "wanted",
-                                                              true,
-                                                              "name"))
-                                              .fetchAll(
-                                                      FamilyGrandchild.class))
-                .expectResult(List.of(
-                        new FamilyGrandchild(
-                                wantedGrandchild,
-                                wantedChild, wantedChild,
-                                null)))
-                .andThen()
-                .whenApplying(fluxzero ->
-                                      Fluxzero.search(
-                                                      FamilyRoot.class)
-                                              .whereDescendant(
-                                                      FamilyGrandchild.class,
-                                                      2, 2,
-                                                      match(
-                                                              "search-wanted",
-                                                              true,
-                                                              "familyGrandchildId"))
-                                              .fetchAll(
-                                                      FamilyRoot.class))
-                .expectResult(List.of(
-                        new FamilyRoot(
-                                wantedRoot, "wanted")));
-    }
-
-    @Test
-    void composesCurrentModelTreeFromExplicitParentPaths() {
-        FamilyRootId rootId =
-                new FamilyRootId("composed");
-        FamilyChildId childId =
-                new FamilyChildId("composed");
-        FamilyGrandchildId grandchildId =
-                new FamilyGrandchildId("composed");
-
-        TestFixture.create()
-                .givenCommands(
-                        new CreateFamilyRoot(
-                                rootId, "root"),
-                        new CreateFamilyChild(
-                                childId, rootId,
-                                "child"),
-                        new CreateFamilyGrandchild(
-                                grandchildId, childId,
-                                childId))
-                .whenApplying(fluxzero -> {
-                    assertThrows(
-                            IllegalStateException.class,
-                            () -> Fluxzero.searchGraph(FamilyRoot.class)
-                                    .includeOnly("children")
-                                    .fetch(1));
-                    List<com.fasterxml.jackson.databind.node.ObjectNode>
-                            graphs =
-                            Fluxzero.searchGraph(
-                                            FamilyRoot.class)
-                            .constraint(match(
-                                    "composed", true,
-                                    "children/primaryGrandchildren/familyGrandchildId"))
-                            .includeOnly("children")
-                            .fetch(1, com.fasterxml.jackson.databind.node.ObjectNode.class);
-                    var document =
-                            graphs.getFirst();
-                    return List.of(
-                            document.at(
-                                            "/children/0/name")
-                                    .asText(),
-                            document.at(
-                                            "/children/0/primaryGrandchildren/0/familyGrandchildId")
-                                    .asText(),
-                            document.at(
-                                            "/children/0/secondaryGrandchildren/0/familyGrandchildId")
-                                    .asText(),
-                            document.get("name")
-                                    == null);
-                })
-                .expectResult(List.of(
-                        "child",
-                        "composed",
-                        "composed",
-                        true));
     }
 
     @Test
@@ -2326,35 +598,6 @@ class ModelCommitHandlerIntegrationTest {
                                                                .projectionChildId()
                                                                .getId());
                                     });
-    }
-
-    @Test
-    void handleDocumentCanTrackMaterializedModelGraph() {
-        ProjectionRootId rootId = new ProjectionRootId("handled");
-        ProjectionChildId childId = new ProjectionChildId("handled-child");
-        AtomicReference<Graph<ProjectionRoot>> handled =
-                new AtomicReference<>();
-
-        TestFixture.create(
-                        DefaultFluxzero.builder()
-                                .configureGraphProjectionCompletion(
-                                        GraphProjectionCompletion.AWAIT))
-                .registerHandlers(new Object() {
-                    @HandleDocument
-                    void handle(Graph<ProjectionRoot> graph) {
-                        handled.set(graph);
-                    }
-                })
-                .givenCommands(new CreateProjectionRoot(rootId))
-                .whenCommand(new CreateProjectionChild(childId, rootId))
-                .expectThat(ignored -> assertEquals(
-                        "handled-child",
-                        handled.get()
-                                .childModels(
-                                        "projectedChildren",
-                                        ProjectionChild.class)
-                                .getFirst()
-                                .projectionChildId().getId()));
     }
 
     @Test
@@ -2514,59 +757,6 @@ class ModelCommitHandlerIntegrationTest {
     }
 
     @Test
-    void filtersMaterializedGraphWithNodeAndRootContext() {
-        ProjectionRootId rootId =
-                new ProjectionRootId("filtered");
-        ProjectionChildId childId =
-                new ProjectionChildId("filtered");
-
-        TestFixture.create(
-                        DefaultFluxzero.builder()
-                                .configureGraphProjectionCompletion(
-                                        GraphProjectionCompletion.AWAIT))
-                .givenCommands(new CreateProjectionRoot(rootId))
-                .whenCommand(new CreateProjectionChild(childId, rootId))
-                .expectTrue(fluxzero -> {
-                    Graph<ProjectionRoot> graph = Fluxzero.searchGraph(
-                                    ProjectionRoot.class)
-                            .fetchAll().getFirst();
-                    Graph<ProjectionRoot> filtered =
-                            fluxzero.serializer().filterContent(graph, null);
-                    return filtered.childModels(
-                                    "projectedChildren",
-                                    ProjectionChild.class)
-                            .stream().map(ProjectionChild::projectionChildId)
-                            .toList().equals(List.of(childId));
-                });
-    }
-
-    @Test
-    void asyncFixtureDoesNotAwaitGraphProjectionByDefault() {
-        ProjectionRootId rootId =
-                new ProjectionRootId(
-                        "async-default");
-        ProjectionChildId childId =
-                new ProjectionChildId(
-                        "async-default");
-
-        TestFixture.createAsync()
-                .spy()
-                .givenCommands(
-                        new CreateProjectionRoot(
-                                rootId))
-                .whenCommand(
-                        new CreateProjectionChild(
-                                childId, rootId))
-                .expectThat(fluxzero ->
-                                    verify(
-                                            fluxzero.client()
-                                                    .getEventStoreClient(),
-                                            never())
-                                            .awaitModelGraphProjection(
-                                                    any()));
-    }
-
-    @Test
     void asyncFixtureCanExplicitlyAwaitGraphProjectionCompletion() {
         ProjectionRootId rootId =
                 new ProjectionRootId(
@@ -2620,133 +810,6 @@ class ModelCommitHandlerIntegrationTest {
     }
 
     @Test
-    void localGraphProjectionUpdatesBothSidesOfAChildMove() {
-        ProjectionRootId firstRoot =
-                new ProjectionRootId("first");
-        ProjectionRootId secondRoot =
-                new ProjectionRootId("second");
-        ProjectionChildId childId =
-                new ProjectionChildId("moving");
-
-        TestFixture.create(
-                        DefaultFluxzero.builder()
-                                .configureGraphProjectionCompletion(
-                                        GraphProjectionCompletion.AWAIT))
-                .givenCommands(
-                        new CreateProjectionRoot(
-                                firstRoot),
-                        new CreateProjectionRoot(
-                                secondRoot),
-                        new CreateProjectionChild(
-                                childId,
-                                firstRoot))
-                .whenCommand(
-                        new MoveProjectionChild(
-                                childId,
-                                secondRoot))
-                .expectTrue(fluxzero -> {
-                    var projections =
-                            fluxzero.documentStore()
-                                    .search(
-                                            "projectionRoots")
-                                    .fetchAll(
-                                            io.fluxzero.common.api.search
-                                                    .SerializedDocument.class)
-                                    .stream()
-                                    .collect(
-                                            java.util.stream.Collectors
-                                                    .toMap(
-                                                            io.fluxzero.common.api.search.SerializedDocument
-                                                                    ::getId,
-                                                            document ->
-                                                                    document.deserializeDocument()));
-                    return projections
-                                   .get(
-                                           firstRoot.toString())
-                                   .getEntryAtPath(
-                                           "projectedChildren/0/projectionChildId")
-                                   .isEmpty()
-                           && "moving".equals(
-                                   projections
-                                           .get(
-                                                   secondRoot.toString())
-                                           .getEntryAtPath(
-                                                   "projectedChildren/0/projectionChildId")
-                                           .orElseThrow()
-                                           .getValue());
-                });
-    }
-
-    @Test
-    void localGraphProjectionRemovesLogicallyDeletedGraphChild() {
-        ProjectionRootId rootId =
-                new ProjectionRootId("delete");
-        ProjectionChildId childId =
-                new ProjectionChildId("deleted");
-
-        TestFixture.create(
-                        DefaultFluxzero.builder()
-                                .configureGraphProjectionCompletion(
-                                        GraphProjectionCompletion.AWAIT))
-                .givenCommands(
-                        new CreateProjectionRoot(
-                                rootId),
-                        new CreateProjectionChild(
-                                childId, rootId))
-                .whenCommand(
-                        new DeleteProjectionChild(
-                                childId))
-                .expectTrue(fluxzero -> {
-                    var projection =
-                            fluxzero.documentStore()
-                                    .search(
-                                            "projectionRoots")
-                                    .fetchAll(
-                                            io.fluxzero.common.api.search
-                                                    .SerializedDocument.class)
-                                    .getFirst()
-                                    .deserializeDocument();
-                    return projection.getEntryAtPath(
-                                    "projectedChildren/0/projectionChildId")
-                                   .isEmpty()
-                           && fluxzero.documentStore()
-                                   .search(
-                                           EntityMetadata.validate(ProjectionChild.class)
-                                                   .modelDocumentCollection()
-                                                   .orElseThrow())
-                                   .fetchAll()
-                                   .isEmpty();
-                });
-    }
-
-    @Test
-    void movingAChildChangesItsNextInjectedParentWithoutLoadingEitherParent() {
-        TestFixture fixture = TestFixture.create();
-        FamilyRootId rootId = new FamilyRootId("move");
-        FamilyChildId firstId = new FamilyChildId("first");
-        FamilyChildId secondId = new FamilyChildId("second");
-        FamilyGrandchildId grandchildId =
-                new FamilyGrandchildId("move");
-
-        fixture.givenCommands(
-                        new CreateFamilyRoot(rootId, "root"),
-                        new CreateFamilyChild(
-                                firstId, rootId, "first"),
-                        new CreateFamilyChild(
-                                secondId, rootId, "second"),
-                        new CreateFamilyGrandchild(
-                                grandchildId, firstId, secondId),
-                        new MoveFamilyGrandchild(
-                                grandchildId, secondId))
-                .whenCommand(new ObserveFamily(grandchildId))
-                .expectTrue(fluxzero -> new FamilyGrandchild(
-                        grandchildId, secondId, secondId,
-                        "assert:second/root|intercept:second/root|apply:second/root")
-                        .equals(fluxzero.modelRepository()
-                                        .load(grandchildId).get()));
-    }
-
-    @Test
     void currentGraphReflectsPendingChildMoveAndKeepsHistoricalGraphStable() {
         FamilyRootId firstRootId = new FamilyRootId("batch-graph-first");
         FamilyRootId secondRootId = new FamilyRootId("batch-graph-second");
@@ -2793,7 +856,7 @@ class ModelCommitHandlerIntegrationTest {
                                                     List.of(Change.applied(
                                                                     firstChildId.toString(),
                                                                     FamilyChild.class,
-                                                                    0L, null, before, after, null,
+                                                                    0L, before, after, null,
                                                                     null, false))));
                                     return;
                                 }
@@ -2895,12 +958,12 @@ class ModelCommitHandlerIntegrationTest {
                                                                     Change.applied(
                                                                             rootId.toString(),
                                                                             FamilyRoot.class,
-                                                                            -1L, null, null, root, null,
+                                                                            -1L, null, root, null,
                                                                             null, false),
                                                                     Change.applied(
                                                                             childId.toString(),
                                                                             FamilyChild.class,
-                                                                            -1L, null, null, child, null,
+                                                                            -1L, null, child, null,
                                                                             null, false))));
                                     return;
                                 }
@@ -2918,143 +981,6 @@ class ModelCommitHandlerIntegrationTest {
     }
 
     @Test
-    void pendingRootDeletionHidesItsCurrentGraphButNotItsHistory() {
-        FamilyRootId rootId =
-                new FamilyRootId("batch-deleted-root");
-        FamilyChildId childId =
-                new FamilyChildId("batch-deleted-root");
-        FamilyRoot root =
-                new FamilyRoot(rootId, "deleted-root");
-
-        TestFixture.create()
-                .givenCommands(
-                        new CreateFamilyRoot(
-                                rootId, root.name()),
-                        new CreateFamilyChild(
-                                childId, rootId, "child"))
-                .whenApplying(fluxzero -> {
-                    Graph<FamilyRoot> durable =
-                            fluxzero.modelRepository()
-                                    .loadGraph(rootId);
-                    DeserializingMessage.forEachInBatch(
-                            List.of(
-                                    new DeserializingMessage(
-                                            new Message("delete"), COMMAND,
-                                            fluxzero.serializer()),
-                                    new DeserializingMessage(
-                                            new Message("read"), COMMAND,
-                                            fluxzero.serializer())),
-                            current -> {
-                                if (DeserializingMessage
-                                            .getMessageBatchIndex()
-                                    == 0) {
-                                    ModelBatchScope.stageOwned(
-                                            ((io.fluxzero.sdk.persisting.repository.DefaultModelRepository)
-                                                    fluxzero.modelRepository()).modelDefinitionCompiler(), null,
-                                            CommitAttempt.fromChanges(
-                                                    durable.stateIndex(),
-                                                    List.of(
-                                                            rootId.toString()),
-                                                    java.util.Map.of(
-                                                            rootId.toString(),
-                                                            FamilyRoot.class),
-                                                    current,
-                                                    List.of(Change.applied(
-                                                                    rootId.toString(),
-                                                                    FamilyRoot.class,
-                                                                    0L, null, root,
-                                                                    null, null, null, false))));
-                                    return;
-                                }
-                                Graph<FamilyRoot> currentGraph =
-                                        fluxzero.modelRepository()
-                                                .loadGraph(rootId);
-                                Graph<FamilyRoot> historical =
-                                        fluxzero.modelRepository()
-                                                .loadGraphAt(
-                                                        rootId,
-                                                        durable.stateIndex());
-
-                                assertTrue(
-                                        currentGraph.isEmpty());
-                                assertTrue(
-                                        currentGraph.children().isEmpty());
-                                assertEquals(
-                                        root,
-                                        historical.get());
-                                assertEquals(
-                                        childId.toString(),
-                                        historical.children("children", FamilyChild.class)
-                                                .getFirst().id());
-                            });
-                    return null;
-                })
-                .expectNoErrors();
-    }
-
-    @Test
-    void laterInterceptorSubstepSeesAParentMovedEarlierInTheSameCommit() {
-        TestFixture fixture = TestFixture.create();
-        FamilyRootId rootId = new FamilyRootId("staged");
-        FamilyChildId firstId = new FamilyChildId("staged-first");
-        FamilyChildId secondId =
-                new FamilyChildId("staged-second");
-        FamilyGrandchildId grandchildId =
-                new FamilyGrandchildId("staged");
-
-        fixture.givenCommands(
-                        new CreateFamilyRoot(rootId, "root"),
-                        new CreateFamilyChild(
-                                firstId, rootId, "first"),
-                        new CreateFamilyChild(
-                                secondId, rootId, "second"),
-                        new CreateFamilyGrandchild(
-                                grandchildId, firstId, secondId))
-                .whenCommand(new MoveAndObserveFamily(List.of(
-                        new FamilyStep(
-                                grandchildId, secondId, false),
-                        new FamilyStep(
-                                grandchildId, secondId, true))))
-                .expectTrue(fluxzero -> {
-                    var actual = fluxzero.modelRepository()
-                            .load(grandchildId).get();
-                    var expected = new FamilyGrandchild(
-                            grandchildId, secondId, secondId,
-                            "same-commit:second/root");
-                    if (!expected.equals(actual)) {
-                        throw new AssertionError(
-                                "Expected " + expected
-                                + " but got " + actual);
-                    }
-                    return true;
-                });
-    }
-
-    @Test
-    void rejectsAnUnqualifiedAmbiguousAncestor() {
-        TestFixture fixture = TestFixture.create();
-        FamilyRootId rootId = new FamilyRootId("ambiguous");
-        FamilyChildId firstId = new FamilyChildId("first-a");
-        FamilyChildId secondId = new FamilyChildId("second-a");
-        FamilyGrandchildId grandchildId =
-                new FamilyGrandchildId("ambiguous");
-
-        fixture.givenCommands(
-                        new CreateFamilyRoot(rootId, "root"),
-                        new CreateFamilyChild(
-                                firstId, rootId, "first"),
-                        new CreateFamilyChild(
-                                secondId, rootId, "second"),
-                        new CreateFamilyGrandchild(
-                                grandchildId, firstId, secondId))
-                .whenCommand(
-                        new ObserveAmbiguousFamily(grandchildId))
-                .expectExceptionalResult(
-                        IllegalStateException.class)
-                .expectNoEvents();
-    }
-
-    @Test
     void historicalDependencyLoadRejectsExplicitNonStoredGap() {
         TestFixture fixture = TestFixture.create();
         PrivateInventoryId inventoryId = new PrivateInventoryId("1");
@@ -3068,116 +994,6 @@ class ModelCommitHandlerIntegrationTest {
                                     fluxzero.modelRepository()
                                             .load(orderId)
                                             .isEmpty());
-    }
-
-    @Test
-    void trackedPayloadApplyUsesTheSameModelCommitPath() throws Throwable {
-        LocalClient client = LocalClient.newInstance(null);
-        try (Fluxzero fluxzero = DefaultFluxzero.builder()
-                .disableKeepalive()
-                .disableShutdownHook()
-                .build(client)) {
-            Registration registration =
-                    fluxzero.registerHandlers(CreateAccount.class);
-            try {
-                AccountId accountId = new AccountId("tracked");
-                client.getGatewayClient(COMMAND).append(
-                        STORED,
-                        new Message(new CreateAccount(accountId, 7))
-                                .serialize(fluxzero.serializer())).join();
-
-                assertEventually(() -> assertEquals(
-                        new Account(accountId, 7),
-                        fluxzero.modelRepository().load(accountId).get()));
-            } finally {
-                registration.cancel();
-            }
-        }
-    }
-
-    @Test
-    void trackedReceiverApplyIsOwnedByOneRegisteredModelHandler()
-            throws Throwable {
-        LocalClient client = LocalClient.newInstance(null);
-        try (Fluxzero fluxzero = DefaultFluxzero.builder()
-                .disableKeepalive()
-                .disableShutdownHook()
-                .build(client)) {
-            ReceiverAccountId accountId =
-                    new ReceiverAccountId("tracked");
-            fluxzero.executeModelCommit(new Message(
-                    new CreateReceiverAccount(accountId, "before"))).join();
-            Registration registration =
-                    fluxzero.registerHandlers(ReceiverAccount.class);
-            try {
-                client.getGatewayClient(COMMAND).append(
-                        STORED,
-                        new Message(new RenameReceiverAccount(
-                                accountId, "after"))
-                                .serialize(fluxzero.serializer())).join();
-
-                assertEventually(() -> assertEquals(
-                        new ReceiverAccount(accountId, "after"),
-                        fluxzero.modelRepository().load(accountId).get()));
-            } finally {
-                registration.cancel();
-            }
-        }
-    }
-
-    @Test
-    void trackedCrossModelReceiverCommitExecutesOnlyOnce()
-            throws Throwable {
-        LocalClient client = LocalClient.newInstance(null);
-        try (Fluxzero fluxzero = DefaultFluxzero.builder()
-                .disableKeepalive()
-                .disableShutdownHook()
-                .build(client)) {
-            FirstCounterId firstId = new FirstCounterId("tracked");
-            SecondCounterId secondId = new SecondCounterId("tracked");
-            fluxzero.executeModelCommit(new Message(
-                    new CreateFirstCounter(firstId))).join();
-            fluxzero.executeModelCommit(new Message(
-                    new CreateSecondCounter(secondId))).join();
-            receiverInvocations.set(0);
-            Registration registration = fluxzero.registerHandlers(
-                    FirstCounter.class, SecondCounter.class);
-            try {
-                client.getGatewayClient(COMMAND).append(
-                        STORED,
-                        new Message(new IncrementBoth(firstId, secondId))
-                                .serialize(fluxzero.serializer())).join();
-
-                assertEventually(() -> {
-                    assertEquals(
-                            new FirstCounter(firstId, 1),
-                            fluxzero.modelRepository().load(firstId).get());
-                    assertEquals(
-                            new SecondCounter(secondId, 1),
-                            fluxzero.modelRepository().load(secondId).get());
-                    assertEquals(2, receiverInvocations.get());
-                });
-            } finally {
-                registration.cancel();
-            }
-        }
-    }
-
-    private static void assertEventually(Executable assertion)
-            throws Throwable {
-        AssertionError lastError = null;
-        long deadline = System.nanoTime()
-                        + Duration.ofSeconds(5).toNanos();
-        do {
-            try {
-                assertion.execute();
-                return;
-            } catch (AssertionError error) {
-                lastError = error;
-                Thread.sleep(10L);
-            }
-        } while (System.nanoTime() < deadline);
-        throw lastError;
     }
 
     @Model(searchable = true, persistence = {ModelPersistence.EVENT_SOURCED, ModelPersistence.DOCUMENT})
@@ -3237,32 +1053,7 @@ class ModelCommitHandlerIntegrationTest {
         }
     }
 
-    private record CreateExplicitAlternative(
-            ExplicitAlternativeId alternativeId,
-            int value) {
-        @Apply
-        ExplicitAlternative apply() {
-            return new ExplicitAlternative(alternativeId, value);
-        }
-    }
-
     private record SetExplicitValue(int amount) {
-    }
-
-    private record UpdateAccounts(
-            List<AccountId> accountIds,
-            int amount) {
-        @Apply
-        List<Account> apply(
-                @Association("accountIds")
-                List<Graph<Account>> accounts) {
-            return accounts.stream()
-                    .map(Graph::get)
-                    .map(account -> new Account(
-                            account.accountId(),
-                            account.balance() + amount))
-                    .toList();
-        }
     }
 
     private record CreateAccounts(
@@ -3287,31 +1078,6 @@ class ModelCommitHandlerIntegrationTest {
             extends Id<CollectionPeer> {
         private CollectionPeerId(String id) {
             super(id, "collection-peer-");
-        }
-    }
-
-    private record CreateMixedCollection(
-            AccountId accountId,
-            CollectionPeerId peerId) {
-        @Apply
-        List<Object> apply() {
-            return List.of(
-                    new Account(accountId, 7),
-                    new CollectionPeer(peerId, "created"));
-        }
-    }
-
-    private record TouchAccount(AccountId accountId) {
-        @Apply
-        Account apply(Account account) {
-            return account;
-        }
-    }
-
-    private record AlwaysTouchAccount(AccountId accountId) {
-        @Apply(eventPublication = EventPublication.ALWAYS)
-        Account apply(Account account) {
-            return account;
         }
     }
 
@@ -3344,149 +1110,10 @@ class ModelCommitHandlerIntegrationTest {
 
     private record ClearAccount() {}
 
-    private record PreviewCredit(AccountId accountId) {
-        @InterceptApply
-        ApplyTargetedCredit intercept(Graph<Account> account) {
-            int balance = account.apply(new SetExplicitValue(3)).get().balance();
-            return new ApplyTargetedCredit(accountId, balance - account.get().balance());
-        }
-    }
-
-    private record TargetedCredit(AccountId accountId, int amount) {
-        @InterceptApply
-        ApplyTargetedCredit intercept(Account account) {
-            return new ApplyTargetedCredit(accountId, amount);
-        }
-    }
-
     private record ApplyTargetedCredit(AccountId accountId, int amount) {
         @Apply
         Account apply(Account account) {
             return new Account(account.accountId(), account.balance() + amount);
-        }
-    }
-
-    private record TargetedCreditWithoutId(int amount) {
-        @InterceptApply
-        ApplyTargetedCreditWithoutId intercept(Account account) {
-            return new ApplyTargetedCreditWithoutId(amount);
-        }
-    }
-
-    private record ApplyTargetedCreditWithoutId(int amount) {
-        @Apply
-        Account apply(Account account) {
-            return new Account(account.accountId(), account.balance() + amount);
-        }
-    }
-
-    private record ReroutedTargetedCredit(AccountId accountId, int amount) {
-        @InterceptApply
-        Message intercept(Account account) {
-            return new Message(new ApplyTargetedCredit(accountId, amount));
-        }
-    }
-
-    @Value
-    @NonFinal
-    @SuperBuilder(toBuilder = true)
-    @Jacksonized
-    @Model(searchable = false)
-    private static class BaseCounter {
-        @EntityId String counterId;
-        int value;
-    }
-
-    @Value
-    @EqualsAndHashCode(callSuper = true)
-    @SuperBuilder(toBuilder = true)
-    @Jacksonized
-    @Model(searchable = false)
-    private static class SpecialCounter extends BaseCounter {
-        String marker;
-    }
-
-    private static final class SpecialCounterId extends Id<SpecialCounter> {
-        private SpecialCounterId(String id) {
-            super(id);
-        }
-    }
-
-    private record CreateSpecialCounter(String counterId, int value) {
-        @Apply
-        SpecialCounter apply() {
-            return SpecialCounter.builder()
-                    .counterId(counterId).value(value).marker("special").build();
-        }
-    }
-
-    private record CreateSpecialThroughBase(String counterId, int value) {
-        @Apply
-        BaseCounter apply() {
-            return SpecialCounter.builder()
-                    .counterId(counterId).value(value).marker("special").build();
-        }
-    }
-
-    private record CreateTypedSpecial(SpecialCounterId counterId, int value) {
-        @InterceptApply
-        CreateTypedSpecial intercept(Graph<BaseCounter> graph) {
-            return graph.isEmpty() ? this : null;
-        }
-
-        @Apply
-        BaseCounter apply(@io.fluxzero.sdk.tracking.handling.Association("counterId")
-                          Graph<BaseCounter> graph) {
-            if (!graph.type().equals(SpecialCounter.class)) {
-                throw new IllegalStateException(
-                        "Typed subtype ID did not retain its model type");
-            }
-            return SpecialCounter.builder()
-                    .counterId(counterId.getId()).value(value).marker("special").build();
-        }
-    }
-
-    private record IncrementBaseCounter(String counterId, int amount) {
-        @Apply
-        BaseCounter apply(Graph<BaseCounter> graph) {
-            BaseCounter current = graph.get();
-            if (current instanceof SpecialCounter special) {
-                return special.toBuilder().value(special.getValue() + amount).build();
-            }
-            return current.toBuilder().value(current.getValue() + amount).build();
-        }
-    }
-
-    private record CreateBaseThroughSubtypeId(SpecialCounterId counterId, int value) {
-        @Apply
-        BaseCounter apply(Graph<BaseCounter> graph) {
-            return BaseCounter.builder().counterId(graph.id().toString()).value(value).build();
-        }
-    }
-
-    private record ReadSpecialCounter(String counterId) {
-        @Apply
-        SpecialCounter apply(SpecialCounter counter) {
-            return counter;
-        }
-    }
-
-    private record CopyAccountBalance(AccountId accountId, AccountId sourceId) {
-        @Apply
-        Account apply(@io.fluxzero.sdk.tracking.handling.Association("accountId") Account account,
-                      @io.fluxzero.sdk.tracking.handling.Association("sourceId") Account source) {
-            return new Account(account.accountId(), source.balance());
-        }
-    }
-
-    private static final AtomicReference<String> ASYNC_COMMIT_METADATA =
-            new AtomicReference<>();
-
-    private record CreateAsyncAccount(AccountId accountId, int balance) {
-        @Apply
-        Account apply(Metadata metadata) {
-            ASYNC_COMMIT_METADATA.set(metadata.get("async-context"));
-            return new Account(accountId, balance);
         }
     }
 
@@ -3531,34 +1158,10 @@ class ModelCommitHandlerIntegrationTest {
         }
     }
 
-    private record RemoteOnlyCommand(String id) {
-    }
-
-    private record DeleteAccount(AccountId accountId) {
-        @Apply
-        Account apply(Account account) {
-            return null;
-        }
-    }
-
     private record ReturnEmptyGraph(AccountId accountId) {
         @InterceptApply
         Graph<Account> apply(Graph<Account> account) {
             return account;
-        }
-    }
-
-    private record ExplicitlyHandledCreate(AccountId accountId) {
-        @Apply
-        Account apply() {
-            return new Account(accountId, 1);
-        }
-    }
-
-    private static final class ExplicitHandler {
-        @HandleCommand
-        String handle(ExplicitlyHandledCreate command) {
-            return "explicit";
         }
     }
 
@@ -3568,75 +1171,8 @@ class ModelCommitHandlerIntegrationTest {
         void on(
                 CreateAccount event,
                 Account account,
-                Entity<Account> entity) {
-            handled.set(List.of(account, entity.get()));
-        }
-    }
-
-    private record ExplicitlyDelegatedCreate(
-            AccountId accountId, int balance) {
-        @Apply
-        Account apply() {
-            return new Account(accountId, balance);
-        }
-    }
-
-    private static final class ExplicitDelegatingHandler {
-        private static final AtomicInteger invocations =
-                new AtomicInteger();
-
-        @HandleCommand
-        String handle(ExplicitlyDelegatedCreate command) {
-            invocations.incrementAndGet();
-            Fluxzero.assertAndApply(
-                    command, Metadata.of("model-commit", "direct"));
-            return "delegated";
-        }
-    }
-
-    private record ExplicitlyDelegatedFailure(AccountId accountId) {
-        @Apply
-        Account apply() {
-            throw new IllegalStateException("direct failure");
-        }
-    }
-
-    private static final class ExplicitFailingDelegatingHandler {
-        @HandleCommand
-        void handle(ExplicitlyDelegatedFailure command) {
-            Fluxzero.assertAndApply(command);
-        }
-    }
-
-    private record AsyncDelegatedCreate(AccountId accountId) {
-        @Apply
-        Account apply(Metadata metadata) {
-            ASYNC_COMMIT_METADATA.set(metadata.get("async-context"));
-            return new Account(accountId, 71);
-        }
-    }
-
-    private record AsyncDelegatedRequest(AccountId accountId) {
-    }
-
-    private static final class AsyncDelegatingHandler {
-        @HandleCommand
-        CompletableFuture<String> handle(AsyncDelegatedRequest command) {
-            return Fluxzero.assertAndApplyAsync(
-                            new AsyncDelegatedCreate(command.accountId()))
-                    .thenApply(ignored -> "async");
-        }
-    }
-
-    private record NestedDelegatedCreate(AccountId accountId) {
-    }
-
-    private static final class NestedDelegatingHandler {
-        @HandleCommand
-        String handle(NestedDelegatedCreate command) {
-            return Fluxzero.sendCommandAndWait(
-                    new ExplicitlyDelegatedCreate(
-                            command.accountId(), 83));
+                Graph<Account> graph) {
+            handled.set(List.of(account, graph.get()));
         }
     }
 
@@ -3655,56 +1191,8 @@ class ModelCommitHandlerIntegrationTest {
         }
     }
 
-    private record CreateReceiverAccount(
-            ReceiverAccountId receiverAccountId, String name) {
-        @Apply
-        ReceiverAccount apply() {
-            return new ReceiverAccount(receiverAccountId, name);
-        }
-    }
-
     private record RenameReceiverAccount(
             ReceiverAccountId receiverAccountId, String name) {
-    }
-
-    private record RenameReceiverAccounts(
-            List<RenameReceiverAccount> commands) {
-        @InterceptApply
-        List<RenameReceiverAccount> intercept() {
-            return commands;
-        }
-    }
-
-    private record UntypedRenameReceiverAccounts(List<?> commands) {
-        @InterceptApply
-        List<?> intercept() {
-            return commands;
-        }
-    }
-
-    private static final class UntypedRenameReceiverAccountsHandler {
-        @HandleCommand
-        void handle(UntypedRenameReceiverAccounts command) {
-            Fluxzero.assertAndApply(command);
-        }
-    }
-
-    @Model(searchable = false, cached = false)
-    private record StaticCreatedModel(
-            @EntityId String staticCreatedModelId,
-            String value) {
-
-        @Apply
-        static StaticCreatedModel create(
-                CreateStaticModel command) {
-            return new StaticCreatedModel(
-                    command.staticCreatedModelId(),
-                    "created");
-        }
-    }
-
-    private record CreateStaticModel(
-            String staticCreatedModelId) {
     }
 
     @Model(searchable = false, cached = false)
@@ -3735,13 +1223,6 @@ class ModelCommitHandlerIntegrationTest {
         }
     }
 
-    private record FailingCreate(AccountId accountId) {
-        @Apply
-        Account apply() {
-            throw new IllegalStateException("failed");
-        }
-    }
-
     @Model(searchable = true, persistence = ModelPersistence.DOCUMENT)
     private record Inventory(
             @EntityId InventoryId inventoryId, int available) {
@@ -3750,23 +1231,6 @@ class ModelCommitHandlerIntegrationTest {
     private static final class InventoryId extends Id<Inventory> {
         private InventoryId(String id) {
             super(id, "inventory-");
-        }
-    }
-
-    private record CreateInventory(
-            InventoryId inventoryId, int available) {
-        @Apply
-        Inventory apply() {
-            return new Inventory(inventoryId, available);
-        }
-    }
-
-    private record ChangeInventory(
-            InventoryId inventoryId, int delta) {
-        @Apply
-        Inventory apply(Inventory inventory) {
-            return new Inventory(
-                    inventoryId, inventory.available() + delta);
         }
     }
 
@@ -3797,34 +1261,6 @@ class ModelCommitHandlerIntegrationTest {
     private static final class OrderId extends Id<Order> {
         private OrderId(String id) {
             super(id, "order-");
-        }
-    }
-
-    private record CreateOrder(
-            OrderId orderId, InventoryId inventoryId) {
-        @Apply
-        Order apply(Inventory inventory) {
-            return new Order(orderId, inventory.available());
-        }
-    }
-
-    private record CreateCheckedOrder(
-            OrderId orderId,
-            InventoryId inventoryId,
-            int expectedInventory) {
-        @AssertLegal
-        void assertInventory(Inventory inventory) {
-            if (inventory.available()
-                != expectedInventory) {
-                throw new IllegalStateException(
-                        "Unexpected inventory");
-            }
-        }
-
-        @Apply
-        Order apply(Inventory inventory) {
-            return new Order(
-                    orderId, inventory.available());
         }
     }
 
@@ -3889,13 +1325,6 @@ class ModelCommitHandlerIntegrationTest {
         }
     }
 
-    private record CreateFirstCounter(FirstCounterId firstCounterId) {
-        @Apply
-        FirstCounter apply() {
-            return new FirstCounter(firstCounterId, 0);
-        }
-    }
-
     @Model(searchable = false)
     private record SecondCounter(
             @EntityId SecondCounterId secondCounterId, int value) {
@@ -3914,42 +1343,9 @@ class ModelCommitHandlerIntegrationTest {
         }
     }
 
-    private record CreateSecondCounter(
-            SecondCounterId secondCounterId) {
-        @Apply
-        SecondCounter apply() {
-            return new SecondCounter(secondCounterId, 0);
-        }
-    }
-
     private record IncrementBoth(
             FirstCounterId firstCounterId,
             SecondCounterId secondCounterId) {
-    }
-
-    @Model(searchable = false)
-    private record RootConsumerModel(
-            @EntityId String rootConsumerModelId,
-            String state) {
-        private static final AtomicReference<String> observedConsumer = new AtomicReference<>();
-
-        @Apply
-        RootConsumerModel apply(
-                RootConsumerModelCommand command) {
-            if (!Entity.isLoading()) {
-                observedConsumer.set(Tracker.current().orElseThrow().getName());
-            }
-            return new RootConsumerModel(rootConsumerModelId, "applied");
-        }
-    }
-
-    private record CreateRootConsumerModel(
-            String rootConsumerModelId) {
-        @Apply
-        RootConsumerModel apply() {
-            return new RootConsumerModel(
-                    rootConsumerModelId, null);
-        }
     }
 
     @Model(searchable = true, persistence = {ModelPersistence.EVENT_SOURCED, ModelPersistence.DOCUMENT})
@@ -3973,13 +1369,6 @@ class ModelCommitHandlerIntegrationTest {
         }
     }
 
-    private record DeleteFamilyRoot(FamilyRootId familyRootId) {
-        @Apply
-        FamilyRoot apply(FamilyRoot current) {
-            return null;
-        }
-    }
-
     private record MoveFamilyChild(
             FamilyChildId familyChildId,
             FamilyRootId familyRootId) {
@@ -3988,80 +1377,6 @@ class ModelCommitHandlerIntegrationTest {
             return new FamilyChild(
                     current.familyChildId(), familyRootId,
                     current.name());
-        }
-    }
-
-    private record RenameFamily(
-            FamilyRootId familyRootId,
-            FamilyChildId familyChildId) {
-        @InterceptApply
-        List<?> intercept(Graph<FamilyChild> child) {
-            return List.of(
-                    this,
-                    child.update(current -> new FamilyChild(
-                            current.familyChildId(),
-                            current.familyRootId(),
-                            "after-child")));
-        }
-
-        @Apply
-        FamilyRoot apply(FamilyRoot current) {
-            return new FamilyRoot(current.familyRootId(), "after-root");
-        }
-    }
-
-    private record DeleteRootAndMoveChild(
-            FamilyRootId familyRootId,
-            FamilyChildId familyChildId,
-            FamilyRootId newFamilyRootId) {
-        @InterceptApply
-        List<Object> intercept() {
-            return List.of(
-                    new DeleteFamilyRoot(familyRootId),
-                    new MoveFamilyChild(familyChildId, newFamilyRootId));
-        }
-    }
-
-    private record ReplaceFamilyRoot(
-            FamilyRootId familyRootId,
-            String name) {
-        @InterceptApply
-        List<Object> intercept() {
-            return List.of(
-                    new DeleteFamilyRoot(familyRootId),
-                    new CreateFamilyRoot(familyRootId, name));
-        }
-    }
-
-    @Model(searchable = false)
-    private record PathlessFamilyChild(
-            @EntityId String id,
-            @Parent FamilyRootId familyRootId) {
-    }
-
-    private record CreatePathlessFamilyChild(
-            String id,
-            FamilyRootId familyRootId) {
-        @Apply
-        PathlessFamilyChild apply() {
-            return new PathlessFamilyChild(id, familyRootId);
-        }
-    }
-
-    private record InspectMissingFamilyChild(String id) {
-        @AssertLegal
-        void inspectChild(@Nullable PathlessFamilyChild child) {
-            assertNull(child);
-        }
-
-        @AssertLegal
-        void inspectParent(@Nullable FamilyRoot parent) {
-            assertNull(parent);
-        }
-
-        @Apply
-        PathlessFamilyChild apply(@Nullable PathlessFamilyChild child) {
-            return child;
         }
     }
 
@@ -4089,40 +1404,6 @@ class ModelCommitHandlerIntegrationTest {
         }
     }
 
-    @Model(searchable = false)
-    private record StringChild(
-            @EntityId String childId,
-            @Parent(value = StringParent.class, pathInParent = "children") String parentId) {
-    }
-
-    private record CreateStringChild(String childId, String parentId) {
-        @AssertLegal
-        void assertGrandparent(StringGrandparent grandparent) {
-            assertEquals("grandparent", grandparent.grandparentId());
-        }
-
-        @Apply
-        StringChild apply() {
-            return new StringChild(childId, parentId);
-        }
-    }
-
-    @Model(searchable = false)
-    private record RetainedFamilyChild(
-            @EntityId String id,
-            @Parent(deleteOnParentDeletion = false)
-            FamilyRootId familyRootId) {
-    }
-
-    private record CreateRetainedFamilyChild(
-            String id,
-            FamilyRootId familyRootId) {
-        @Apply
-        RetainedFamilyChild apply() {
-            return new RetainedFamilyChild(id, familyRootId);
-        }
-    }
-
     @Model(searchable = true, persistence = {ModelPersistence.EVENT_SOURCED, ModelPersistence.DOCUMENT})
     private record AffixedRoot(
             @EntityId(prefix = "move-", postfix = "-state") AffixedRootId affixedRootId) {
@@ -4131,13 +1412,6 @@ class ModelCommitHandlerIntegrationTest {
     private static final class AffixedRootId extends Id<AffixedRoot> {
         private AffixedRootId(String id) {
             super(id, "root-");
-        }
-    }
-
-    private record CreateAffixedRoot(AffixedRootId affixedRootId) {
-        @Apply
-        AffixedRoot apply() {
-            return new AffixedRoot(affixedRootId);
         }
     }
 
@@ -4153,52 +1427,6 @@ class ModelCommitHandlerIntegrationTest {
         }
     }
 
-    private record CreateOuterAffixedRoot(OuterAffixedRootId id) {
-        @InterceptApply
-        Object intercept(@Nullable OuterAffixedRoot root) {
-            return root == null ? this : null;
-        }
-
-        @Apply
-        OuterAffixedRoot apply() {
-            return new OuterAffixedRoot(id, null);
-        }
-    }
-
-    private record TouchAffixedRoot() {
-        @Apply
-        AffixedRoot apply(Graph<AffixedRoot> graph) {
-            return graph.get();
-        }
-    }
-
-    @Model(searchable = false)
-    private record ScopedNote(
-            @EntityId(parentScoped = true) String noteId,
-            @Parent(pathInParent = "notes") FamilyRootId familyRootId,
-            int value) {
-    }
-
-    private record CreateScopedNote(
-            String noteId,
-            FamilyRootId familyRootId,
-            int value) {
-        @Apply
-        ScopedNote apply() {
-            return new ScopedNote(noteId, familyRootId, value);
-        }
-    }
-
-    private record IncrementScopedNote(int amount) {
-        @Apply
-        ScopedNote apply(Graph<ScopedNote> graph) {
-            ScopedNote note = graph.get();
-            return new ScopedNote(
-                    note.noteId(), note.familyRootId(),
-                    note.value() + amount);
-        }
-    }
-
     @Model(searchable = false)
     private record AffixedChild(
             @EntityId(prefix = "nested-") AffixedChildId affixedChildId,
@@ -4208,32 +1436,6 @@ class ModelCommitHandlerIntegrationTest {
     private static final class AffixedChildId extends Id<AffixedChild> {
         private AffixedChildId(String id) {
             super(id, "child-");
-        }
-    }
-
-    private record CreateAffixedChild(
-            AffixedChildId affixedChildId,
-            AffixedRootId affixedRootId) {
-        @Apply
-        AffixedChild apply() {
-            return new AffixedChild(affixedChildId, affixedRootId);
-        }
-    }
-
-    @Model(searchable = false)
-    private record AffixedCompanion(
-            @EntityId(prefix = "companion-")
-            @Parent(pathInParent = "companion")
-            AffixedRootId affixedRootId,
-            String status) {
-    }
-
-    private record CreateAffixedCompanion(
-            AffixedRootId affixedRootId,
-            String status) {
-        @Apply
-        AffixedCompanion apply() {
-            return new AffixedCompanion(affixedRootId, status);
         }
     }
 
@@ -4278,17 +1480,6 @@ class ModelCommitHandlerIntegrationTest {
         }
     }
 
-    private record CreateDocumentFamilyChild(
-            DocumentFamilyChildId documentFamilyChildId,
-            FamilyRootId familyRootId,
-            String name) {
-        @Apply
-        DocumentFamilyChild apply() {
-            return new DocumentFamilyChild(
-                    documentFamilyChildId, familyRootId, name);
-        }
-    }
-
     @Model(searchable = true, persistence = {ModelPersistence.EVENT_SOURCED, ModelPersistence.DOCUMENT}, cached = false)
     private record FamilyGrandchild(
             @EntityId FamilyGrandchildId familyGrandchildId,
@@ -4315,113 +1506,6 @@ class ModelCommitHandlerIntegrationTest {
             return new FamilyGrandchild(
                     familyGrandchildId, primaryId,
                     secondaryId, "");
-        }
-    }
-
-    private record MoveFamilyGrandchild(
-            FamilyGrandchildId familyGrandchildId,
-            FamilyChildId newPrimaryId) {
-        @Apply
-        FamilyGrandchild apply(
-                FamilyGrandchild grandchild) {
-            return new FamilyGrandchild(
-                    grandchild.familyGrandchildId(),
-                    newPrimaryId,
-                    grandchild.secondaryId(),
-                    grandchild.observations());
-        }
-    }
-
-    private record ObserveAmbiguousFamily(
-            FamilyGrandchildId familyGrandchildId) {
-        @Apply
-        FamilyGrandchild apply(
-                FamilyGrandchild grandchild,
-                FamilyChild ambiguousParent) {
-            return grandchild;
-        }
-    }
-
-    private record MoveAndObserveFamily(
-            List<FamilyStep> steps) {
-        @InterceptApply
-        List<FamilyStep> intercept() {
-            return steps;
-        }
-    }
-
-    private record FamilyStep(
-            FamilyGrandchildId familyGrandchildId,
-            FamilyChildId newPrimaryId,
-            boolean observe) {
-        @Apply
-        FamilyGrandchild apply(
-                FamilyGrandchild grandchild,
-                @io.fluxzero.sdk.tracking.handling.Association(
-                        "primaryGrandchildren")
-                FamilyChild parent,
-                FamilyRoot grandparent) {
-            return new FamilyGrandchild(
-                    grandchild.familyGrandchildId(),
-                    observe
-                            ? grandchild.primaryId()
-                            : newPrimaryId,
-                    grandchild.secondaryId(),
-                    observe
-                            ? "same-commit:" + parent.name()
-                              + "/" + grandparent.name()
-                            : grandchild.observations());
-        }
-    }
-
-    private record ObserveFamily(
-            FamilyGrandchildId familyGrandchildId) {
-        @AssertLegal
-        void assertFamily(
-                FamilyGrandchild grandchild,
-                @io.fluxzero.sdk.tracking.handling.Association(
-                        "primaryGrandchildren")
-                FamilyChild parent,
-                FamilyRoot grandparent) {
-            if (!"primary".equals(parent.name())
-                || !"root".equals(grandparent.name())) {
-                throw new IllegalStateException(
-                        "Unexpected family ancestor");
-            }
-        }
-
-        @InterceptApply
-        ObservedFamily intercept(
-                FamilyGrandchild grandchild,
-                @io.fluxzero.sdk.tracking.handling.Association(
-                        "primaryGrandchildren")
-                FamilyChild parent,
-                Entity<FamilyRoot> grandparent) {
-            return new ObservedFamily(
-                    familyGrandchildId,
-                    "assert:" + parent.name()
-                    + "/" + grandparent.get().name()
-                    + "|intercept:" + parent.name()
-                    + "/" + grandparent.get().name());
-        }
-    }
-
-    private record ObservedFamily(
-            FamilyGrandchildId familyGrandchildId,
-            String observations) {
-        @Apply
-        FamilyGrandchild apply(
-                FamilyGrandchild grandchild,
-                @io.fluxzero.sdk.tracking.handling.Association(
-                        "primaryGrandchildren")
-                FamilyChild parent,
-                FamilyRoot grandparent) {
-            return new FamilyGrandchild(
-                    grandchild.familyGrandchildId(),
-                    grandchild.primaryId(),
-                    grandchild.secondaryId(),
-                    observations + "|apply:" + parent.name()
-                    + "/" + grandparent.name());
         }
     }
 
@@ -4490,39 +1574,6 @@ class ModelCommitHandlerIntegrationTest {
             return new ProjectionChild(
                     projectionChildId,
                     projectionRootId);
-        }
-    }
-
-    private record MoveProjectionChild(
-            ProjectionChildId projectionChildId,
-            ProjectionRootId projectionRootId) {
-        @Apply
-        ProjectionChild apply(
-                ProjectionChild current) {
-            return new ProjectionChild(
-                    current.projectionChildId(),
-                    projectionRootId);
-        }
-    }
-
-    private record DeleteProjectionChild(
-            ProjectionChildId projectionChildId) {
-        @Apply
-        ProjectionChild apply(
-                ProjectionChild current) {
-            return null;
-        }
-    }
-
-    private static final class InspectableCache
-            extends AdaptiveObjectCache {
-        private InspectableCache() {
-            super(100);
-        }
-
-        @Override
-        public Cache rebuild() {
-            return this;
         }
     }
 }

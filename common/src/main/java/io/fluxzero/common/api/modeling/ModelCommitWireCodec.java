@@ -50,6 +50,8 @@ public final class ModelCommitWireCodec {
     private static final int SHARED_MODEL_TYPE = 1;
     private static final int READ_TARGET_ONLY = 1 << 1;
     private static final int PROTECTED_KEYS = 1 << 2;
+    // Only set for a peer that announced support for outcomes, because older readers refuse unknown flags.
+    private static final int OUTCOMES = 1 << 3;
     private static final int MAX_BATCH_SIZE = 1_000_000;
     private static final int MAX_COLLECTION_SIZE = 1_000_000;
     private static final int MAX_VALUE_BYTES = 256 * 1024 * 1024;
@@ -303,6 +305,9 @@ public final class ModelCommitWireCodec {
         if (descriptor.hasProtectedKeys()) {
             writeStrings(output, singleStepKeys(commit));
         }
+        if (descriptor.hasOutcomes()) {
+            ModelOutcomeWire.write(output, target.getOutcome());
+        }
     }
 
     private static RequestBatch<CommitModels> decodeRequests(Reader input) throws IOException {
@@ -325,7 +330,7 @@ public final class ModelCommitWireCodec {
             boolean possibleDuplicate = input.readBoolean();
             SerializedMessage event = input.readEnvelope();
             String modelId = input.readString();
-            ModelCommitTarget target =
+            ModelCommitTarget.ModelCommitTargetBuilder target =
                     ModelCommitTarget.builder()
                             .modelId(modelId)
                             .modelType(
@@ -336,8 +341,11 @@ public final class ModelCommitWireCodec {
                             .storeEvent(input.readBoolean())
                             .updateState(input.readBoolean())
                             .delete(input.readBoolean())
-                            .relationships(List.of())
-                            .build();
+                            .relationships(List.of());
+            List<String> protectedKeys = descriptor.hasProtectedKeys() ? readStrings(input) : List.of();
+            if (descriptor.hasOutcomes()) {
+                target.outcome(ModelOutcomeWire.read(input));
+            }
             var commit = new CommitModels(
                     requestId,
                     commitId,
@@ -347,17 +355,14 @@ public final class ModelCommitWireCodec {
                             ModelCommitStep.builder()
                                     .event(event)
                                     .publishEvent(true)
-                                    .targets(List.of(target))
+                                    .targets(List.of(target.build()))
                                     .build()),
                     conflictPolicy,
                     guarantee,
                     possibleDuplicate,
                     false);
-            if (descriptor.hasProtectedKeys()) {
-                List<String> keys = readStrings(input);
-                if (!keys.isEmpty()) {
-                    commit.setProtectedValueKeys(List.of(keys));
-                }
+            if (!protectedKeys.isEmpty()) {
+                commit.setProtectedValueKeys(List.of(protectedKeys));
             }
             commits.add(commit);
         }
@@ -494,7 +499,10 @@ public final class ModelCommitWireCodec {
         }
         size = addSize(size, BinaryWire.nullableLongSize(target.getExpectedSequenceNumber()));
         size = addSize(size, 3); // store event, update state and delete
-        return descriptor.hasProtectedKeys() ? addSize(size, stringsSize(singleStepKeys(commit))) : size;
+        if (descriptor.hasProtectedKeys()) {
+            size = addSize(size, stringsSize(singleStepKeys(commit)));
+        }
+        return descriptor.hasOutcomes() ? addSize(size, ModelOutcomeWire.size(target.getOutcome())) : size;
     }
 
     private static List<String> singleStepKeys(CommitModels commit) {
@@ -552,6 +560,9 @@ public final class ModelCommitWireCodec {
                 if (!commit.getProtectedValueKeys().isEmpty()) {
                     flags |= PROTECTED_KEYS;
                 }
+                if (target.getOutcome() != null) {
+                    flags |= OUTCOMES;
+                }
                 if (!Objects.equals(modelType, target.getModelType())) {
                     flags &= ~SHARED_MODEL_TYPE;
                 }
@@ -565,7 +576,7 @@ public final class ModelCommitWireCodec {
 
         private static RequestBatchDescriptor read(Reader input) throws IOException {
             int flags = input.readUnsignedByte();
-            int supportedFlags = SHARED_MODEL_TYPE | READ_TARGET_ONLY | PROTECTED_KEYS;
+            int supportedFlags = SHARED_MODEL_TYPE | READ_TARGET_ONLY | PROTECTED_KEYS | OUTCOMES;
             if ((flags & ~supportedFlags) != 0) {
                 throw new IOException("Invalid compact model commit request descriptor " + flags);
             }
@@ -590,6 +601,10 @@ public final class ModelCommitWireCodec {
 
         private boolean hasProtectedKeys() {
             return has(flags, PROTECTED_KEYS);
+        }
+
+        private boolean hasOutcomes() {
+            return has(flags, OUTCOMES);
         }
 
         private boolean readTargetOnly() {

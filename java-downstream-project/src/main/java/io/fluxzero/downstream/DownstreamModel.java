@@ -18,7 +18,6 @@ package io.fluxzero.downstream;
 
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.modeling.SearchSettings;
-import io.fluxzero.sdk.modeling.Entity;
 import io.fluxzero.sdk.modeling.EntityId;
 import io.fluxzero.sdk.modeling.Graph;
 import io.fluxzero.sdk.modeling.Id;
@@ -54,7 +53,7 @@ public record DownstreamModel(@EntityId String id, String value, @Member List<Pa
         }
     }
 
-    public static Entity<Parent> loadParent(DownstreamParentId id) {
+    public static Graph<Parent> loadParent(DownstreamParentId id) {
         return Fluxzero.loadModel(id);
     }
 

@@ -43,7 +43,8 @@ import static io.fluxzero.common.search.JacksonInverter.metadataPath;
  * <p>
  * This implementation is shared by local SDK fixtures and the runtime so path, collision, ordering, and DAG behavior
  * cannot drift between them. Sortable paths shared by multiple children retain the maximum encoded value,
- * matching the collection contract of {@link Sortable}; document entries and facets retain every child.
+ * matching the collection contract of {@link Sortable}. Document entries and facets retain every child; as for a
+ * collection inside one Model, the name of a {@link Facet} does not contain the position of the child.
  */
 public final class ModelGraphDocumentStitcher {
 
@@ -329,7 +330,7 @@ public final class ModelGraphDocumentStitcher {
                     String prefix =
                             path + "/" + childOrdinal++;
                     append(
-                            childDocument, prefix, sortablePrefix,
+                            childDocument, path, prefix, sortablePrefix,
                             entries, facets, sortables,
                             summaries, searchExclusions, bounds);
                 }
@@ -360,7 +361,7 @@ public final class ModelGraphDocumentStitcher {
 
     private static void append(
             Document child,
-            String prefix, String sortablePrefix,
+            String relationPath, String prefix, String sortablePrefix,
             Map<Document.Entry, List<Document.Path>>
                     entries,
             Set<FacetEntry> facets,
@@ -399,14 +400,8 @@ public final class ModelGraphDocumentStitcher {
         });
         child.getFacets().stream()
                 .map(facet -> {
-                    bounds.reservePrefix(
-                            prefix,
-                            facet.getName());
-                    return facet.toBuilder()
-                            .name(append(
-                                    prefix,
-                                    facet.getName()))
-                            .build();
+                    bounds.reservePrefix(relationPath, facet.getName());
+                    return facet.toBuilder().name(append(relationPath, facet.getName())).build();
                 })
                 .forEach(facets::add);
         if (!child.getSortables().isEmpty()) {

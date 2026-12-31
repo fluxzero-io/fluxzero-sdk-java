@@ -22,7 +22,6 @@ import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
-import io.fluxzero.sdk.publishing.routing.RoutingKey;
 import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import jakarta.annotation.Nullable;
 
@@ -31,7 +30,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -45,13 +43,9 @@ import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-import static io.fluxzero.common.reflection.ReflectionUtils.getAnnotatedPropertyValue;
-import static io.fluxzero.common.reflection.ReflectionUtils.hasProperty;
-import static io.fluxzero.common.reflection.ReflectionUtils.readProperty;
 import static io.fluxzero.sdk.common.Message.asMessage;
 import static io.fluxzero.sdk.configuration.ApplicationProperties.getProperty;
 import static java.util.Collections.emptyList;
-import static java.util.Collections.singletonList;
 import static java.util.Optional.ofNullable;
 
 /**
@@ -853,24 +847,7 @@ public interface Entity<T> {
         if (update == null) {
             return emptyList();
         }
-        for (Entity<?> e : entities()) {
-            if (e.isPossibleTarget(update, false)) {
-                return singletonList(e);
-            }
-        }
-        List<Entity<?>> result = new ArrayList<>();
-        for (Entity<?> e : entities()) {
-            if (e.isPossibleTarget(update, true)) {
-                result.add(e);
-            }
-        }
-        return switch (result.size()) {
-            case 0, 1 -> result;
-            default -> {
-                result.sort(Comparator.<Entity<?>>comparingInt(Entity::depth).reversed());
-                yield result.subList(0, 1);
-            }
-        };
+        return MemberTargets.of(this, update);
     }
 
     /**
@@ -882,79 +859,6 @@ public interface Entity<T> {
     default int depth() {
         Entity<?> parent = parent();
         return parent == null ? 0 : 1 + parent.depth();
-    }
-
-    private boolean isPossibleTarget(Object message, boolean includeEmpty) {
-        if (message == null) {
-            return false;
-        }
-        String idProperty = idProperty();
-        if (idProperty == null) {
-            return includeEmpty;
-        }
-        Object payload = message instanceof HasMessage hm ? hm.getPayload() : message;
-        Object id = id();
-        if (id == null) {
-            if (!(includeEmpty && isEmpty() && hasProperty(idProperty, payload))) {
-                return false;
-            }
-            Entity<?> parent = parent();
-            Object routeValue = parent != null && parent.idProperty() != null
-                    ? readProperty(parent.idProperty(), payload).orElse(null) : null;
-            if (routeValue == null) {
-                routeValue = getAnnotatedPropertyValue(payload, RoutingKey.class).orElse(null);
-            }
-            if (routeValue == null || parent == null || !hasSelfReferentialMember(parent.type())) {
-                return true;
-            }
-            if (Objects.equals(type(), parent.type())) {
-                return false;
-            }
-            return matchesRoute(parent, routeValue);
-        }
-        if (readProperty(idProperty, payload)
-                .or(() -> getAnnotatedPropertyValue(payload, RoutingKey.class)).map(id::equals).orElse(false)) {
-            return true;
-        }
-        if (isPresent() && shouldSearchDescendants(payload, idProperty)) {
-            for (Entity<?> e : entities()) {
-                if (e.isPresent() && e.isPossibleTarget(message, includeEmpty)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private boolean shouldSearchDescendants(Object payload, String idProperty) {
-        if (!hasProperty(idProperty, payload)) {
-            return true;
-        }
-        if (!hasSelfReferentialMember(type())) {
-            return false;
-        }
-        Object candidate = readProperty(idProperty, payload).orElse(null);
-        return candidate != null && !matchesRoute(this, candidate);
-    }
-
-    private boolean hasSelfReferentialMember(Class<?> entityType) {
-        return entityType != null && EntityMetadata.of(entityType).hasSelfReferentialMember();
-    }
-
-    private boolean matchesRoute(Entity<?> entity, Object routeValue) {
-        if (entity == null || routeValue == null) {
-            return false;
-        }
-        if (Objects.equals(entity.id(), routeValue)
-            || Objects.equals(toStringOrNull(entity.id()), routeValue.toString())) {
-            return true;
-        }
-        for (Object alias : entity.aliases()) {
-            if (alias != null && (Objects.equals(alias, routeValue) || routeValue.toString().equals(alias.toString()))) {
-                return true;
-            }
-        }
-        return false;
     }
 
     @SuppressWarnings("unchecked")

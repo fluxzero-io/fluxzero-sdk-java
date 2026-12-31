@@ -259,13 +259,21 @@ public interface ModelGraphResolver {
     record ModelNode(String id, String modelName, Class<?> knownType, Supplier<Entity<?>> entity) {
     }
 
-    /** Coherent metadata for the requested direct relationship collections, including empty ones. */
+    /**
+     * Coherent metadata for the requested direct relationship collections, including empty ones.
+     *
+     * @param changed the staged Models that made a difference for these relationships
+     * @param absentParents the relationships with a parent that does not exist, which are not among the edges
+     */
     record Relations(ModelReadBoundary boundary, Map<String, ModelNode> models, List<ModelGraphEdge> edges,
-                     Set<String> completeCollections, boolean historical) {
+                     Set<String> completeCollections, boolean historical, Set<String> changed,
+                     List<ModelGraphEdge> absentParents) {
         public Relations {
+            absentParents = List.copyOf(absentParents);
             models = Map.copyOf(models);
             edges = List.copyOf(edges);
             completeCollections = Set.copyOf(completeCollections);
+            changed = Set.copyOf(changed);
         }
     }
 }

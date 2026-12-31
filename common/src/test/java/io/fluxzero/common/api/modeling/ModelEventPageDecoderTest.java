@@ -67,9 +67,9 @@ class ModelEventPageDecoderTest {
         if (compressed) {
             packed = CompressionAlgorithm.ZSTD.compress(packed);
         }
-        var first = new ModelEventMembership(0L, 100L, -1L, "commit", 0);
-        var child = new ModelEventMembership(0L, 101L, -1L, "commit", 1);
-        var last = new ModelEventMembership(1L, 102L, -1L, "commit", 2);
+        var first = new ModelEventMembership(0L, 100L, -1L, "commit", 0, null);
+        var child = new ModelEventMembership(0L, 101L, -1L, "commit", 1, null);
+        var last = new ModelEventMembership(1L, 102L, -1L, "commit", 2, null);
         var rootHead = new ModelHeadState("root", "Root", 1L, 102L, true, false);
         var childHead = new ModelHeadState("child", "Child", 0L, 101L, true, false);
         var request = new GetModelEvents(List.of(

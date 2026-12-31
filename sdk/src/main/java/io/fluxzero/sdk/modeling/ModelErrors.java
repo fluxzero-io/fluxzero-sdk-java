@@ -111,6 +111,25 @@ public final class ModelErrors {
                 : "ID '%s' is already used by %s %s.".formatted(modelId, article(name).toLowerCase(Locale.ROOT), name));
     }
 
+    /**
+     * A mutation gives a Model an {@link Alias} that already identifies another Model.
+     *
+     * @param alias      the alias as stored
+     * @param storedName the other Model's logical name or class, or {@code null} when it is unknown
+     */
+    public static IllegalCommandException aliasUsedByOtherModel(String alias, String storedName) {
+        String name = label(storedName);
+        return new IllegalCommandException(name == null ? "'%s' is already in use.".formatted(alias)
+                : "'%s' is already used by %s %s.".formatted(alias, article(name).toLowerCase(Locale.ROOT), name));
+    }
+
+    /** A mutation would make a Model its own parent, directly or through its other parents. */
+    public static IllegalCommandException ownAncestor(Class<?> modelType) {
+        String name = label(modelType);
+        return new IllegalCommandException(name == null ? "An item cannot be placed below itself."
+                : article(name) + " " + name + " cannot be placed below itself.");
+    }
+
     private static String label(Class<?> type) {
         return type == null ? null : label(type.getSimpleName());
     }

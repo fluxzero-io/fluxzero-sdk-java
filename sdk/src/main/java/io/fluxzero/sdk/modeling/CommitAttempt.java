@@ -40,11 +40,18 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
+
+import static io.fluxzero.sdk.tracking.IndexUtils.maxIndexFromMillis;
+import static io.fluxzero.sdk.tracking.IndexUtils.millisFromIndex;
 
 /**
  * Internal state of one model commit attempt, from its loaded begin-state through ordered changes and completion.
@@ -59,13 +66,17 @@ public final class CommitAttempt {
     private Map<String, String> aliasSelections = Map.of();
     private CommitAttempt graphReadOwner;
     private ModelReducer.SubstepResolver readResolver;
+    /** What the {@code @Apply} methods that run for this attempt read, also when a joined scan reads for them. */
+    volatile ApplyReads activeApplyReads;
     private ModelRepository replayRepository;
     private ModelReadBoundary replayBoundary;
     private ModelEventMembership replayMembership;
     private LongSupplier replayStorageFence;
     private Map<String, Class<?>> graphReadTypes;
-    private Map<String, Entity<?>> graphReadEntities;
+    private Map<String, Entity<?>> graphReadEntities = Collections.emptyMap();
     private Map<String, Entity<?>> graphOverlayEntities;
+    /** Index of the last change of any Model that was read. */
+    private long newestRead = -1L;
     private Set<String> graphApplyReads;
     private Set<ModelRelationshipRead> graphRelationships;
     private Set<ModelRelationshipRead> graphApplyRelationships;
@@ -78,16 +89,50 @@ public final class CommitAttempt {
     private int preparationRetries;
     private boolean durableReadsOnly;
     private Collection<String> failedPreparationReads;
+    /** The Models that rules read so far, and those of which the lookup failed. */
+    private final Set<String> ruleReads = new LinkedHashSet<>();
 
     /** Retains only ordering evidence when evaluation rejects provisional state before producing an outcome. */
     void retainFailedPreparationReads(Collection<String> resolvedReads) {
         Set<String> reads = new LinkedHashSet<>(resolvedReads);
+        reads.addAll(ruleReads);
         if (graphReadTypes != null) { reads.addAll(graphReadTypes.keySet()); }
+        if (graphAliasHeads != null) { reads.addAll(graphAliasHeads); }
         failedPreparationReads = List.copyOf(reads);
     }
 
-    Collection<String> orderingModelIds() {
-        return failedPreparationReads == null ? readModelIds : failedPreparationReads;
+    /** Retains what was read to find the Models of an evaluation that is refused before all of them were found. */
+    void failedLookup(Collection<String> modelIds) { ruleReads.addAll(modelIds); }
+
+    /** What this attempt used, to order it among others of the same batch. Storage checks the same reads for conflicts. */
+    Map<ModelBatchScope.Resource, ModelBatchScope.Access> accesses() {
+        Map<ModelBatchScope.Resource, ModelBatchScope.Access> result = new LinkedHashMap<>();
+        // It is not known yet what an evaluation that failed will change once it is repeated.
+        (failedPreparationReads == null ? readModelIds(ModelConflictPolicy.RETRY) : failedPreparationReads).forEach(id -> access(
+                result, id, failedPreparationReads == null ? ModelBatchScope.Access.READ : ModelBatchScope.Access.CHANGE));
+        readRelationships(ModelConflictPolicy.RETRY).forEach(read -> result.putIfAbsent(
+                new ModelBatchScope.Resource(read.modelId(), read.direction() == ModelRelationshipRead.Direction.CHILDREN),
+                ModelBatchScope.Access.READ));
+        readAliasIds(ModelConflictPolicy.RETRY).forEach(alias -> access(result, alias, ModelBatchScope.Access.READ));
+        identityReads().forEach(read -> access(result, read.alias(), ModelBatchScope.Access.READ));
+        for (Change change : failedPreparationReads == null ? changes : List.<Change>of()) {
+            access(result, change.modelId(), ModelBatchScope.Access.CHANGE);
+            // Storage also deletes the children that it has at that moment.
+            if (change.after() == null) {
+                result.putIfAbsent(new ModelBatchScope.Resource(change.modelId(), true), ModelBatchScope.Access.READ);
+            }
+            change.changedAliases().forEach(alias -> access(result, alias, ModelBatchScope.Access.CHANGE));
+            change.changedParents().forEach(parentId -> result.merge(
+                    new ModelBatchScope.Resource(parentId, true), ModelBatchScope.Access.CHANGE_CHILDREN,
+                    (other, childrenChange) -> other == childrenChange ? other : ModelBatchScope.Access.CHANGE));
+        }
+        return result;
+    }
+
+    private static void access(Map<ModelBatchScope.Resource, ModelBatchScope.Access> accesses, String id,
+                               ModelBatchScope.Access access) {
+        accesses.merge(new ModelBatchScope.Resource(id, false), access, (first, next) ->
+                first == ModelBatchScope.Access.CHANGE ? first : next);
     }
 
     /** Internal single-Model loading provenance; copies share the same one-time verification. */
@@ -149,12 +194,25 @@ public final class CommitAttempt {
     int preparationRetries() { return preparationRetries; }
     void preparationRetries(int count) { preparationRetries = count; }
 
+    /** Internal signal: nothing was stored, and the evaluation on this thread has to be repeated. */
+    private abstract static class RepeatSignal extends RuntimeException {
+        /** An evaluation that sends something can also get the signal of another commit, from the handler of that. */
+        private final transient CommitAttempt evaluation = activeEvaluation();
+
+        RepeatSignal(String message, boolean stackTrace) { super(message, null, stackTrace, stackTrace); }
+    }
+
+    private static CommitAttempt activeEvaluation() {
+        CommitAttempt context = graphInvocation.get();
+        return context == null ? null : context.graphReadOwner;
+    }
+
     /** Internal signal: no commit was submitted, but a Model used during evaluation has changed. */
-    public static final class ReadBoundaryConflict extends RuntimeException {
+    public static final class ReadBoundaryConflict extends RepeatSignal {
         private final ModelCommitConflict conflict;
 
         public ReadBoundaryConflict(String modelId, long stateIndex) {
-            super("Model identity '%s' changed before its transaction snapshot was established".formatted(modelId));
+            super("Model identity '%s' changed before its transaction snapshot was established".formatted(modelId), true);
             conflict = new ModelCommitConflict(modelId, stateIndex, -1L);
         }
 
@@ -187,12 +245,13 @@ public final class CommitAttempt {
     }
 
     void resetGraphReads() {
-        deadlineOrigins = null;
+        startStaging();
         identityReads = null;
         deferredBoundary = null;
         nestedCheckFailed = false;
         readMoved = false;
         failedPreparationReads = null;
+        ruleReads.clear();
         cascadeRootIds = Set.of();
         deadlineUpdates = List.of();
         deadlineReevaluation = null;
@@ -203,7 +262,8 @@ public final class CommitAttempt {
         readScopeAssertions = null;
         graphReadGeneration++;
         graphReadTypes = null;
-        graphReadEntities = null;
+        graphReadEntities = Collections.emptyMap();
+        newestRead = -1L;
         graphApplyReads = null;
         graphRelationships = null;
         graphApplyRelationships = null;
@@ -216,6 +276,7 @@ public final class CommitAttempt {
 
     /** Internal guard before a public asynchronous mutation leaves its originating thread. */
     public static void requireNoAtomicCallback(ModelRepository repository) {
+        if (!ownsNestedUpdates(repository)) { requireOutsideChange(); }
         CommitAttempt context = currentReadContext(repository);
         if (context != null && context.readsDurableStateOnly()) {
             throw new IllegalStateException("Atomic Graph callbacks must stage changes, not start nested commits");
@@ -487,17 +548,15 @@ public final class CommitAttempt {
                 .filter(selection -> selection.writable() && selection.owner() == null && selection.accepts(type)).toList();
         if (candidates.isEmpty()) { return false; }
         candidates.forEach(selection -> selection.validate(value));
-        Map<String, Object> visible = new LinkedHashMap<>();
-        graphEntities().forEach((key, entity) -> visible.put(key, entity.get()));
-        CommitAttempt loaded = readResolver().resolveValidation(id, type, readStateIndex(), visible);
+        Map<String, Entity<?>> visible = graphEntities();
+        CommitAttempt loaded = readResolver().resolveValidation(id, type, readStateIndex(), visible).withEntities(visible);
         Entity<?> before = loaded.entity(id);
         if (before != null && before.isPresent()) {
             throw new IllegalStateException("Alias creation returned existing primary model '" + id + "'");
         }
         loaded.joinReads(this);
         CommitAttempt owner = graphReadOwner;
-        if (owner.graphReadEntities == null) { owner.graphReadEntities = new LinkedHashMap<>(); }
-        owner.graphReadEntities.put(id, before);
+        owner.writableReadEntities().put(id, before);
         if (aliasCreations == null) { aliasCreations = new LinkedHashSet<>(); }
         aliasCreations.add(id);
         return true;
@@ -518,8 +577,11 @@ public final class CommitAttempt {
         }
     }
 
+    CommitAttempt graphReadOwner() { return graphReadOwner; }
+
     void bindGraphReads(CommitAttempt owner) {
         graphReadOwner = owner;
+        entities.values().forEach(owner::noteRead);
         for (var observation : identityObservations) {
             if (owner.identityReads == null) { owner.identityReads = new LinkedHashMap<>(); }
             var previous = owner.identityReads.putIfAbsent(observation.alias(), observation);
@@ -589,10 +651,50 @@ public final class CommitAttempt {
                     recordGraphValue(this, id, type);
                 }
             });
+            recordMissing(this, ancestorReads);
             ancestorReads.parentCollections().forEach(id -> recordGraphRelationship(this,
                     new ModelRelationshipRead(id, ModelRelationshipRead.Direction.PARENTS, null)));
         } finally {
             readCollector = previous;
+        }
+    }
+
+    /**
+     * Whether a Model or aggregate is being changed, checked or rebuilt on this thread. What that code does to another
+     * Graph or Model is part of the result that it returns, and never a commit of its own.
+     */
+    static boolean insideEvaluation() {
+        return graphInvocation.get() != null || Entity.isLoading() || Entity.isApplying()
+               || ImmutableRoot.isReplayingModel() || DefaultEntityHelper.isEvaluating();
+    }
+
+    /** The evaluation, if any, in which the function of a changed Graph runs. */
+    private static final ThreadLocal<Optional<CommitAttempt>> changeEvaluation = new ThreadLocal<>();
+
+    /**
+     * Guards the function of a changed Graph. The function can run again on a later state, so it can only read: it cannot
+     * start updates itself. It gets the message that was handled when the Graph was changed as the current message.
+     */
+    static <T> UnaryOperator<T> change(UnaryOperator<T> function) {
+        DeserializingMessage message = DeserializingMessage.getCurrent();
+        return value -> {
+            Optional<CommitAttempt> previous = changeEvaluation.get();
+            changeEvaluation.set(Optional.ofNullable(graphInvocation.get()));
+            try {
+                return DeserializingMessage.withCurrent(message, () -> function.apply(value));
+            } finally {
+                if (previous == null) { changeEvaluation.remove(); } else { changeEvaluation.set(previous); }
+            }
+        };
+    }
+
+    /** Refuses a commit by the function of a changed Graph. A check that the function starts can still compute updates. */
+    static void requireOutsideChange() {
+        Optional<CommitAttempt> evaluation = changeEvaluation.get();
+        if (evaluation != null && evaluation.orElse(null) == graphInvocation.get()) {
+            throw new IllegalStateException(
+                    "The function of Graph.update can run more than once, so it cannot store other changes. Make those before "
+                    + "or after the update, or let an @InterceptApply method return the updates that belong together.");
         }
     }
 
@@ -624,6 +726,7 @@ public final class CommitAttempt {
     static void graphValueRead(GraphView<?> graph) {
         CommitAttempt context = graphReadContext(graph);
         if (context == null) {
+            ApplyReads.noteOther();
             return;
         }
         if (graph.node().data().type() == null) {
@@ -635,13 +738,13 @@ public final class CommitAttempt {
         recordGraphValue(context, modelId, graph.node().data().type());
         // Keep the already loaded revision, not just its identity. A dynamic @Apply result may
         // promote this read to a write; treating it as a new model loses its expected sequence.
-        if (graph.node().data().entityResolved) {
+        // A value that was only changed in memory is not a revision either.
+        Entity<?> loaded = graph.node().data().entityResolved ? graph.state().loaded(graph.node().data()) : null;
+        if (loaded != null) {
             CommitAttempt owner = context.graphReadOwner;
             synchronized (owner) {
-                if (owner.graphReadEntities == null) {
-                    owner.graphReadEntities = new LinkedHashMap<>();
-                }
-                owner.graphReadEntities.put(graph.node().data().id(), graph.node().data().entity());
+                owner.writableReadEntities().put(modelId, loaded);
+                owner.noteRead(loaded);
             }
         }
     }
@@ -660,48 +763,248 @@ public final class CommitAttempt {
     Entity<?> graphReadEntity(String modelId) {
         CommitAttempt owner = graphReadOwner == null ? this : graphReadOwner;
         synchronized (owner) {
-            return owner.graphReadEntities == null ? null : owner.graphReadEntities.get(modelId);
+            return owner.graphReadEntities.get(modelId);
         }
     }
 
-    private Map<String, Entity<?>> deadlineOrigins;
+    /**
+     * Whether a Model that was read or changed here was changed at or after this index. If so, the message with this index
+     * may have been handled before.
+     */
+    public boolean changedSince(long index) { return newestRead >= index; }
 
-    void retainDeadlineOrigins(List<Change> changes) {
-        if (graphReadOwner == null) { return; }
+    /** Without the index of its last event, as for a snapshot or document, the time of the last commit of a Model counts. */
+    private synchronized void noteRead(Entity<?> entity) {
+        if (entity instanceof ModelRoot<?> model) {
+            newestRead = Math.max(newestRead, model.lastEventIndex() != null ? model.lastEventIndex()
+                    : maxIndexFromMillis(millisFromIndex(model.stateIndex())));
+        }
+    }
+
+    private Map<String, Entity<?>> writableReadEntities() {
+        if (graphReadEntities.isEmpty()) { graphReadEntities = new LinkedHashMap<>(); }
+        return graphReadEntities;
+    }
+
+    /** The revisions that Models had before this evaluation first changed them. */
+    private Map<String, Entity<?>> origins = Map.of();
+    private Map<String, Entity<?>> staged = Map.of();
+
+    /**
+     * The Models that later parts of this evaluation see instead of the stored ones: those of an enclosing evaluation or
+     * a checked Graph, and the latest revision of each Model that was changed since, which leads to all that it replaced.
+     */
+    Map<String, Entity<?>> staged() { return staged; }
+
+    void startStaging() {
+        staged = new LinkedHashMap<>();
+        origins = new LinkedHashMap<>();
+        steps = List.of();
+        changes = List.of();
+    }
+
+    /** Original revision of a Model that this evaluation changed. */
+    public Entity<?> origin(String modelId) { return origins.get(modelId); }
+
+    /** What this evaluation sees before the first of its changes. */
+    Map<String, Entity<?>> initialState() {
+        Map<String, Entity<?>> result = new LinkedHashMap<>(staged);
+        // Without an origin, a Model was deleted along with its parent and never read.
+        changes.forEach(change -> result.remove(change.modelId()));
+        result.putAll(origins);
+        return result;
+    }
+
+    /**
+     * Makes these changes of the Models in {@code context} visible to later parts of this evaluation. A merged change
+     * replaces the previous one of the same Model.
+     */
+    void stage(CommitAttempt context, List<Change> changes, boolean merged) {
         for (Change change : changes) {
-            Entity<?> origin = entities.get(change.modelId());
-            if (!change.metadata().deadlines().isEmpty() || !io.fluxzero.sdk.scheduling.DeadlineMetadata.get(origin).isEmpty()) {
-                if (origin != null) {
-                    if (graphReadOwner.deadlineOrigins == null) {
-                        graphReadOwner.deadlineOrigins = new LinkedHashMap<>();
-                    }
-                    graphReadOwner.deadlineOrigins.putIfAbsent(change.modelId(), origin);
-                }
-            }
+            Entity<?> before = context.visible(change.modelId());
+            if (merged && before instanceof ImmutableModelRoot<?> root && root.replaced() != null) { before = root.replaced(); }
+            if (before == null) { before = initial(change, null); }
+            origins.putIfAbsent(change.modelId(), before);
+            staged.put(change.modelId(), revised(before, change));
         }
     }
 
-    /** Original loaded revision retained before deadline evaluation stages changes for this attempt. */
-    public Entity<?> deadlineOrigin(String modelId) {
-        return deadlineOrigins == null ? null : deadlineOrigins.get(modelId);
+    /** Makes the deletion of Models along with their parents visible, with the revision for a Model that was not read. */
+    void stageDeletions(List<Change> deletions, Function<Change, Entity<?>> unread) {
+        for (Change change : deletions) {
+            Entity<?> before = staged.getOrDefault(change.modelId(), graphReadEntity(change.modelId()));
+            if (before != null) { origins.putIfAbsent(change.modelId(), before); }
+            staged.put(change.modelId(), before == null ? unread.apply(change) : revised(before, change));
+        }
     }
 
-    /** Retains precommit stamps and deletion identities for graph reads in later substeps. */
-    void retainWriteOrigins(List<Change> changes) {
-        if (graphReadOwner == null || changes.isEmpty()) {
-            return;
+    /** The loaded or staged revision that this context holds of a Model, or the one that was read through a Graph. */
+    Entity<?> visible(String modelId) {
+        Entity<?> result = entities.get(modelId);
+        if (result == null && graphOverlayEntities != null) { result = graphOverlayEntities.get(modelId); }
+        return result == null ? graphReadEntity(modelId) : result;
+    }
+
+    /** Whether a Graph read this Model, or what this evaluation sees of it is not the stored value. */
+    boolean known(String modelId) {
+        return graphReadEntity(modelId) != null || !entities.containsKey(modelId) && visible(modelId) != null;
+    }
+
+    /** The revision to which a change leads. A change without event and state would not make one as a commit either. */
+    static Entity<?> revised(Entity<?> before, Change change) {
+        if (before == null) { return initial(change, change.after()); }
+        return !change.revises() ? before : withValue(
+                before, change.after() == null ? change.modelType() : change.after().getClass(), change.after(), before);
+    }
+
+    /** The Models that this evaluation changed. */
+    Map<String, Entity<?>> changedEntities() {
+        Map<String, Entity<?>> result = new LinkedHashMap<>();
+        changes.stream().filter(change -> change.updateState() && !change.deadlineOnly())
+                .forEach(change -> result.put(change.modelId(), staged.get(change.modelId())));
+        return result;
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static Entity<?> initial(Change change, Object value) {
+        Class type = value == null ? change.modelType() : value.getClass();
+        return ImmutableModelRoot.initial(change.modelId(), type, EntityMetadata.of(type).entityIdName(), value);
+    }
+
+    private volatile NestedUpdates nestedUpdates;
+
+    /** Runs a part of this evaluation in which updates that an apply starts are treated as given. */
+    <R> R withNestedUpdates(NestedUpdates updates, Supplier<R> evaluation) {
+        CommitAttempt owner = graphReadOwner == null ? this : graphReadOwner;
+        NestedUpdates previous = owner.nestedUpdates;
+        owner.nestedUpdates = updates;
+        try {
+            return evaluation.get();
+        } finally {
+            owner.nestedUpdates = previous;
         }
-        synchronized (graphReadOwner) {
-            for (Change change : changes) {
-                Entity<?> origin = entities.get(change.modelId());
-                if (origin != null) {
-                    if (graphReadOwner.graphReadEntities == null) {
-                        graphReadOwner.graphReadEntities = new LinkedHashMap<>();
-                    }
-                    graphReadOwner.graphReadEntities.putIfAbsent(change.modelId(), origin);
-                }
-            }
+    }
+
+    /**
+     * What happens to an explicit update that this thread starts; null when it is a separate commit. Only those of an
+     * {@code @Apply} method belong to the evaluation that runs it. A rule or interceptor may store something of its own
+     * and refuse the update after that.
+     */
+    static NestedUpdates nestedUpdates(ModelRepository repository) {
+        CommitAttempt context = currentReadContext(repository);
+        if (context == null) { return null; }
+        NestedUpdates updates = context.graphReadOwner.nestedUpdates;
+        return updates == null || updates.purpose() != NestedUpdates.Purpose.REPLAY && !Graph.isApplying()
+                ? null : updates;
+    }
+
+    /**
+     * Must be called before the current thread stores or sends anything by itself, because an evaluation that is
+     * repeated would do that again. If the thread is evaluating an update, this stops that evaluation unless its state
+     * is the current one and all earlier commits of its segment had ended when it started. It is then repeated.
+     */
+    public static void beforeEffect() {
+        CommitAttempt context = graphInvocation.get();
+        if (context != null && context.graphReadOwner != null && context.graphReadOwner.readResolver != null) {
+            ModelBatchScope.beforeEffect();
+            context.graphReadOwner.readResolver.confirmState();
         }
+    }
+
+    /**
+     * Whether an explicit update on this thread belongs to an active evaluation, so that it may not continue as a
+     * separate commit on another thread.
+     */
+    public static boolean ownsNestedUpdates(ModelRepository repository) {
+        return nestedUpdates(repository) != null;
+    }
+
+    /**
+     * Explicit updates that {@code @Apply} methods start while an update is evaluated. They become later substeps of
+     * that same evaluation: they are committed or refused together with it, and a retry starts them again.
+     */
+    static final class NestedUpdates {
+        enum Purpose {
+            COMMIT,
+            /** Nothing is stored: the updates are checked with the update that starts them. */
+            CHECK,
+            /** The updates were accepted before and are applied on their own, so nothing is done with them here. */
+            REPLAY
+        }
+
+        private final Purpose purpose;
+        private final boolean open;
+        private List<DeserializingMessage> added;
+        private Throwable refusal;
+
+        NestedUpdates(Purpose purpose, boolean open) {
+            this.purpose = purpose;
+            this.open = open;
+        }
+
+        Purpose purpose() { return purpose; }
+
+        /** Returns false if the evaluation of substeps has ended. */
+        synchronized boolean add(DeserializingMessage update) {
+            if (!open) { return false; }
+            if (added == null) { added = new ArrayList<>(); }
+            added.add(update);
+            return true;
+        }
+
+        /**
+         * Refuses the whole evaluation, also when the method that started the update ignores the failure. Returns false
+         * if the evaluation of substeps has ended.
+         */
+        synchronized boolean refuse(Throwable failure) {
+            if (!open) { return false; }
+            if (refusal == null) { refusal = failure; }
+            return true;
+        }
+
+        synchronized boolean isEmpty() { return added == null && refusal == null; }
+
+        @lombok.SneakyThrows
+        synchronized List<DeserializingMessage> take() {
+            if (refusal != null) { throw refusal; }
+            List<DeserializingMessage> result = added == null ? List.of() : added;
+            added = null;
+            return result;
+        }
+    }
+
+    /**
+     * Must be called if a local handler failed and the caller would only log that. If the handler could not store
+     * something because the evaluation that it is a part of has to be repeated, nothing failed: this then stops that
+     * evaluation.
+     */
+    @lombok.SneakyThrows
+    public static void stopIfRepeated(Throwable failure) {
+        Throwable signal = repeatSignal(failure);
+        if (signal != null) { throw signal; }
+    }
+
+    /** Whether this only tells that the current evaluation is repeated, possibly wrapped by what it passed through. */
+    public static boolean isRepeated(Throwable failure) { return repeatSignal(failure) != null; }
+
+    private static Throwable repeatSignal(Throwable failure) {
+        CommitAttempt evaluation = activeEvaluation();
+        if (evaluation == null) { return null; }
+        // The limit guards against causes that refer to each other.
+        for (int depth = 0; failure != null && depth < 20; depth++, failure = failure.getCause()) {
+            if (failure instanceof RepeatSignal signal && signal.evaluation == evaluation) { return failure; }
+        }
+        return null;
+    }
+
+    /** Internal signal: the evaluation may have missed a commit, so it is repeated on the current state. */
+    static final class StaleState extends RepeatSignal {
+        StaleState() { super("Something was committed after the state on which an update is evaluated", false); }
+    }
+
+    /** A changed Graph was loaded at another revision of its Model than the one on which the commit is based. */
+    static final class StaleGraph extends IllegalStateException {
+        StaleGraph(String message) { super(message); }
     }
 
     private NestedCheck nestedCheck;
@@ -724,23 +1027,18 @@ public final class CommitAttempt {
 
         private NestedCheck(CommitAttempt owner) {
             this.owner = owner;
-            if (owner == null) {
-                known = Map.of();
-            } else {
-                synchronized (owner) {
-                    known = owner.graphReadEntities == null ? Map.of() : new LinkedHashMap<>(owner.graphReadEntities);
-                }
+            synchronized (owner) {
+                known = new LinkedHashMap<>(owner.graphReadEntities);
             }
         }
 
         /** Notes the changes before later parts of the check can read them. */
         void stage(CommitAttempt context, List<Change> changes) {
-            if (owner == null) { return; }
             synchronized (owner) {
                 for (Change change : changes) {
                     String id = change.modelId();
                     if (origins.containsKey(id)) { continue; }
-                    Entity<?> read = owner.graphReadEntities == null ? null : owner.graphReadEntities.get(id);
+                    Entity<?> read = owner.graphReadEntities.get(id);
                     Entity<?> loaded = context.entities.get(id);
                     origins.put(id, loaded == null ? read : loaded);
                     if (read == null) { unread.add(id); }
@@ -750,7 +1048,6 @@ public final class CommitAttempt {
 
         /** Notes the Models whose values exist only in the checked Graph, so that nothing keeps those values. */
         void overlay(Set<String> modelIds) {
-            if (owner == null) { return; }
             synchronized (owner) {
                 for (String id : modelIds) {
                     origins.putIfAbsent(id, null);
@@ -760,9 +1057,8 @@ public final class CommitAttempt {
         }
 
         void restore() {
-            if (owner == null) { return; }
             synchronized (owner) {
-                if (owner.graphReadEntities == null) { return; }
+                if (owner.graphReadEntities.isEmpty()) { return; }
                 origins.forEach((id, origin) -> {
                     Entity<?> current = owner.graphReadEntities.get(id);
                     boolean read = current != null && current != (unread.contains(id) ? origin : known.get(id));
@@ -776,6 +1072,7 @@ public final class CommitAttempt {
 
     private static void recordGraphValue(CommitAttempt context, String id, Class<?> type) {
         CommitAttempt owner = context.graphReadOwner;
+        ApplyReads.noteModel(owner, id);
         synchronized (owner) {
             if (owner.graphReadTypes == null) {
                 owner.graphReadTypes = new LinkedHashMap<>();
@@ -797,6 +1094,7 @@ public final class CommitAttempt {
                                      ModelRelationshipRead.Direction direction, String path) {
         CommitAttempt context = graphReadContext(graph);
         if (context == null) {
+            ApplyReads.noteOther();
             return;
         }
         replayGraphReads(graph, graph.context().readProof());
@@ -843,6 +1141,8 @@ public final class CommitAttempt {
         result.values.putAll(second.values);
         result.relationships.addAll(first.relationships);
         result.relationships.addAll(second.relationships);
+        result.missing.addAll(first.missing);
+        result.missing.addAll(second.missing);
         result.aliases.addAll(first.aliases);
         result.aliases.addAll(second.aliases);
         result.selections.putAll(first.selections);
@@ -852,13 +1152,9 @@ public final class CommitAttempt {
 
     private static void recordGraphAlias(CommitAttempt context, String alias, String resolvedId) {
         CommitAttempt owner = context.graphReadOwner;
+        ApplyReads.noteOther(owner);
         synchronized (owner) {
-            if (owner.graphAliases == null) {
-                owner.graphAliases = new LinkedHashSet<>();
-                owner.graphApplyAliases = new LinkedHashSet<>();
-                owner.graphAliasHeads = new LinkedHashSet<>();
-                owner.graphApplyAliasHeads = new LinkedHashSet<>();
-            }
+            owner.startAliasReads();
             owner.graphAliases.add(alias);
             owner.graphAliasHeads.add(alias);
             owner.graphAliasHeads.add(resolvedId);
@@ -875,8 +1171,41 @@ public final class CommitAttempt {
         }
     }
 
+    private void startAliasReads() {
+        if (graphAliases != null) { return; }
+        graphAliases = new LinkedHashSet<>();
+        graphApplyAliases = new LinkedHashSet<>();
+        graphAliasHeads = new LinkedHashSet<>();
+        graphApplyAliasHeads = new LinkedHashSet<>();
+    }
+
+    /** Notes that a Model was looked for and did not exist, so that creating it makes a difference. */
+    static void graphMissingRead(GraphView<?> graph, String modelId) {
+        CommitAttempt context = graphReadContext(graph);
+        if (context != null) { recordMissing(context, modelId); }
+    }
+
+    private static void recordMissing(CommitAttempt context, String modelId) {
+        CommitAttempt owner = context.graphReadOwner;
+        ApplyReads.noteOther(owner);
+        synchronized (owner) {
+            owner.startAliasReads();
+            owner.graphAliasHeads.add(modelId);
+            if (context.collectsApplyReads()) { owner.graphApplyAliasHeads.add(modelId); }
+            if (owner.graphCaptures != null) {
+                owner.graphCaptures.forEach(capture -> capture.missing.add(modelId));
+            }
+        }
+    }
+
+    private static void recordMissing(CommitAttempt context, ModelAncestorResolver.AncestorReads reads) {
+        reads.parentCollections().stream().filter(id -> !reads.modelTypes().containsKey(id))
+                .forEach(id -> recordMissing(context, id));
+    }
+
     private static void recordGraphRelationship(CommitAttempt context, ModelRelationshipRead read) {
         CommitAttempt owner = context.graphReadOwner;
+        ApplyReads.noteOther(owner);
         synchronized (owner) {
             if (owner.graphRelationships == null) {
                 owner.graphRelationships = new LinkedHashSet<>();
@@ -905,6 +1234,7 @@ public final class CommitAttempt {
                 throw new IllegalStateException("Ancestor traversal changed the pinned Graph boundary");
             }
             reads.modelTypes().forEach((id, type) -> recordGraphValue(context, id, type));
+            recordMissing(context, reads);
             reads.parentCollections().forEach(id -> recordGraphRelationship(context,
                     new ModelRelationshipRead(id, ModelRelationshipRead.Direction.PARENTS, null)));
         }
@@ -917,6 +1247,7 @@ public final class CommitAttempt {
         private final Map<String, Class<?>> values = new LinkedHashMap<>();
         private final Set<ModelRelationshipRead> relationships = new LinkedHashSet<>();
         private final Set<AliasRead> aliases = new LinkedHashSet<>();
+        private final Set<String> missing = new LinkedHashSet<>();
         private final Map<String, String> selections = new LinkedHashMap<>();
 
         private GraphReadProof(CommitAttempt owner) {
@@ -960,6 +1291,7 @@ public final class CommitAttempt {
             synchronized (proof.owner) {
                 proof.values.forEach((id, type) -> recordGraphValue(context, id, type));
                 proof.relationships.forEach(read -> recordGraphRelationship(context, read));
+                proof.missing.forEach(id -> recordMissing(context, id));
                 proof.selections.forEach(context::recordAliasSelection);
                 proof.aliases.forEach(read -> recordGraphAlias(context, read.alias(), read.owner()));
             }
@@ -1190,7 +1522,9 @@ public final class CommitAttempt {
                     "Loaded model for '%s' reports ID '%s'".formatted(target.modelId(), loadedId));
         }
         Class<?> loadedType = entity.type();
-        if (loadedType == null || !target.modelType().isAssignableFrom(loadedType)) {
+        // An earlier change in the same commit can have created this Model as a subtype.
+        boolean missingSupertype = loadedType != null && entity.isEmpty() && loadedType.isAssignableFrom(target.modelType());
+        if (loadedType == null || !missingSupertype && !target.modelType().isAssignableFrom(loadedType)) {
             throw new IncompatibleLoadedType(
                     "Loaded model '%s' has incompatible type %s; expected %s"
                             .formatted(target.modelId(),
@@ -1239,6 +1573,13 @@ public final class CommitAttempt {
         return null;
     }
 
+    /** Returns the type of the Model that is stored for this target, or the type of the target if there is none. */
+    Class<?> storedType(MutationPlan.ResolvedModel target) {
+        Entity<?> entity = Modifier.isFinal(target.modelType().getModifiers()) ? null : entities.get(target.modelId());
+        Object value = entity == null ? null : entity.get();
+        return target.modelType().isInstance(value) ? value.getClass() : target.modelType();
+    }
+
     /**
      * Returns the loaded entity for the Model identifier, or null if absent, and records the identifier when read
      * collection is active.
@@ -1283,6 +1624,14 @@ public final class CommitAttempt {
         String entityIdProperty = Objects.requireNonNull(
                 EntityMetadata.of(modelType).entityIdName(),
                 () -> modelType.getName() + " has no @EntityId");
+        if (sourceProperty == null) {
+            for (MutationPlan.ResolvedModel target : resolution.models()) {
+                if (target.sourceProperties().contains(MutationPlan.GRAPH_TARGET)
+                    && EntityMetadata.compatibleTypes(modelType, target.modelType())) {
+                    return recordRead(entities.get(target.modelId()));
+                }
+            }
+        }
         Entity<?> candidate = null;
         Entity<?> secondCandidate = null;
         Entity<?> exact = null;
@@ -1319,6 +1668,7 @@ public final class CommitAttempt {
     }
 
     private Entity<?> recordRead(Entity<?> entity) {
+        ApplyReads.noteModel(entity);
         if (readCollector != null && entity != null) {
             readCollector.add(entity.id().toString());
         }
@@ -1366,35 +1716,44 @@ public final class CommitAttempt {
         return false;
     }
 
-    @SuppressWarnings({"rawtypes", "unchecked"})
+    /** This context while an update is applied, with the values that its first methods gave to Models. */
+    @SuppressWarnings("rawtypes")
     CommitAttempt withValues(Map<String, Object> values) {
+        LinkedHashMap<String, Entity<?>> revisions = new LinkedHashMap<>();
+        values.forEach((id, value) -> {
+            Entity<?> current = visible(id);
+            Class type = value == null ? current == null ? null : current.type() : value.getClass();
+            if (type == null) { return; }
+            revisions.put(id, withValue(current != null ? current : ImmutableModelRoot.initial(
+                    id, type, EntityMetadata.of(type).entityIdName(), null), type, value, null));
+        });
+        return withEntities(revisions);
+    }
+
+    /** This context with the values that earlier messages of a batch gave to Models. */
+    CommitAttempt withPending(Map<String, Entity<?>> values) {
+        LinkedHashMap<String, Entity<?>> revisions = new LinkedHashMap<>();
+        values.forEach((id, pending) -> {
+            Entity<?> current = visible(id);
+            revisions.put(id, current == null ? pending : withValue(
+                    current, pending.type(), pending.get(), null, RelationshipChange.of(pending)));
+        });
+        return withEntities(revisions);
+    }
+
+    /** This context with other revisions of these Models. */
+    CommitAttempt withEntities(Map<String, Entity<?>> values) {
         if (values.isEmpty()) {
             return this;
         }
         LinkedHashMap<String, Entity<?>> updated = new LinkedHashMap<>(entities);
         LinkedHashMap<String, Entity<?>> graphUpdated = graphOverlayEntities == null
                 ? null : new LinkedHashMap<>(graphOverlayEntities);
-        for (Map.Entry<String, Object> entry : values.entrySet()) {
-            String modelId = entry.getKey();
-            Object value = entry.getValue();
-            Entity<?> current = updated.get(modelId);
-            MutationPlan.ResolvedModel target = target(modelId);
-            if (current == null || target == null) {
-                current = graphReadEntity(modelId);
-                if (current == null && value == null) {
-                    continue;
-                }
-                Class modelType = value == null ? current.type() : value.getClass();
-                if (current == null) {
-                    current = ImmutableModelRoot.initial(modelId, modelType,
-                            EntityMetadata.of(modelType).entityIdName(), null);
-                }
+        for (Map.Entry<String, Entity<?>> entry : values.entrySet()) {
+            if (updated.replace(entry.getKey(), entry.getValue()) == null) {
                 if (graphUpdated == null) { graphUpdated = new LinkedHashMap<>(); }
-                graphUpdated.put(modelId, withValue(current, modelType, value));
-                continue;
+                graphUpdated.put(entry.getKey(), entry.getValue());
             }
-            Class modelType = value == null ? target.modelType() : value.getClass();
-            updated.put(modelId, withValue(current, modelType, value));
         }
         CommitAttempt result = new CommitAttempt();
         result.readStateIndex = readStateIndex;
@@ -1403,6 +1762,7 @@ public final class CommitAttempt {
         result.localValues = localValues;
         result.deferredBoundary = deferredBoundary;
         result.cachedBoundary = cachedBoundary;
+        result.incompleteHistory = incompleteHistory;
         result.replayRepository = replayRepository;
         result.replayBoundary = replayBoundary;
         result.replayMembership = replayMembership;
@@ -1421,8 +1781,20 @@ public final class CommitAttempt {
         result.aliasSelections = aliasSelections;
         result.identitySelections = identitySelections;
         result.identityObservations = identityObservations;
+        // The first values are those of all steps before. Later ones are from this step, which a rebuild repeats.
+        result.changedModels = changedModels.isEmpty() ? values.keySet() : changedModels;
         result.overlayAliasSelections(values);
         return result;
+    }
+
+    /** Models that an earlier part of the same evaluation changed. */
+    private Set<String> changedModels = Set.of();
+
+    /** Whether the value of this Model is that of a change that is not stored yet, so its revision is not final. */
+    boolean pendingRevision(String modelId) {
+        Entity<?> entity = entities.get(modelId);
+        return changedModels.contains(modelId)
+               || entity instanceof ModelRoot<?> root && root.isPresent() && root.stateIndex() < 0L;
     }
 
     private Map<String, Entity<?>> localValues = Map.of();
@@ -1444,62 +1816,75 @@ public final class CommitAttempt {
         localValues = Collections.unmodifiableMap(result);
     }
 
-    /** Lets Graph reads in this context see the Models that are only locally deleted, which has no staged type. */
-    CommitAttempt withLocalValues(CommitAttempt attempt, Map<String, Object> values) {
-        if (attempt.localValues.isEmpty()) { return this; }
-        localValues = attempt.localValues;
-        LinkedHashMap<String, Entity<?>> visible = new LinkedHashMap<>(graphEntities());
-        localValues.forEach((id, entity) -> {
-            if (values.get(id) == null && entity.get() == null) { visible.putIfAbsent(id, entity); }
-        });
-        graphOverlayEntities = immutable(visible);
-        return this;
+    /** Lets this evaluation read a context that was loaded for it. */
+    CommitAttempt withStaged(CommitAttempt loaded, Map<String, Entity<?>> values) {
+        CommitAttempt result = loaded.withEntities(values);
+        result.localValues = localValues;
+        return result;
     }
 
     /** Keep durable lookup proof while rebinding reads to aliases changed by earlier local substeps. */
-    private void overlayAliasSelections(Map<String, Object> values) {
+    private void overlayAliasSelections(Map<String, Entity<?>> values) {
         if (aliasResolutions.isEmpty()) { return; }
         LinkedHashMap<String, Entity<?>> available = new LinkedHashMap<>(graphEntities());
-        List<MutationPlan.ResolvedModel> targets = new ArrayList<>(resolution.models());
+        Map<String, MutationPlan.ResolvedModel> targets = new LinkedHashMap<>();
+        resolution.models().forEach(target -> targets.put(target.modelId(), target));
         Map<String, String> selections = new LinkedHashMap<>(aliasSelections);
         for (var binding : aliasResolutions.entrySet()) {
             String alias = binding.getKey();
-            String selectedId = aliasSelections.get(alias);
+            String selectedId = selections.get(alias);
             Entity<?> exact = entities.get(alias);
             if (alias.equals(binding.getValue()) && exact != null && exact.sequenceNumber() >= 0L) { continue; }
-            for (int i = 0; i < targets.size(); i++) {
-                MutationPlan.ResolvedModel target = resolution.models().get(i);
-                if (!target.modelId().equals(selectedId) || target.access().writes()) { continue; }
-                Entity<?> selected = null;
-                EntityMetadata metadata = EntityMetadata.of(target.modelType());
-                for (var staged : values.entrySet()) {
-                    if (staged.getValue() != null && target.modelType().isInstance(staged.getValue())
-                        && (staged.getKey().equals(alias) || declaresAlias(staged.getValue(), alias))) {
-                        selected = available.get(staged.getKey());
-                        if (staged.getKey().equals(alias)) { break; }
-                    }
-                }
-                if (selected == null && values.containsKey(binding.getValue())) {
-                    Object ownerValue = values.get(binding.getValue());
-                    if (!declaresAlias(ownerValue, alias)) {
-                        selected = ImmutableModelRoot.initial(alias, target.modelType(), metadata.entityIdName(), null);
-                    }
-                }
-                if (selected != null) {
-                    String nextId = selected.id().toString();
-                    available.put(nextId, selected);
-                    selections.put(alias, nextId);
-                    targets.set(i, new MutationPlan.ResolvedModel(nextId, target.modelType(), target.access(),
-                                                                 target.sourceProperties()));
+            MutationPlan.ResolvedModel target = targets.get(selectedId);
+            if (target == null) { continue; }
+            Entity<?> selected = null;
+            for (var staged : values.entrySet()) {
+                Object value = staged.getValue().get();
+                if (value != null && target.modelType().isInstance(value)
+                    && (staged.getKey().equals(alias) || declaresAlias(value, alias))) {
+                    selected = available.get(staged.getKey());
+                    if (staged.getKey().equals(alias)) { break; }
                 }
             }
+            if (selected == null && values.containsKey(binding.getValue())
+                && !declaresAlias(values.get(binding.getValue()).get(), alias)) {
+                selected = ImmutableModelRoot.initial(
+                        alias, target.modelType(), EntityMetadata.of(target.modelType()).entityIdName(), null);
+            }
+            if (selected == null) { continue; }
+            String nextId = selected.id().toString();
+            available.put(nextId, selected);
+            selections.put(alias, nextId);
+            if (!nextId.equals(selectedId)) { moveAlias(alias, target, nextId, targets, selections); }
         }
         LinkedHashMap<String, Entity<?>> selectedEntities = new LinkedHashMap<>();
-        targets.forEach(target -> selectedEntities.put(target.modelId(), available.get(target.modelId())));
-        resolution = resolution.withResolvedModels(targets);
+        targets.keySet().forEach(id -> selectedEntities.put(id, available.get(id)));
+        resolution = resolution.withResolvedModels(List.copyOf(targets.values()));
         entities = immutable(selectedEntities);
         graphOverlayEntities = immutable(available);
         aliasSelections = Map.copyOf(selections);
+    }
+
+    /** Lets an alias select another Model than this target, which can also be written or requested in another way. */
+    private void moveAlias(String alias, MutationPlan.ResolvedModel target, String nextId,
+                           Map<String, MutationPlan.ResolvedModel> targets, Map<String, String> selections) {
+        List<String> moved = resolution.references().entrySet().stream()
+                .filter(reference -> alias.equals(reference.getValue().modelId())
+                                     || reference.getValue().modelIds().contains(alias))
+                .map(reference -> reference.getKey().associationProperty() == null
+                        ? EntityMetadata.of(reference.getKey().modelType()).entityIdName()
+                        : reference.getKey().associationProperty()).toList();
+        if (moved.isEmpty()) { moved = target.sourceProperties(); }
+        String id = target.modelId();
+        if (target.access().writes() || selections.containsValue(id) || !id.equals(alias) && resolution.references()
+                .values().stream().anyMatch(ids -> id.equals(ids.modelId()) || ids.modelIds().contains(id))) {
+            targets.put(id, new MutationPlan.ResolvedModel(id, target.modelType(), target.access(), target.sourceProperties()
+                    .stream().filter(Predicate.not(moved::contains)).toList()));
+        } else {
+            targets.remove(id);
+        }
+        MutationPlan.merge(targets, new MutationPlan.ResolvedModel(
+                nextId, target.modelType(), MutationPlan.Access.READ_ONLY, moved));
     }
 
     private static boolean declaresAlias(Object value, String alias) {
@@ -1509,7 +1894,19 @@ public final class CommitAttempt {
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private static Entity<?> withValue(Entity<?> current, Class modelType, Object value) {
+    private static Entity<?> withValue(Entity<?> current, Class modelType, Object value, Entity<?> replaced) {
+        return withValue(current, modelType, value, replaced, RelationshipChange.of(current).then(current.get(), value));
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static Entity<?> withValue(Entity<?> current, Class modelType, Object value, Entity<?> replaced,
+                                       RelationshipChange relationships) {
+        if (current instanceof ImmutableModelRoot<?>) {
+            // The stored position stays that of the loaded revision, which is what the commit expects.
+            var result = ((ImmutableModelRoot<Object>) current).toBuilder().value(value)
+                    .relationshipChange(relationships);
+            return (replaced == null ? result : result.previous((Entity<Object>) replaced)).type(modelType).build();
+        }
         return current instanceof ImmutableEntity<?> immutable
                 ? immutable.toBuilder().type(modelType).value(value).build()
                 : ImmutableEntity.builder().id(current.id()).type(modelType).value(value)
@@ -1577,6 +1974,12 @@ public final class CommitAttempt {
                     .filter(Objects::nonNull).forEach(combined::add);
         }
         return List.copyOf(combined);
+    }
+
+    /** Whether the evaluation depends on anything besides the given Models. */
+    boolean readsOtherThan(Set<String> modelIds) {
+        // A search without a result is a read too, although it adds no Model.
+        return !modelIds.containsAll(readModelIds) || graphRelationships != null || graphAliases != null;
     }
 
     Map<String, Class<?>> readModelTypes() {
@@ -1660,9 +2063,21 @@ public final class CommitAttempt {
     private CommitAttempt cascadeParent;
     void cascadeParent(CommitAttempt parent) { cascadeParent = parent; }
 
-    /** The Models that the active mutation of a nested check has read or staged; empty for any other attempt. */
-    Map<String, Entity<?>> enclosingEntities() {
-        return cascadeParent == null ? Map.of() : cascadeParent.graphEntities();
+    private Supplier<? extends RuntimeException> incompleteHistory;
+
+    /**
+     * Notes that a Model of this context cannot be read at its earlier states. An event-sourced change that needs
+     * those to be rebuilt fails, because an instance on an older version repeats its {@code @Apply} methods.
+     */
+    public CommitAttempt incompleteHistory(Supplier<? extends RuntimeException> failure) {
+        incompleteHistory = failure;
+        return this;
+    }
+
+    Supplier<? extends RuntimeException> incompleteHistory() { return incompleteHistory; }
+
+    void requireCompleteHistory(Change change) {
+        if (incompleteHistory != null && change.configuration().eventSourced()) { throw incompleteHistory.get(); }
     }
 
     private boolean cachedBoundary;
@@ -1700,7 +2115,7 @@ public final class CommitAttempt {
     private boolean nestedCheckFailed;
 
     /** Notes on the active mutation that a nested check failed, also if the application handles that failure. */
-    void failNestedCheck() { (graphReadOwner == null ? this : graphReadOwner).nestedCheckFailed = true; }
+    void failNestedCheck() { graphReadOwner.nestedCheckFailed = true; }
 
     boolean nestedCheckFailed() { return nestedCheckFailed; }
 
@@ -1745,11 +2160,12 @@ public final class CommitAttempt {
     void protectAssertionReads() {
         protectedAssertions = true;
         if (cascadeParent != null) {
-            (cascadeParent.graphReadOwner == null ? cascadeParent : cascadeParent.graphReadOwner).protectAssertionReads();
+            cascadeParent.graphReadOwner.protectAssertionReads();
         }
     }
 
     void bindCascadeReads(CommitAttempt loaded) {
+        loaded.targets().forEach(target -> ruleReads.add(target.modelId()));
         if (cascadeParent == null) { loaded.bindGraphReads(this); }
         else { loaded.joinReads(cascadeParent); }
     }
@@ -1757,6 +2173,17 @@ public final class CommitAttempt {
     ModelConflictPolicy conflictPolicy(ModelConflictPolicy configured) {
         ModelConflictPolicy result = resolveConflictPolicy(configured);
         return protectedAssertions && result == ModelConflictPolicy.ACCEPT ? ModelConflictPolicy.FAIL : result;
+    }
+
+    /** Whether every Model that the given attempt creates is still created by this reevaluation of that attempt. */
+    boolean createsSameModelsAs(CommitAttempt previous) {
+        Set<String> created = created();
+        return created.containsAll(previous.created());
+    }
+
+    private Set<String> created() {
+        return changes.stream().filter(change -> !change.existedBefore() && change.beforeSequenceNumber() < 0L)
+                .map(Change::modelId).collect(java.util.stream.Collectors.toSet());
     }
 
     private ModelConflictPolicy resolveConflictPolicy(ModelConflictPolicy configured) {
@@ -1832,9 +2259,7 @@ public final class CommitAttempt {
 
     private static ModelConflictPolicy transitionPolicy(
             Change change, ModelConflictPolicy application) {
-        boolean creation = !change.existedBefore() && change.beforeSequenceNumber() < 0L;
-        ModelConflictPolicy result = inherit(change.conflictPolicy(), application);
-        return creation && result == ModelConflictPolicy.ACCEPT ? ModelConflictPolicy.FAIL : result;
+        return inherit(change.conflictPolicy(), application);
     }
 
     private static ModelConflictPolicy modelPolicy(Class<?> type) {

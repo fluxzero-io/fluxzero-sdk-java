@@ -25,6 +25,7 @@ import io.fluxzero.common.api.modeling.ModelRelationship;
 import io.fluxzero.common.api.modeling.ModelRelationshipCycleValidator;
 import io.fluxzero.common.api.modeling.ModelUpdate;
 import io.fluxzero.common.api.modeling.ModelUpdateKind;
+import lombok.Getter;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -343,10 +344,15 @@ public final class ModelCommitAssignment {
     }
 
     /** Signals that one alias would identify two different models. */
+    @Getter
     public static final class AliasCollisionException extends IllegalStateException {
+        private final String alias, existingModelId;
+
         public AliasCollisionException(String alias, String existingModelId, String requestedModelId) {
             super("Model alias '%s' belongs to '%s' and cannot also identify '%s'"
                           .formatted(alias, existingModelId, requestedModelId));
+            this.alias = alias;
+            this.existingModelId = existingModelId;
         }
     }
 
@@ -354,7 +360,9 @@ public final class ModelCommitAssignment {
     @FunctionalInterface
     public interface HeadConsumer<H extends Head> {
         /**
-         * Consumes a newly assigned head together with its source step, target, and zero-based substep number.
+         * Consumes the head of a target together with its source step, target, and zero-based substep number. A target
+         * that does not {@link ModelCommitTarget#changesModel() change its Model} keeps the previous head, which is null
+         * when the Model does not exist.
          */
         void accept(ModelCommitStep step, ModelCommitTarget target, int substep, H head);
     }
@@ -453,7 +461,7 @@ public final class ModelCommitAssignment {
                 throw new IllegalStateException("Model state index space is exhausted");
             }
             long first = nextStateIndex;
-            boolean single = source.singleTarget() != null;
+            boolean single = source.singleTarget() != null && source.singleTarget().changesModel();
             H singleHead = null;
             List<List<ModelCommitTargetResult>> assignedTargets =
                     single ? null : new ArrayList<>(stepCount);
@@ -473,6 +481,13 @@ public final class ModelCommitAssignment {
                     String type = modelType(
                             target.getModelId(), previous == null ? null : previous.modelType(),
                             target.getModelType());
+                    if (!target.changesModel()) {
+                        targetResults.add(new ModelCommitTargetResult(
+                                target.getModelId(), previous == null ? -1L : previous.sequenceNumber(),
+                                previous == null || previous.historyComplete()));
+                        consumer.accept(sourceStep, target, step, previous);
+                        continue;
+                    }
                     long sequence = (previous == null ? -1L : previous.sequenceNumber())
                                     + (target.isStoreEvent() ? 1L : 0L);
                     Long incomplete = previous == null ? null : previous.firstIncompleteStateIndex();

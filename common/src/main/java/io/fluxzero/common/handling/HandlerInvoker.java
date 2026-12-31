@@ -75,6 +75,20 @@ public interface HandlerInvoker extends HandlerDescriptor {
         return null;
     }
 
+    /**
+     * A preparation of an invocation that takes its turn in the segment without waiting for results. Like on the thread
+     * of the tracker, it starts once the handlers of earlier messages have returned, not when their asynchronous results
+     * are complete. Later messages can be handled before the result of this invocation is complete, because they see what
+     * it is going to store.
+     */
+    interface PreparedInvocation extends Registration {
+        /** Completes, normally or not, once later messages can see the changes of this invocation. */
+        java.util.concurrent.CompletionStage<?> visible();
+
+        /** Loads what this invocation needs while it has to wait for its turn. Must not throw or change anything. */
+        void loadAhead();
+    }
+
     /** Returns the original invoker beneath any standard delegating invokers. */
     static HandlerInvoker unwrap(HandlerInvoker invoker) {
         while (invoker instanceof DelegatingHandlerInvoker wrapper) {

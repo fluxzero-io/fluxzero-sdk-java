@@ -21,18 +21,30 @@ import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
+import io.fluxzero.sdk.configuration.DefaultFluxzero;
+import io.fluxzero.sdk.configuration.client.LocalClient;
+import io.fluxzero.sdk.persisting.eventsourcing.Apply;
+import io.fluxzero.sdk.persisting.eventsourcing.client.EventStoreClient;
 import io.fluxzero.sdk.persisting.eventsourcing.client.ModelCommitBatchingClient;
+import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.handling.HandleCommand;
 import io.fluxzero.sdk.tracking.handling.Invocation;
+import jakarta.annotation.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -90,14 +102,14 @@ class ModelBatchScopeTest {
                         producer.attempt().evaluated(0L, List.of("shared"), Map.of("shared", AliasModel.class),
                                 evaluation(current, before, provisional).steps());
                         ModelBatchScope.stage(null, producer);
-                        producer.initialize(List.of("shared"));
+                        initialize(producer, List.of("shared"));
                         producer.submit(ignored -> durable);
                     } else {
                         var consumer = ModelBatchScope.register(this, current, policy, lifecycle);
                         reader.set(consumer);
                         assertEquals(provisional, ModelBatchScope.withDependency(consumer, () ->
                                 ModelBatchScope.overlayCurrent(null, "shared", AliasModel.class, entity(before))).get());
-                        consumer.initialize(List.of("shared"));
+                        initialize(consumer, List.of("shared"));
                         consumer.submit(dependent -> {
                             assertTrue(dependent, "The pipeline must reevaluate a provisional read");
                             assertEquals(before, ModelBatchScope.withDependency(consumer, () ->
@@ -124,13 +136,13 @@ class ModelBatchScopeTest {
                 () -> DeserializingMessage.forEachInBatch(List.of(message("prepared")), current -> {
                     ModelBatchScope.CommitCoordination producer = ModelBatchScope.register(this, current, policy, lifecycle);
                     ModelBatchScope.CommitCoordination independent = ModelBatchScope.register(this, current, policy, lifecycle);
-                    independent.initialize(List.of("independent"));
+                    initialize(independent, List.of("independent"));
                     independent.submit(ignored -> {
                         submissions.incrementAndGet();
                         return CompletableFuture.completedFuture(null);
                     });
                     ModelBatchScope.CommitCoordination dependent = ModelBatchScope.register(this, current, policy, lifecycle);
-                    dependent.initialize(List.of("dependent"));
+                    initialize(dependent, List.of("dependent"));
                     dependent.ordersAfter(producer);
                     dependent.submit(ignored -> {
                         submissions.incrementAndGet();
@@ -163,7 +175,7 @@ class ModelBatchScopeTest {
                         entry.fail(rejection);
                     } else {
                         accepted.set(entry);
-                        entry.initialize(List.of("independent"));
+                        initialize(entry, List.of("independent"));
                         entry.submit(ignored -> {
                             submissions.incrementAndGet();
                             return CompletableFuture.completedFuture(null);
@@ -188,7 +200,7 @@ class ModelBatchScopeTest {
                     ModelBatchScope.CommitCoordination producer = ModelBatchScope.register(this, current, policy, lifecycle);
                     ModelBatchScope.CommitCoordination consumer = ModelBatchScope.register(this, current, policy, lifecycle);
                     dependent.set(consumer);
-                    consumer.initialize(List.of("consumer"));
+                    initialize(consumer, List.of("consumer"));
                     consumer.ordersAfter(producer);
                     consumer.submit(ignored -> {
                         assertTrue(ignored);
@@ -215,7 +227,7 @@ class ModelBatchScopeTest {
                         DeserializingMessage.computeForBatchIfAbsent("abort-resource", ignored -> "present");
                         ModelBatchScope.CommitCoordination entry = ModelBatchScope.register(this, current, policy, lifecycle);
                         pending.set(entry);
-                        entry.initialize(List.of("pending"));
+                        initialize(entry, List.of("pending"));
                         entry.submit(ignored -> {
                             submissions.incrementAndGet();
                             return response;
@@ -235,46 +247,41 @@ class ModelBatchScopeTest {
         }
     }
 
+    /** Commits of different segments are evaluated concurrently, so the order of their messages says nothing. */
     @Test
-    @org.junit.jupiter.api.Timeout(10)
-    void readyCommitsOrderOverlappingScopesDiscoveredOutOfOrder() {
+    void commitsFollowTheEarlierEvaluatedCommitsOfTheSameModels() {
         List<ModelBatchScope.CommitCoordination> entries = new ArrayList<>();
         List<String> started = new ArrayList<>();
-        CompletableFuture<Object> firstDurable = new CompletableFuture<>();
+        CompletableFuture<Object> durable = new CompletableFuture<>();
         ModelBatchScope.BatchLifecycle lifecycle = new ModelBatchScope.BatchLifecycle(() -> null, ignored -> null);
         DeserializingMessage.forEachInBatch(List.of(message("first"), message("second"), message("independent")),
                 current -> {
-                    entries.add(ModelBatchScope.registerAsync(
+                    entries.add(ModelBatchScope.register(
                             this, current, ModelCommitPolicy.ASYNC_AFTER_HANDLER_AWAIT_AFTER_BATCH, lifecycle));
                     if (entries.size() != 3) {
                         return;
                     }
-                    // Async workers may finish discovering their readsets in the reverse of message order.
-                    var second = entries.get(1);
-                    second.initialize(List.of("shared"));
-                    second.submit(dependent -> {
-                        assertTrue(dependent, "the stale evaluation must be repeated after its predecessor");
+                    initialize(entries.get(1), List.of("shared"));
+                    entries.get(1).submit(dependent -> {
+                        assertFalse(dependent);
                         started.add("second");
-                        return CompletableFuture.completedFuture(null);
+                        return durable;
                     });
-                    var independent = entries.get(2);
-                    independent.initialize(List.of("other"));
-                    independent.submit(dependent -> {
+                    initialize(entries.get(2), List.of("other"));
+                    entries.get(2).submit(dependent -> {
                         assertFalse(dependent);
                         started.add("independent");
                         return CompletableFuture.completedFuture(null);
                     });
-                    var first = entries.getFirst();
-                    first.initialize(List.of("shared"));
-                    first.submit(dependent -> {
+                    initialize(entries.get(0), List.of("shared"));
+                    entries.get(0).submit(dependent -> {
+                        assertTrue(dependent, "the evaluation must be repeated after its predecessor");
                         started.add("first");
-                        return firstDurable;
+                        return CompletableFuture.completedFuture(null);
                     });
-                    assertFalse(second.attempt().completion().isDone());
-                    assertTrue(independent.attempt().completion().isDone(), "unrelated Models must remain parallel");
-                    firstDurable.complete(null);
-                    second.attempt().completion().join();
-                    assertTrue(started.indexOf("first") < started.indexOf("second"));
+                    assertEquals(List.of("second", "independent"), started);
+                    durable.complete(null);
+                    assertEquals(List.of("second", "independent", "first"), started);
                 });
     }
 
@@ -286,19 +293,19 @@ class ModelBatchScopeTest {
         RuntimeException rejected = new IllegalArgumentException("request no longer fits");
         assertThrows(java.util.concurrent.CompletionException.class, () ->
                 DeserializingMessage.forEachInBatch(List.of(message("large"), message("small")), current -> {
-                    var entry = ModelBatchScope.registerAsync(
+                    var entry = ModelBatchScope.register(
                             this, current, ModelCommitPolicy.ASYNC_AFTER_HANDLER_AWAIT_AFTER_BATCH, lifecycle);
                     entries.add(entry);
                     if (entries.size() == 2) {
-                        entry.initialize(List.of("shared"));
+                        var first = entries.getFirst();
+                        initialize(first, List.of("shared"));
+                        first.submit(ignored -> CompletableFuture.failedFuture(rejected));
+                        initialize(entry, List.of("shared"));
                         entry.submit(dependent -> {
                             assertTrue(dependent);
                             reevaluated.incrementAndGet();
                             return CompletableFuture.completedFuture(null);
                         });
-                        var first = entries.getFirst();
-                        first.initialize(List.of("shared"));
-                        first.submit(ignored -> CompletableFuture.failedFuture(rejected));
                         entry.attempt().completion().join();
                     }
                 }));
@@ -313,10 +320,10 @@ class ModelBatchScopeTest {
         assertThrows(java.util.concurrent.CompletionException.class, () ->
                 DeserializingMessage.forEachInBatch(List.of(message("deferred"), message("ready")), current -> {
                     boolean deferred = current.getPayload().equals("deferred");
-                    var entry = ModelBatchScope.registerAsync(this, current,
+                    var entry = ModelBatchScope.register(this, current,
                             deferred ? ModelCommitPolicy.ASYNC_AFTER_BATCH
                                     : ModelCommitPolicy.ASYNC_AFTER_HANDLER_AWAIT_AFTER_BATCH, lifecycle);
-                    entry.initialize(List.of("shared"));
+                    initialize(entry, List.of("shared"));
                     entry.submit(dependent -> {
                         if (deferred) {
                             return CompletableFuture.failedFuture(rejected);
@@ -340,10 +347,10 @@ class ModelBatchScopeTest {
         RuntimeException abort = new IllegalStateException("owning batch aborted");
         assertSame(abort, assertThrows(IllegalStateException.class, () ->
                 DeserializingMessage.forEachInBatch(List.of(message("first"), message("second")), current -> {
-                    var entry = ModelBatchScope.registerAsync(
+                    var entry = ModelBatchScope.register(
                             this, current, ModelCommitPolicy.ASYNC_AFTER_HANDLER_AWAIT_AFTER_BATCH, lifecycle);
                     entries.add(entry);
-                    entry.initialize(List.of("shared"));
+                    initialize(entry, List.of("shared"));
                     entry.submit(dependent -> {
                         if (!dependent) {
                             return firstDurable;
@@ -362,48 +369,6 @@ class ModelBatchScopeTest {
     }
 
     @Test
-    void cancelledInitializerDoesNotBlockTheReadyPrefix() {
-        List<ModelBatchScope.CommitCoordination> entries = new ArrayList<>();
-        ModelBatchScope.BatchLifecycle lifecycle = new ModelBatchScope.BatchLifecycle(() -> null, ignored -> null);
-        DeserializingMessage.forEachInBatch(List.of(message("cancelled"), message("ready")), current -> {
-            var entry = ModelBatchScope.registerAsync(
-                    this, current, ModelCommitPolicy.ASYNC_AFTER_HANDLER_AWAIT_AFTER_BATCH, lifecycle);
-            entries.add(entry);
-            if (entries.size() == 2) {
-                entry.initialize(List.of("shared"));
-                entry.submit(dependent -> {
-                    assertFalse(dependent);
-                    return CompletableFuture.completedFuture(null);
-                });
-                assertFalse(entry.attempt().completion().isDone());
-                entries.getFirst().cancel();
-                assertTrue(entry.attempt().completion().isDone());
-            }
-        });
-    }
-
-    @Test
-    void readyOrderingSeparatesNamespacesAndKeepsDependencyGrowthLinear() {
-        List<ModelBatchScope.CommitCoordination> entries = new ArrayList<>();
-        ModelBatchScope.BatchLifecycle lifecycle = new ModelBatchScope.BatchLifecycle(() -> null, ignored -> null);
-        List<DeserializingMessage> messages = java.util.stream.IntStream.range(0, 512)
-                .mapToObj(i -> message("message-" + i).putContext(io.fluxzero.sdk.tracking.ConsumerConfiguration.class,
-                        io.fluxzero.sdk.tracking.ConsumerConfiguration.builder().name("test")
-                                .namespace(i % 2 == 0 ? "one" : "two").build())).toList();
-        DeserializingMessage.forEachInBatch(messages, current -> {
-            var entry = ModelBatchScope.registerAsync(
-                    this, current, ModelCommitPolicy.ASYNC_AFTER_HANDLER_AWAIT_AFTER_BATCH, lifecycle);
-            entries.add(entry);
-            entry.initialize(List.of("shared"));
-            entry.submit(dependent -> {
-                assertEquals(entries.size() > 2, dependent);
-                return CompletableFuture.completedFuture(null);
-            });
-        });
-        assertEquals(510, entries.stream().mapToInt(ModelBatchScope.CommitCoordination::dependencyCount).sum());
-    }
-
-    @Test
     void synchronousConsumerFlushesItsPendingReadyPredecessor() {
         AtomicInteger flushed = new AtomicInteger();
         ModelCommitBatchingClient.ModelCommitBatch ready = batch(new AtomicInteger(), flushed);
@@ -419,7 +384,7 @@ class ModelBatchScopeTest {
                     producer.attempt().evaluated(0L, List.of("shared"), Map.of("shared", AliasModel.class),
                             evaluation(current, before, after).steps());
                     ModelBatchScope.stage(null, producer);
-                    producer.initialize(List.of("shared"));
+                    initialize(producer, List.of("shared"));
                     producer.submit(ignored -> durable);
                     assertEquals(0, flushed.get());
                 } else {
@@ -427,7 +392,7 @@ class ModelBatchScopeTest {
                             this, current, ModelCommitPolicy.SYNC_AFTER_HANDLER, lifecycle);
                     assertEquals(after, ModelBatchScope.withDependency(consumer,
                             () -> ModelBatchScope.overlayCurrent(null, "shared", AliasModel.class, entity(before))).get());
-                    consumer.initialize(List.of("shared"));
+                    initialize(consumer, List.of("shared"));
                     consumer.submit(dependent -> {
                         assertTrue(dependent);
                         return CompletableFuture.completedFuture(null);
@@ -441,32 +406,6 @@ class ModelBatchScopeTest {
         } finally {
             durable.complete(null);
         }
-    }
-
-    @Test
-    void explicitCommitReleasesEarlierDeferredDependencies() {
-        List<String> committed = new ArrayList<>();
-        ModelBatchScope.BatchLifecycle lifecycle = new ModelBatchScope.BatchLifecycle(() -> null, ignored -> null);
-        AliasModel before = new AliasModel("shared", "shared", 0);
-        AliasModel after = new AliasModel("shared", "shared", 1);
-        DeserializingMessage.forEachInBatch(List.of(message("first"), message("second")), current -> {
-            ModelBatchScope.CommitCoordination entry = ModelBatchScope.register(
-                    this, current, ModelCommitPolicy.ASYNC_AFTER_BATCH, lifecycle);
-            entry.attempt().evaluated(0L, List.of("shared"), Map.of("shared", AliasModel.class),
-                    evaluation(current, before, after).steps());
-            ModelBatchScope.stage(null, entry);
-            entry.initialize(List.of("shared"));
-            entry.submit(ignored -> {
-                committed.add(current.getPayload().toString());
-                return CompletableFuture.completedFuture(null);
-            });
-            if (DeserializingMessage.getMessageBatchIndex() == 1) {
-                assertTrue(ModelBatchScope.commitCurrent().isDone());
-                assertEquals(List.of("first", "second"), committed);
-            } else {
-                assertTrue(committed.isEmpty());
-            }
-        });
     }
 
     @Test
@@ -484,7 +423,7 @@ class ModelBatchScopeTest {
         DeserializingMessage.forEachInBatch(messages, current -> {
             ModelBatchScope.CommitCoordination entry = ModelBatchScope.register(
                     this, current, ModelCommitPolicy.ASYNC_AFTER_BATCH, lifecycle);
-            entry.initialize(List.of("shared"));
+            initialize(entry, List.of("shared"));
             entries.add(entry);
             entry.submit(ignored -> {
                 committed.add(current.getPayload());
@@ -530,7 +469,7 @@ class ModelBatchScopeTest {
                         ModelBatchScope.CommitCoordination entry = ModelBatchScope.register(this, current,
                                 id.equals("ready") ? ModelCommitPolicy.ASYNC_AFTER_HANDLER_AWAIT_AFTER_BATCH
                                         : ModelCommitPolicy.SYNC_AFTER_BATCH, lifecycle);
-                        entry.initialize(List.of(id));
+                        initialize(entry, List.of(id));
                         entry.submit(ignored -> {
                             committed.add(id);
                             return id.equals("ready") ? durable : CompletableFuture.completedFuture(null);
@@ -539,27 +478,6 @@ class ModelBatchScopeTest {
                     }
                 });
         assertEquals(List.of("ready", "unrelated"), committed);
-    }
-
-    @Test
-    void explicitLaterIndependentCommitKeepsEarlierWorkDeferred() {
-        List<String> committed = new ArrayList<>();
-        ModelBatchScope.BatchLifecycle lifecycle = new ModelBatchScope.BatchLifecycle(() -> null, ignored -> null);
-        DeserializingMessage.forEachInBatch(List.of(message("first"), message("second")), current -> {
-            String id = current.getPayload();
-            ModelBatchScope.CommitCoordination entry = ModelBatchScope.register(
-                    this, current, ModelCommitPolicy.ASYNC_AFTER_BATCH, lifecycle);
-            entry.initialize(List.of(id));
-            entry.submit(ignored -> {
-                committed.add(id);
-                return CompletableFuture.completedFuture(null);
-            });
-            if (id.equals("second")) {
-                assertTrue(entry.commitCurrent().isDone());
-                assertEquals(List.of("second"), committed);
-            }
-        });
-        assertEquals(List.of("second", "first"), committed);
     }
 
     @Test
@@ -572,7 +490,7 @@ class ModelBatchScopeTest {
             ModelBatchScope.CommitCoordination entry = ModelBatchScope.register(this, current,
                     id.equals("producer") ? ModelCommitPolicy.ASYNC_AFTER_BATCH
                             : ModelCommitPolicy.ASYNC_AFTER_HANDLER_AWAIT_AFTER_BATCH, lifecycle);
-            entry.initialize(List.of(id));
+            initialize(entry, List.of(id));
             if (producer[0] != null) {
                 entry.ordersAfter(producer[0]);
             }
@@ -597,7 +515,7 @@ class ModelBatchScopeTest {
             String id = current.getPayload();
             ModelBatchScope.CommitCoordination entry = ModelBatchScope.register(
                     this, current, ModelCommitPolicy.ASYNC_AFTER_BATCH, lifecycle);
-            entry.initialize(List.of(id));
+            initialize(entry, List.of(id));
             entry.submit(ignored -> {
                 committed.add(id);
                 assertSame(entry.attempt().completion(), entry.commitCurrent());
@@ -624,7 +542,7 @@ class ModelBatchScopeTest {
     }
 
     @Test
-    void readyIntermediateDoesNotHideAnUnfinishedDeferredPredecessor() {
+    void aReadyCommitFollowsAnUnfinishedDeferredPredecessor() {
         List<String> committed = new ArrayList<>();
         CompletableFuture<Object> firstDurable = new CompletableFuture<>();
         CompletableFuture<Object> readyDurable = new CompletableFuture<>();
@@ -634,7 +552,7 @@ class ModelBatchScopeTest {
             ModelBatchScope.CommitCoordination entry = ModelBatchScope.register(this, current,
                     id.equals("ready") ? ModelCommitPolicy.ASYNC_AFTER_HANDLER_AWAIT_AFTER_BATCH
                             : ModelCommitPolicy.ASYNC_AFTER_BATCH, lifecycle);
-            entry.initialize(List.of("shared"));
+            initialize(entry, List.of("shared"));
             entry.submit(ignored -> {
                 committed.add(id);
                 return id.equals("first") ? firstDurable : id.equals("ready") ? readyDurable
@@ -642,12 +560,13 @@ class ModelBatchScopeTest {
             });
             if (id.equals("last")) {
                 CompletableFuture<Void> completion = entry.commitCurrent();
-                readyDurable.complete(null);
-                assertFalse(completion.isDone());
-                assertEquals(List.of("ready", "first"), committed);
+                assertEquals(List.of("first"), committed);
                 firstDurable.complete(null);
+                assertEquals(List.of("first", "ready"), committed);
+                assertFalse(completion.isDone());
+                readyDurable.complete(null);
                 assertTrue(completion.isDone());
-                assertEquals(List.of("ready", "first", "last"), committed);
+                assertEquals(List.of("first", "ready", "last"), committed);
             }
         });
     }
@@ -662,7 +581,7 @@ class ModelBatchScopeTest {
                 () -> DeserializingMessage.forEachInBatch(List.of(message("producer")), current -> {
             ModelBatchScope.CommitCoordination producer = ModelBatchScope.register(
                     this, current, ModelCommitPolicy.ASYNC_AFTER_BATCH, lifecycle);
-            producer.initialize(List.of("shared"));
+            initialize(producer, List.of("shared"));
             producer.submit(ignored -> CompletableFuture.failedFuture(failure));
             ModelBatchScope.CommitCoordination consumer = ModelBatchScope.CommitCoordination.direct();
             consumer.ordersAfter(producer);
@@ -673,43 +592,6 @@ class ModelBatchScopeTest {
                     () -> consumer.attempt().completion().join()).getCause());
         }));
         assertSame(failure, batchFailure.getCause());
-    }
-
-    @Test
-    void provisionalUnknownScopesDoNotConstrainALaterIndependentExplicitCommit() {
-        List<ModelBatchScope.CommitCoordination> entries = new ArrayList<>();
-        List<String> committed = new ArrayList<>();
-        CompletableFuture<Object> durable = new CompletableFuture<>();
-        ModelBatchScope.BatchLifecycle lifecycle = new ModelBatchScope.BatchLifecycle(() -> null, ignored -> null);
-        DeserializingMessage.forEachInBatch(List.of(message("unknown"), message("independent"), message("trigger")),
-                current -> {
-                    String id = current.getPayload();
-                    ModelBatchScope.CommitCoordination entry = ModelBatchScope.register(
-                            this, current, ModelCommitPolicy.ASYNC_AFTER_BATCH, lifecycle);
-                    entries.add(entry);
-                    if (id.equals("unknown")) {
-                        return; // Preparation can initialize an already registered entry asynchronously.
-                    }
-                    entry.initialize(List.of(id));
-                    entry.submit(ignored -> {
-                        committed.add(id);
-                        return CompletableFuture.completedFuture(null);
-                    });
-                    if (id.equals("trigger")) {
-                        CompletableFuture<Void> trigger = entry.commitCurrent();
-                        assertFalse(trigger.isDone());
-                        assertEquals(0, entries.get(1).dependencyCount());
-                        ModelBatchScope.CommitCoordination first = entries.getFirst();
-                        first.initialize(List.of("first"));
-                        first.submit(ignored -> durable);
-                        assertTrue(entries.get(1).commitCurrent().isDone());
-                        assertEquals(List.of("independent"), committed);
-                        assertFalse(trigger.isDone());
-                        durable.complete(null);
-                        assertTrue(trigger.isDone());
-                    }
-                });
-        assertEquals(List.of("independent", "trigger"), committed);
     }
 
     @Test
@@ -746,7 +628,7 @@ class ModelBatchScopeTest {
                             index == 0 ? ModelCommitPolicy.ASYNC_AFTER_HANDLER_AWAIT_AFTER_BATCH
                                     : ModelCommitPolicy.ASYNC_AFTER_BATCH, lifecycle);
             entries[index] = entry;
-            entry.initialize(List.of(id));
+            initialize(entry, List.of(id));
             if (index == 2) {
                 entry.ordersAfter(entries[0]);
             }
@@ -754,42 +636,6 @@ class ModelBatchScopeTest {
             if (index == 2) {
                 assertTrue(entry.attempt().completion().isDone());
                 assertTrue(entries[1].attempt().completion().isDone());
-            }
-        });
-    }
-
-    @Test
-    void cancelledIntermediateDoesNotHideAnUnfinishedPredecessor() {
-        ModelBatchScope.CommitCoordination[] entries = new ModelBatchScope.CommitCoordination[3];
-        List<String> committed = new ArrayList<>();
-        CompletableFuture<Object> durable = new CompletableFuture<>();
-        ModelBatchScope.BatchLifecycle lifecycle = new ModelBatchScope.BatchLifecycle(() -> null, ignored -> null);
-        DeserializingMessage.forEachInBatch(List.of(message("first"), message("cancelled"), message("last")), current -> {
-            String id = current.getPayload();
-            int index = DeserializingMessage.getMessageBatchIndex();
-            ModelBatchScope.CommitCoordination entry = ModelBatchScope.register(
-                    this, current, ModelCommitPolicy.ASYNC_AFTER_BATCH, lifecycle);
-            entries[index] = entry;
-            entry.initialize(List.of("shared"));
-            if (index == 1) {
-                return;
-            }
-            entry.submit(ignored -> {
-                committed.add(id);
-                if (index == 0) {
-                    entries[1].cancel();
-                    return durable;
-                }
-                return CompletableFuture.completedFuture(null);
-            });
-            if (index == 2) {
-                CompletableFuture<Void> result = entry.commitCurrent();
-                assertEquals(List.of("first"), committed);
-                assertTrue(entries[1].attempt().completion().isDone());
-                assertFalse(result.isDone());
-                durable.complete(null);
-                assertTrue(result.isDone());
-                assertEquals(List.of("first", "last"), committed);
             }
         });
     }
@@ -808,7 +654,7 @@ class ModelBatchScopeTest {
                             index == 0 ? ModelCommitPolicy.ASYNC_AFTER_HANDLER_AWAIT_AFTER_BATCH
                                     : ModelCommitPolicy.ASYNC_AFTER_BATCH, lifecycle);
                     entries[index] = entry;
-                    entry.initialize(List.of(current.getPayload().toString()));
+                    initialize(entry, List.of(current.getPayload().toString()));
                     if (index == 1) {
                         entry.ordersAfter(entries[0]);
                     }
@@ -824,53 +670,6 @@ class ModelBatchScopeTest {
                         }
                     }
                 })).getCause());
-    }
-
-    @Test
-    void unknownPrefixExcludesLaterEntriesAndSurvivesABarrierReset() {
-        for (boolean barrier : new boolean[]{false, true}) {
-            ModelBatchScope.CommitCoordination[] entries = new ModelBatchScope.CommitCoordination[4];
-            List<String> committed = new ArrayList<>();
-            ModelBatchScope.BatchLifecycle lifecycle = new ModelBatchScope.BatchLifecycle(() -> null, ignored -> null);
-            DeserializingMessage.forEachInBatch(
-                    List.of(message("unknown"), message("first"), message("later"), message("last")), current -> {
-                        String id = current.getPayload();
-                        int index = DeserializingMessage.getMessageBatchIndex();
-                        ModelBatchScope.CommitCoordination entry = ModelBatchScope.register(this, current,
-                                index == 2 && barrier ? ModelCommitPolicy.SYNC_AFTER_BATCH
-                                        : ModelCommitPolicy.ASYNC_AFTER_BATCH, lifecycle);
-                        entries[index] = entry;
-                        if (index == 0) {
-                            return;
-                        }
-                        if (index == 2 && !barrier) {
-                            entry.ordersAfter(entries[1]);
-                            return;
-                        }
-                        entry.initialize(List.of(index == 2 ? "later" : "shared"));
-                        entry.submit(ignored -> {
-                            committed.add(id);
-                            return CompletableFuture.completedFuture(null);
-                        });
-                        if (index == 3) {
-                            CompletableFuture<Void> completion = entry.commitCurrent();
-                            assertTrue(committed.isEmpty());
-                            entries[0].cancel();
-                            assertTrue(entries[1].attempt().completion().isDone());
-                            if (!barrier) {
-                                assertEquals(List.of("first"), committed);
-                                assertFalse(completion.isDone());
-                                entries[2].initialize(List.of("later"));
-                                entries[2].submit(ignored -> {
-                                    committed.add("later");
-                                    return CompletableFuture.completedFuture(null);
-                                });
-                            }
-                            assertTrue(completion.isDone());
-                            assertEquals(List.of("first", "later", "last"), committed);
-                        }
-                    });
-        }
     }
 
     @Test
@@ -912,11 +711,11 @@ class ModelBatchScopeTest {
                             0L, List.of(id), Map.of(id, AliasModel.class),
                             List.of(new CommitAttempt.Step(
                                     current, List.of(Change.applied(
-                                            id, AliasModel.class, -1L, null,
+                                            id, AliasModel.class, -1L,
                                             null, new AliasModel(id, id, 1),
                                             null, null, false)))));
                     ModelBatchScope.stage(null, entry);
-                    entry.initialize(List.of(id));
+                    initialize(entry, List.of(id));
                     entry.submit(ignored -> {
                         committed.add(id);
                         return CompletableFuture.completedFuture(null);
@@ -956,11 +755,11 @@ class ModelBatchScopeTest {
                     0L, List.of("ready"), Map.of("ready", AliasModel.class),
                     List.of(new CommitAttempt.Step(
                             current, List.of(Change.applied(
-                                    "ready", AliasModel.class, -1L, null,
+                                    "ready", AliasModel.class, -1L,
                                     null, new AliasModel("ready", "ready", 1),
                                     null, null, false)))));
             ModelBatchScope.stage(null, entry);
-            entry.initialize(List.of("ready"));
+            initialize(entry, List.of("ready"));
             entry.submit(ignored -> durable);
 
             explicit.set(ModelBatchScope.commitCurrent());
@@ -977,38 +776,6 @@ class ModelBatchScopeTest {
     }
 
     @Test
-    void exposesPendingValuesAndAliasChangesOnlyInsideTheirMessageBatch() {
-        AliasModel before = new AliasModel("model-1", "old", 1);
-        AliasModel after = new AliasModel("model-1", "new", 2);
-        Entity<AliasModel> durable = entity(before);
-
-        DeserializingMessage.forEachInBatch(
-                List.of(message("first"), message("second")), current -> {
-                    if (DeserializingMessage.getMessageBatchIndex() == 0) {
-                        stage(null, evaluation(current, before, after));
-                        assertEquals(after,
-                                     ModelBatchScope.overlayCurrent(
-                                             null, "model-1", AliasModel.class, durable).get());
-                        assertEquals(after,
-                                     ModelBatchScope.overlayCurrent(
-                                             null, "new", AliasModel.class, durable).get());
-                        assertFalse(ModelBatchScope.overlayCurrent(
-                                null, "old", AliasModel.class, durable).isPresent());
-                    } else {
-                        assertEquals(after,
-                                     ModelBatchScope.overlayCurrent(
-                                             null, "model-1", AliasModel.class, durable).get());
-                        Entity<?> staged = ModelBatchScope.currentValues(null).get("model-1");
-                        assertEquals(after, staged.get());
-                        assertTrue(ModelBatchScope.existedBefore(staged));
-                    }
-                });
-
-        assertSame(durable, ModelBatchScope.overlayCurrent(
-                null, "model-1", AliasModel.class, durable));
-    }
-
-    @Test
     void completedAndFailedStagesStopShadowingTheDurableRepository() {
         AliasModel before = new AliasModel("model-1", "old", 1);
         AliasModel after = new AliasModel("model-1", "new", 2);
@@ -1016,12 +783,12 @@ class ModelBatchScopeTest {
 
         DeserializingMessage.forEachInBatch(
                 List.of(message("success")), current -> {
-                    CompletableFuture<Object> stage = stagePending(
-                            null, evaluation(current, before, after));
-                    assertEquals(after,
-                                 ModelBatchScope.overlayCurrent(
-                                         null, "model-1", AliasModel.class, durable).get());
-                    stage.complete(null);
+                    var producer = ModelBatchScope.CommitCoordination.direct(evaluation(current, before, after));
+                    ModelBatchScope.stage(null, producer);
+                    assertEquals(after, ModelBatchScope.withDependency(
+                            ModelBatchScope.CommitCoordination.direct(), () -> ModelBatchScope.overlayCurrent(
+                                    null, "model-1", AliasModel.class, durable)).get());
+                    producer.submit(dependent -> CompletableFuture.completedFuture(null));
                     assertSame(durable, ModelBatchScope.overlayCurrent(
                             null, "model-1", AliasModel.class, durable));
                 });
@@ -1037,98 +804,66 @@ class ModelBatchScopeTest {
                 });
     }
 
+    /**
+     * The second update waits for the first one, which has to be evaluated again because another application changes
+     * the Model just before it is stored. That evaluation must not wait for the second update in return.
+     */
     @Test
-    void pendingCreationRemainsInGraphHistory() {
-        AliasModel created = new AliasModel("model-1", "new", 1);
-        Entity<AliasModel> empty = ImmutableModelRoot.initial("model-1", AliasModel.class, "id", null);
-        DeserializingMessage.forEachInBatch(
-                List.of(message("producer"), message("consumer")), current -> {
-                    if (DeserializingMessage.getMessageBatchIndex() == 0) {
-                        stagePending(null, evaluation(current, "model-1", null, created));
-                    } else {
-                        Entity<AliasModel> pending = ModelBatchScope.overlayCurrent(
-                                null, "model-1", AliasModel.class, empty);
-                        assertEquals(-1, pending.sequenceNumber());
-                        assertEquals(List.of(created), Graphs.lazy(pending, -1, null)
-                                .revisions().map(Graph::get).toList());
-                    }
-                });
-    }
-
-    @Test
-    void pendingReadsNeverReadTheirOwnSpeculation() {
-        AliasModel before = new AliasModel("model-1", "old", 1);
-        AliasModel after = new AliasModel("model-1", "new", 2);
-        Entity<AliasModel> durable = entity(before);
-
-        DeserializingMessage.forEachInBatch(
-                List.of(message("producer"), message("consumer")), current -> {
-                    if (DeserializingMessage.getMessageBatchIndex() == 0) {
-                        stagePending(null, evaluation(current, before, after));
-                        ModelBatchScope.withDependency(current.getContext(ModelBatchScope.CommitCoordination.class).orElse(null), () -> {
-                            assertSame(durable, ModelBatchScope.overlayCurrent(
-                                    null, "model-1", AliasModel.class, durable));
-                            return null;
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aRepeatedUpdateDoesNotWaitForALaterUpdateOfTheSameMessage() {
+        CompletableFuture<Void> bothPending = new CompletableFuture<>();
+        AtomicReference<Fluxzero> concurrentWriter = new AtomicReference<>();
+        LocalClient client = new LocalClient(null) {
+            @Override
+            protected EventStoreClient createEventStoreClient() {
+                EventStoreClient delegate = super.createEventStoreClient();
+                return (EventStoreClient) Proxy.newProxyInstance(
+                        EventStoreClient.class.getClassLoader(), new Class<?>[]{EventStoreClient.class},
+                        (proxy, method, arguments) -> {
+                            Fluxzero writer = method.getName().equals("commitModels")
+                                    ? concurrentWriter.getAndSet(null) : null;
+                            if (writer != null) {
+                                bothPending.join();
+                                CompletableFuture.runAsync(() -> writer.execute(
+                                        fc -> Fluxzero.assertAndApply(new Add("total", 100)))).join();
+                            }
+                            try {
+                                return method.invoke(delegate, arguments);
+                            } catch (InvocationTargetException e) {
+                                throw e.getCause();
+                            }
                         });
-                    } else {
-                        assertEquals(after, ModelBatchScope.overlayCurrent(
-                                null, "model-1", AliasModel.class, durable).get());
+            }
+        };
+        TestFixture.createAsync(DefaultFluxzero.builder(), client, new Object() {
+                    @HandleCommand
+                    void handle(AddTwice command) {
+                        concurrentWriter.set(Fluxzero.get());
+                        var first = Fluxzero.assertAndApplyAsync(new Add("total", 1));
+                        var second = Fluxzero.assertAndApplyAsync(new Add("total", 10));
+                        bothPending.complete(null);
+                        CompletableFuture.allOf(first, second).join();
                     }
+                }, Total.class)
+                .givenCommands(new Add("total", 0))
+                .whenCommand(new AddTwice())
+                .expectNoErrors()
+                .expectThat(fc -> {
+                    fc.cache().clear();
+                    assertEquals(111, Fluxzero.loadModel("total", Total.class).get().number());
                 });
     }
 
-    @ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
-    void ordinaryPendingReadDelaysResultPublicationUntilItsProducerCompletes(boolean producerFails) {
-        AliasModel before = new AliasModel("model-1", "old", 1);
-        AliasModel after = new AliasModel("model-1", "new", 2);
-        Entity<AliasModel> durable = entity(before);
-        AtomicReference<CompletableFuture<Object>> producer = new AtomicReference<>();
-        AtomicReference<CompletableFuture<Void>> barrier =
-                new AtomicReference<>();
+    @Model
+    record Total(@EntityId String totalId, int number) {}
 
-        DeserializingMessage.forEachInBatch(
-                List.of(message("producer"), message("consumer")), current -> {
-                    if (DeserializingMessage.getMessageBatchIndex() == 0) {
-                        producer.set(stagePending(
-                                null, evaluation(current, before, after)));
-                    } else {
-                        assertEquals(after, ModelBatchScope.overlayCurrent(
-                                null, "model-1", AliasModel.class, durable).get());
-                        barrier.set(Invocation.resultPublicationBarrier(current));
-                        assertFalse(barrier.get().isDone());
-                    }
-                });
-
-        if (producerFails) {
-            var rejected = new IllegalStateException("Producer rejected");
-            producer.get().completeExceptionally(rejected);
-            assertSame(rejected, assertThrows(java.util.concurrent.CompletionException.class,
-                    () -> barrier.get().join()).getCause());
-        } else {
-            producer.get().complete(null);
-            barrier.get().join();
+    record Add(String totalId, int number) {
+        @Apply Total apply(@Nullable Total total) {
+            return new Total(totalId, total == null ? number : total.number() + number);
         }
-        assertTrue(barrier.get().isDone());
     }
 
-    @Test
-    void pendingAliasNeverShadowsAnExistingPrimaryId() {
-        AliasModel before = new AliasModel("model-1", "old", 1);
-        AliasModel after = new AliasModel("model-1", "shared", 2);
-        Entity<AliasModel> primary = entity(
-                new AliasModel("shared", "primary-alias", 7));
-
-        DeserializingMessage.forEachInBatch(
-                List.of(message("producer"), message("consumer")), current -> {
-                    if (DeserializingMessage.getMessageBatchIndex() == 0) {
-                        stage(null, evaluation(current, before, after));
-                    } else {
-                        assertSame(primary, ModelBatchScope.overlayCurrent(
-                                null, "shared", AliasModel.class, primary));
-                    }
-                });
-    }
+    record AddTwice() {}
 
     @Test
     void capturedSnapshotPreservesAliasChangesWithoutDependingOnUninspectedValues() {
@@ -1137,17 +872,18 @@ class ModelBatchScopeTest {
         Entity<AliasModel> durable = entity(before);
         Entity<AliasModel> primary = entity(new AliasModel("new", "primary", 7));
         AtomicReference<CompletableFuture<Object>> producer = new AtomicReference<>();
-        AtomicReference<CompletableFuture<Void>> barrier = new AtomicReference<>();
+        var consumer = ModelBatchScope.CommitCoordination.direct();
         DeserializingMessage.forEachInBatch(List.of(message("producer"), message("consumer")), current -> {
             if (DeserializingMessage.getMessageBatchIndex() == 0) {
                 producer.set(stagePending(null, evaluation(current, before, after)));
             } else {
+                ModelBatchScope.withDependency(consumer, () -> {
                 ModelBatchScope.Snapshot snapshot = ModelBatchScope.snapshot(null);
                 assertEquals(after, snapshot.values().get("model-1").get());
-                assertTrue(Invocation.resultPublicationBarrier(current).isDone(), "Capturing is not reading");
+                assertFalse(consumer.hasDependencies(), "Capturing is not reading");
                 assertSame(primary, snapshot.overlay("new", AliasModel.class, primary));
                 assertNull(snapshot.overlayIdentity("new", AliasModel.class, "new", true));
-                assertTrue(Invocation.resultPublicationBarrier(current).isDone(), "Unrelated primary wins without dependency");
+                assertFalse(consumer.hasDependencies(), "Unrelated primary wins without dependency");
                 assertEquals(after, snapshot.overlayIdentity("new", AliasModel.class, "model-1", true).get());
                 assertTrue(snapshot.overlayIdentity("old", AliasModel.class, "model-1", true).isEmpty());
                 assertEquals(after, snapshot.overlay("model-1", AliasModel.class, durable).get());
@@ -1157,31 +893,14 @@ class ModelBatchScopeTest {
                 assertEquals(after, snapshot.overlay("model-1", AliasModel.class, opaque).get());
                 assertEquals(after, snapshot.overlay("new", AliasModel.class, durable).get());
                 assertTrue(snapshot.overlay("old", AliasModel.class, durable).isEmpty());
-                barrier.set(Invocation.resultPublicationBarrier(current));
-                assertFalse(barrier.get().isDone());
+                assertTrue(consumer.hasDependencies());
                 producer.get().complete(null);
                 assertEquals(after, snapshot.overlay("model-1", AliasModel.class, durable).get(),
                              "A captured view does not change when its pending producer becomes durable");
+                return null;
+                });
             }
         });
-        assertTrue(barrier.get().isDone());
-    }
-
-    @Test
-    void pendingValuesDoNotCrossOrderedRoutingSegments() {
-        AliasModel before = new AliasModel("model-1", "old", 1);
-        AliasModel after = new AliasModel("model-1", "new", 2);
-        Entity<AliasModel> durable = entity(before);
-
-        DeserializingMessage.forEachInBatch(
-                List.of(message("producer", 1), message("consumer", 2)), current -> {
-                    if (DeserializingMessage.getMessageBatchIndex() == 0) {
-                        stage(null, evaluation(current, before, after));
-                    } else {
-                        assertSame(durable, ModelBatchScope.overlayCurrent(
-                                null, "model-1", AliasModel.class, durable));
-                    }
-                });
     }
 
     @Test
@@ -1221,116 +940,11 @@ class ModelBatchScopeTest {
                     stage(null, evaluation(current, updated.id(), first, updated));
                     stage(null, evaluation(current, second.id(), null, second));
 
-                    Map<String, Entity<?>> staged = ModelBatchScope.currentValues(null);
+                    Map<String, Entity<?>> staged = ModelBatchScope.snapshot(null).values();
                     assertEquals(updated, staged.get(first.id()).get());
                     assertEquals(second, staged.get(second.id()).get());
                     assertFalse(ModelBatchScope.existedBefore(staged.get(first.id())));
                     assertFalse(ModelBatchScope.existedBefore(staged.get(second.id())));
-                });
-    }
-
-    @Test
-    void indexesConcreteEntityMetadataWhenAnApplyTargetsAnInterface() {
-        PolymorphicAliasModel before =
-                new PolymorphicAliasModel("poly-1", "old");
-        PolymorphicAliasModel after =
-                new PolymorphicAliasModel("poly-1", "new");
-
-        DeserializingMessage.forEachInBatch(
-                List.of(message("producer"), message("consumer")), current -> {
-                    if (DeserializingMessage.getMessageBatchIndex() == 0) {
-                        stage(
-                                null,
-                                CommitAttempt.fromSteps(
-                                        0L,
-                                        List.of(before.id()),
-                                        Map.of(before.id(), ModelContract.class),
-                                        List.of(new CommitAttempt.Step(
-                                                current, List.of(Change.applied(
-                                                        before.id(), ModelContract.class,
-                                                        0L, null, before, after, null,
-                                                        null, false))))));
-                    } else {
-                        Entity<Object> empty = ImmutableModelRoot.builder()
-                                .id("new")
-                                .type(Object.class)
-                                .idProperty("id")
-                                .build();
-                        assertEquals(
-                                after,
-                                ModelBatchScope.overlayCurrent(
-                                        null, "new", Object.class,
-                                        empty).get());
-                        assertEquals(
-                                PolymorphicAliasModel.class,
-                                ModelBatchScope.currentValue(
-                                        null, before.id()).type());
-                    }
-                });
-    }
-
-    @Test
-    void exposesPendingValuesInMessageOrder() {
-        AliasModel first = new AliasModel("model-z", "first", 1);
-        AliasModel second = new AliasModel("model-a", "second", 1);
-
-        DeserializingMessage.forEachInBatch(
-                List.of(message("first"), message("second"), message("read")), current -> {
-                    int index = DeserializingMessage.getMessageBatchIndex();
-                    if (index == 0) {
-                        stage(null, evaluation(current, first.id(), null, first));
-                    } else if (index == 1) {
-                        stage(null, evaluation(current, second.id(), null, second));
-                    } else {
-                        assertEquals(
-                                List.of(first.id(), second.id()),
-                                new ArrayList<>(
-                                        ModelBatchScope.currentValues(null)
-                                                .keySet()));
-                    }
-                });
-    }
-
-    @Test
-    void keepsTheHandlerBeginStateWhenRegisteringCompletionDependencies() {
-        AliasModel value = new AliasModel("model-1", "alias", 1);
-        DeserializingMessage message = message("producer");
-        CommitAttempt beginState = CommitAttempt.createSingle(
-                0L, value.id(), AliasModel.class,
-                MutationPlan.Access.READ_WRITE, List.of("id"), entity(value));
-        beginState.attachTo(message);
-
-        DeserializingMessage.forEachInBatch(List.of(message), current -> {
-            stagePending(null, evaluation(current, value.id(), null, value));
-            assertSame(beginState, current.getContext(CommitAttempt.class).orElseThrow());
-        });
-    }
-
-    @Test
-    void resolvesAnAliasToTheLastChangedModelWithinOneAttempt() {
-        AliasModel first = new AliasModel("model-1", "shared", 1);
-        AliasModel second = new AliasModel("model-2", "shared", 2);
-
-        DeserializingMessage.forEachInBatch(
-                List.of(message("producer"), message("consumer")), current -> {
-                    if (DeserializingMessage.getMessageBatchIndex() == 0) {
-                        stage(null, CommitAttempt.fromChanges(
-                                0L, List.of(first.id(), second.id()),
-                                Map.of(first.id(), AliasModel.class,
-                                       second.id(), AliasModel.class),
-                                current, List.of(
-                                        Change.applied(
-                                                first.id(), AliasModel.class, -1L, null,
-                                                null, first, null, null, false),
-                                        Change.applied(
-                                                second.id(), AliasModel.class, -1L, null,
-                                                null, second, null, null, false))));
-                        return;
-                    }
-                    Entity<Object> empty = ImmutableModelRoot.builder()
-                            .id("shared").type(Object.class).idProperty("id").build();
-                    assertEquals(second, ModelBatchScope.overlayCurrent(
-                            null, "shared", Object.class, empty).get());
                 });
     }
 
@@ -1339,6 +953,12 @@ class ModelBatchScopeTest {
             AliasModel before,
             AliasModel after) {
         return evaluation(message, before.id(), before, after);
+    }
+
+    private static void initialize(ModelBatchScope.CommitCoordination entry, List<String> modelIds) {
+        entry.order(modelIds.stream().collect(Collectors.toMap(
+                id -> new ModelBatchScope.Resource(id, false), id -> ModelBatchScope.Access.CHANGE)));
+        entry.initialize();
     }
 
     private static void stage(
@@ -1366,7 +986,7 @@ class ModelBatchScopeTest {
                 List.of(new CommitAttempt.Step(
                         message, List.of(Change.applied(
                                 modelId, AliasModel.class,
-                                0L, null, before, after, null,
+                                0L, before, after, null,
                                 null, false)))));
     }
 
@@ -1429,14 +1049,5 @@ class ModelBatchScopeTest {
             @EntityId String id,
             @Alias String alias,
             int value) {
-    }
-
-    private interface ModelContract {
-    }
-
-    @Model(searchable = false)
-    private record PolymorphicAliasModel(
-            @EntityId String id,
-            @Alias String alias) implements ModelContract {
     }
 }

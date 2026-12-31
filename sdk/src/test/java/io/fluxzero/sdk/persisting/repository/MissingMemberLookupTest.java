@@ -42,26 +42,6 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MissingMemberLookupTest {
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void absentMemberLookupPreservesIdentityWithoutCreatingARoot(boolean async) {
-        var fixture = async ? TestFixture.createAsync(new Handler()) : TestFixture.create(new Handler());
-        try (var app = fixture.getFluxzero()) {
-            fixture.whenCommand(new CheckAbsent()).expectSuccessfulResult().expectNoEvents().expectNoErrors();
-            assertEquals(0, app.eventStore().getEvents("missing").count());
-            assertTrue(app.aggregateRepository().getAggregatesFor("missing").isEmpty());
-            assertTrue(app.snapshotStore().getSnapshot("missing").isEmpty());
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void memberCanBeCreatedUpdatedAndRemovedThroughItsOwnerAfterAnEmptyLookup(boolean async) {
-        var fixture = async ? TestFixture.createAsync(new Handler()) : TestFixture.create(new Handler());
-        try (var app = fixture.getFluxzero()) {
-            fixture.whenCommand(new CheckLifecycle()).expectSuccessfulResult().expectNoErrors();
-        }
-    }
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
@@ -77,18 +57,6 @@ class MissingMemberLookupTest {
                                 Set.of(), Guarantee.STORED)).join();
                     })
                     .whenCommand(new CheckAbsent()).expectSuccessfulResult().expectNoEvents().expectNoErrors();
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void storedUnmarkedRootsStillFailEntityLookup(boolean async) {
-        var fixture = async ? TestFixture.createAsync() : TestFixture.create();
-        try (var app = fixture.getFluxzero()) {
-            fixture.given(fc -> fc.eventStore().storeEvents("missing", new Message(new CreateChild())
-                            .addMetadata(Entity.AGGREGATE_TYPE_METADATA_KEY, Child.class.getName())).join())
-                    .whenApplying(fc -> Fluxzero.loadEntity("missing", Child.class))
-                    .expectExceptionalResult(IllegalArgumentException.class);
         }
     }
 

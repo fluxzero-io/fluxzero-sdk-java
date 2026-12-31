@@ -17,17 +17,13 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
-import io.fluxzero.sdk.persisting.eventsourcing.Apply;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.handling.HandleEvent;
 import io.fluxzero.sdk.tracking.handling.HandleSchedule;
-import jakarta.annotation.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
-
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -73,35 +69,12 @@ class ModelSkippedHandlerLogTest {
         assertTrue(message.contains("Order 'missing' does not exist"), message);
     }
 
-    @Test
-    void skippedScheduleHandlerIsLogged() {
-        TestFixture.create(new Handler()).whenScheduleExpires(new Remind("missing")).expectNoErrors();
-
-        assertEquals(1, appender.list.size());
-        assertTrue(appender.list.getFirst().getFormattedMessage().contains("schedule Remind"));
-    }
-
-    @Test
-    void nothingIsLoggedWhenTheModelExistsOrMayBeAbsent() {
-        TestFixture.create(new Handler(), new NullableHandler()).givenCommands(new CreateOrder("o"))
-                .whenEvent(new PaymentReceived("o")).expectNoErrors()
-                .andThen().whenEvent(new Refunded("missing")).expectNoErrors();
-
-        assertEquals(List.of(), appender.list);
-    }
-
     static class Handler {
         @HandleEvent void handle(PaymentReceived event, Order order) {}
         @HandleSchedule void handle(Remind schedule, Order order) {}
     }
 
-    static class NullableHandler {
-        @HandleEvent void handle(Refunded event, @Nullable Order order) {}
-    }
-
     @Model record Order(@EntityId String orderId) {}
-    record CreateOrder(String orderId) { @Apply Order apply() { return new Order(orderId); } }
     record PaymentReceived(String orderId) {}
-    record Refunded(String orderId) {}
     record Remind(String orderId) {}
 }

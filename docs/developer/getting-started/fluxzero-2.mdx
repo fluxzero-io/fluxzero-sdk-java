@@ -77,10 +77,9 @@ The API distinction behind the overview’s stream comparison is:
 | Handle or declaration | State boundary | Relationship context |
 | --- | --- | --- |
 | `Entity<T>` for an embedded `@Member` | Its containing Aggregate or Model | The member’s position inside that stored value |
-| `Entity<T>` for an independent `@Model` | That Model’s own persisted state | Parent references do not embed parent state |
-| `Graph<T>` | A view over independently stored Models | Navigation and the selected read boundary |
+| `Graph<T>` for an independent `@Model` | That Model’s own persisted state | Navigation to related Models at the selected read boundary |
 
-The distinction in 2.0 is between an `Entity<T>` inside an Aggregate boundary and an independently persisted `@Model`, with `Graph<T>` supplying its relationship and read context. Existing `@Apply`, `@AssertLegal`, `@InterceptApply` and fixture patterns remain applicable. `@Member` remains available for state deliberately embedded in one root; it is no longer necessary merely because a Task appears inside a Project view. For independent Models, an embedded member ID alone does not discover its owning root: address that Model explicitly.
+The distinction in 2.0 is between an `Entity<T>` inside an Aggregate boundary and an independently persisted `@Model`, with `Graph<T>` supplying its relationship and read context. A Model has no `Entity`: `Fluxzero.loadEntity(...)` and an `Entity<T>` parameter fail for a Model and name the `Graph` alternative. Existing `@Apply`, `@AssertLegal`, `@InterceptApply` and fixture patterns remain applicable. `@Member` remains available for state deliberately embedded in one root; it is no longer necessary merely because a Task appears inside a Project view. For independent Models, an embedded member ID alone does not discover its owning root: address that Model explicitly.
 
 Adopting the new boundary is a data migration, not an annotation rename. The [migration section](#migrate-an-aggregate-deliberatelynot-by-renaming-its-annotation) defines replay/adoption, read cutover and write ownership. The [overview](/docs/fluxzero-2) shows the programming model in action; the rest of this chapter defines its contracts.
 
@@ -1085,7 +1084,7 @@ The overview illustrates a cold load of 100,000 Project events versus 10 Task ev
 Entity<Task> embedded = Fluxzero.loadEntity("task-a", Task.class);
 
 // Independent Model design: load this Model's stream.
-Entity<Task> independent = Fluxzero.loadModel(taskId);
+Graph<Task> independent = Fluxzero.loadModel(taskId);
 ```
 
 </TabItem>
@@ -1096,7 +1095,7 @@ Entity<Task> independent = Fluxzero.loadModel(taskId);
 val embedded: Entity<Task> = Fluxzero.loadEntity("task-a", Task::class.java)
 
 // Independent Model design: load this Model's stream.
-val independent: Entity<Task> = Fluxzero.loadModel(taskId)
+val independent: Graph<Task> = Fluxzero.loadModel(taskId)
 ```
 
 </TabItem>
@@ -2650,7 +2649,7 @@ That is the old shape for a Task stored as an Aggregate root. With the Model ver
 
 #### Discovery and application ownership
 
-With the Fluxzero Spring configuration, component scanning discovers `@Model` classes, self-applying command classes with Model-returning `@Apply` methods, and `@InterceptApply` payloads within the application's scan packages. They become tracked prototypes: sending a command from the same Spring application does not make it a local call. A reachable Model apply is required for automatic command handling. An annotation-processor discovery index makes Model types findable for loading; it does **not** register their command handlers in every application.
+With the Fluxzero Spring configuration, component scanning discovers `@Model` classes, self-applying command classes whose `@Apply` methods return a Model or its member, and `@InterceptApply` payloads within the application's scan packages. They become tracked prototypes: sending a command from the same Spring application does not make it a local call. A reachable Model apply is required for automatic command handling. An annotation-processor discovery index makes Model types findable for loading; it does **not** register their command handlers in every application.
 
 Outside Spring, register the owning types explicitly, for example:
 
@@ -2957,6 +2956,15 @@ Replay has durable progress, is idempotent and does not republish the historical
 applies, not command assertions or interceptors. Compare the reconstructed values, relationships and query
 results with the old application before moving traffic.
 
+A replayed parent deletion also removes children and descendants owned through
+`@Parent(deleteOnParentDeletion = true)`. Children with `deleteOnParentDeletion = false` survive.
+The cascade is part of the same atomic commit and publishes no additional domain events. Include every
+related Model in the catalog and verify child lookups separately after replay, even when the parent is gone.
+
+The SDK enables migration cascades when its connected Runtime peers advertise event-effects support.
+Either component can be upgraded first. Historical Graph reads then return the state before the source deletion
+or after its complete cascade. Events already migrated with legacy behavior require a clean reconstruction.
+
 #### 2. Move handlers to the new application
 
 Move queries and read-only listeners first, changing aggregate lookups to the new Model/Graph reads.
@@ -3188,13 +3196,14 @@ provides the common entry points. `Id<T>` carries identity plus the referenced M
 | Shape a response | `selectPaths(...)`, `filterNodes(...)`, `filterBranches(...)`, `withContext(...)` / `context(...)` |
 | Inspect time and change | `stateIndex()`, `revisionStateIndex()`, `sequenceNumber()`, `timestamp()`, `previous()`, `revisions()`, `hasChanged(...)`, `previousValue(...)` |
 | Choose a different view | `current()`, `atStateIndex(...)`, `playBackToEvent(...)`, `playBackToCondition(...)` |
-| Stage a change | `apply(...)`, `update(...)`, `delete()`, then the appropriate commit path |
-| Validate and execute | `assertLegal(...)`, `assertAndApply(...)`, `commit()` |
+| Validate and store a change | `assertLegal(...)`, `assertAndApply(...)` |
+| Store a change without its rules | `apply(...)`; `update(...)` and `delete()` still check `cascade` rules |
+| Collect changes and store them together | `stageChanges()`, then any of the methods above and `commit()` |
 | Perform an independent revision-checked update | `compareAndSet(...)`, `updateAndGet(...)`, `getAndUpdate(...)` |
 
-The distinction between **staging**, **executing an asserted domain operation** and **direct atomic replacement**
-matters: `update(...)` is not an automatic business assertion, and the CAS helpers do not run a command's
-apply pipeline. Likewise, `current()` gives a current view without mutating the historical Graph you held.
+On a loaded Graph each change is stored when the call returns; only after `stageChanges()` do changes wait for
+`commit()`. `apply(...)` checks no business rules, `update(...)` and `delete()` only `cascade` rules, and the CAS
+helpers do not run a command's apply pipeline. Likewise, `current()` gives a current view without mutating the historical Graph you held.
 During a Model mutation, Graph reads use its shared attempt boundary rather than mixing unrelated snapshots.
 Historical values require retained event-sourced history; caching does not give DOCUMENT-only Models a history.
 

@@ -20,6 +20,8 @@ import io.fluxzero.sdk.common.AbstractNamespaced;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
 import io.fluxzero.sdk.common.serialization.Serializer;
 import io.fluxzero.sdk.configuration.client.Client;
+import io.fluxzero.sdk.modeling.ApplyReads;
+import io.fluxzero.sdk.modeling.CommitAttempt;
 import io.fluxzero.sdk.persisting.keyvalue.client.KeyValueClient;
 import lombok.Getter;
 
@@ -81,6 +83,7 @@ public class DefaultKeyValueStore extends AbstractNamespaced<KeyValueStore> impl
 
     @Override
     public CompletableFuture<Void> store(String key, Object value, Guarantee guarantee) {
+        CommitAttempt.beforeEffect();
         try {
             return AsyncCompletionScope.register(AsyncCompletionScope.takeOwnership(() -> getKeyValueClient().putValue(key, serializer.serialize(value),
                     guarantee == Guarantee.DEFAULT ? defaultGuarantee : guarantee)).exceptionally(failure -> {
@@ -93,6 +96,8 @@ public class DefaultKeyValueStore extends AbstractNamespaced<KeyValueStore> impl
 
     @Override
     public CompletableFuture<Boolean> storeIfAbsent(String key, Object value) {
+        ApplyReads.noteOther();
+        CommitAttempt.beforeEffect();
         try {
             return AsyncCompletionScope.register(AsyncCompletionScope.takeOwnership(() -> getKeyValueClient().putValueIfAbsent(key, serializer.serialize(value)))
                     .exceptionally(failure -> {
@@ -105,6 +110,7 @@ public class DefaultKeyValueStore extends AbstractNamespaced<KeyValueStore> impl
 
     @Override
     public <R> R get(String key) {
+        ApplyReads.noteOther();
         try {
             Data<byte[]> value = getKeyValueClient().getValue(key);
             return value == null ? null : serializer.deserialize(value);
@@ -115,6 +121,7 @@ public class DefaultKeyValueStore extends AbstractNamespaced<KeyValueStore> impl
 
     @Override
     public CompletableFuture<Void> delete(String key, Guarantee guarantee) {
+        CommitAttempt.beforeEffect();
         try {
             return AsyncCompletionScope.register(AsyncCompletionScope.takeOwnership(() -> getKeyValueClient().deleteValue(key,
                     guarantee == Guarantee.DEFAULT ? defaultGuarantee : guarantee)).exceptionally(failure -> {
