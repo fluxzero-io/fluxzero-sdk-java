@@ -59,6 +59,9 @@ import java.lang.annotation.Target;
  *     <li>The name of the message property matches the name (or explicitly declared {@link #value()}) of the handler field.</li>
  * </ul>
  * This dual condition prevents false positives when different fields share similar values.
+ * <p>
+ * An empty collection matches no stored {@link Stateful} handler. The same applies to blank text if the annotation is on
+ * a handler method or parameter without a {@link #path()}.
  *
  * <h2>Multiple Handler Matches</h2>
  * A single message may match multiple handlers. All matching handlers will be loaded and the message will be applied to each.

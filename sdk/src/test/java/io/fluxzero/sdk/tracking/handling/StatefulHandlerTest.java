@@ -53,6 +53,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -594,6 +595,86 @@ public class StatefulHandlerTest {
                     .andThen()
                     .whenEvent(new ItemsChanged(Arrays.asList("i1", null)))
                     .expectOnlyCommands("listed");
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {false, true})
+        void listsWithoutIdsReachNoExistingHandlers(boolean async) {
+            var fixture = async ? TestFixture.createAsync(BatchHandler.class) : TestFixture.create(BatchHandler.class);
+            fixture.givenStateful(new BatchHandler("first", "o1", List.of(new BatchItem("item", "i1"))))
+                    .givenStateful(new BatchHandler("second", "o2", List.of()))
+                    .givenStateful(new BatchHandler("blank", "", List.of()))
+                    .whenEvent(new BatchShipped(List.of(), null))
+                    .expectNoCommands()
+                    .andThen()
+                    .whenEvent(new BatchShipped(Collections.singletonList(null), null))
+                    .expectNoCommands()
+                    .andThen()
+                    .whenEvent(new BatchShipped(List.of(""), null))
+                    .expectNoCommands()
+                    .andThen()
+                    .whenEvent(new BatchShipped(List.of(), "i1"))
+                    .expectOnlyCommands("item")
+                    .andThen()
+                    .whenEvent(new BatchShipped(List.of("o2"), null))
+                    .expectOnlyCommands("second")
+                    .andThen()
+                    .whenEvent(new CarriersChanged(List.of(Carrier.second)))
+                    .expectOnlyCommands("second")
+                    .andThen()
+                    .whenEvent(new BatchStarted(List.of()))
+                    .expectOnlyCommands("started");
+        }
+
+        record BatchShipped(List<String> orderIds, String itemRef) {
+        }
+
+        record BatchStarted(List<String> orderId) {
+        }
+
+        record CarriersChanged(List<Carrier> carriers) {
+        }
+
+        enum Carrier implements HasId {
+            second;
+
+            @Override
+            public String getId() {
+                return "";
+            }
+        }
+
+        @Stateful
+        record BatchHandler(@EntityId String id, @Association String orderId, @Member List<BatchItem> items) {
+            @HandleEvent
+            static BatchHandler start(BatchStarted event) {
+                Fluxzero.sendAndForgetCommand("started");
+                return new BatchHandler("new", null, List.of());
+            }
+
+            @HandleEvent
+            void handle(BatchStarted event) {
+                Fluxzero.sendAndForgetCommand(id);
+            }
+
+            @HandleEvent
+            @Association("carriers")
+            void handle(CarriersChanged event) {
+                Fluxzero.sendAndForgetCommand(id);
+            }
+
+            @HandleEvent
+            @Association("orderIds")
+            void handle(BatchShipped event) {
+                Fluxzero.sendAndForgetCommand(id);
+            }
+        }
+
+        record BatchItem(@EntityId String itemId, @Association String itemRef) {
+            @HandleEvent
+            void handle(BatchShipped event) {
+                Fluxzero.sendAndForgetCommand(itemId);
+            }
         }
 
         static class AnyCaseId extends Id<ReferenceHandler> {

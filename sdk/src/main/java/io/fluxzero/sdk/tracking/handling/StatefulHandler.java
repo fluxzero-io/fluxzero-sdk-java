@@ -15,6 +15,8 @@
 
 package io.fluxzero.sdk.tracking.handling;
 
+import io.fluxzero.common.SearchUtils;
+import io.fluxzero.common.api.HasId;
 import io.fluxzero.common.api.tracking.ConsumerFilter;
 import io.fluxzero.common.handling.Handler;
 import io.fluxzero.common.handling.HandlerInvoker;
@@ -194,7 +196,7 @@ public class StatefulHandler implements Handler<DeserializingMessage> {
         var alwaysMatch = matchingMethods.stream().anyMatch(handlerAssociations::alwaysAssociate);
         var alwaysInvoke = alwaysMatch && matchingMethods.stream().allMatch(ReflectionUtils::isStatic);
         var memberAlwaysMatch = memberCandidates.stream().anyMatch(StatefulMemberCandidate::alwaysAssociate);
-        Map<Object, String> associations = handlerAssociations.associations(message, matchingMethods.stream());
+        Map<Object, String> associations = searchableAssociations(handlerAssociations, message, matchingMethods);
         Map<Object, String> repositoryAssociations = new LinkedHashMap<>(associations);
         memberCandidates.forEach(candidate -> mergeAssociations(repositoryAssociations,
                                                                 candidate.repositoryAssociations()));
@@ -255,6 +257,35 @@ public class StatefulHandler implements Handler<DeserializingMessage> {
         return !associations.isEmpty()
                && (associations.values().stream().anyMatch(String::isBlank)
                    || handlerAssociations.matchesTarget(parent, associations));
+    }
+
+    /**
+     * Returns the associations of the message without values that have nothing to search for, such as an empty list. The
+     * repository would search without a filter for these and find every handler.
+     */
+    private static Map<Object, String> searchableAssociations(
+            HandlerAssociations handlerAssociations, DeserializingMessage message, List<Executable> matchingMethods) {
+        Map<Object, String> result =
+                new LinkedHashMap<>(handlerAssociations.associations(message, matchingMethods.stream()));
+        result.entrySet().removeIf(entry -> !isSearchable(entry.getKey(), entry.getValue()));
+        return result;
+    }
+
+    private static boolean isSearchable(Object value, String path) {
+        if (value instanceof Collection<?> values) {
+            // Like the search, use the name of a listed enum, also if it implements HasId.
+            return values.stream().filter(Objects::nonNull)
+                    .anyMatch(v -> isSearchableText(v instanceof Enum<?> ? v.toString() : v, path));
+        }
+        return isSearchableText(value, path);
+    }
+
+    private static boolean isSearchableText(Object value, String path) {
+        if (!path.isBlank()) {
+            return true;
+        }
+        String text = value instanceof HasId id ? id.getId() : value.toString();
+        return text == null || !SearchUtils.normalize(text).isBlank();
     }
 
     private static Serializer defaultSerializer() {
@@ -711,7 +742,7 @@ public class StatefulHandler implements Handler<DeserializingMessage> {
 
         StatefulMemberCandidate candidate(DeserializingMessage searchMessage, DeserializingMessage message) {
             List<Executable> matchingMethods = matcher.matchingMethods(searchMessage).toList();
-            Map<Object, String> targetAssociations = associations.associations(message, matchingMethods.stream());
+            Map<Object, String> targetAssociations = searchableAssociations(associations, message, matchingMethods);
             Map<Object, String> repositoryAssociations = new LinkedHashMap<>();
             targetAssociations.forEach((value, targetPath) ->
                                                repositoryAssociations.put(value, repositoryPath(targetPath)));
