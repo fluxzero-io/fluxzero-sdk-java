@@ -170,8 +170,8 @@ public class DefaultIndexOperation implements IndexOperation {
 
     @Override
     public SerializedDocument toDocument() {
-        return documentStore.getSerializer()
-                .toDocument(value, id.toString(), determineSearchCollection(collection), start, end);
+        return DefaultDocumentStore.createDocuments(documentStore, () -> documentStore.getSerializer()
+                .toDocument(value, id.toString(), determineSearchCollection(collection), start, end));
     }
 
     @Override

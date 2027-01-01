@@ -60,6 +60,12 @@ List<KnowledgeArticle> securityGuides = Fluxzero.search(KnowledgeArticle.class)
 
 Passing a collection to `matchFacet` matches any supplied facet value. Combine separate constraints deliberately when the product requires all values.
 
+A `@Facet` on a typed ID is stored and matched by functional ID, without prefix, from `fluxzero.defaults.version`
+`2027.01.01` or with `fluxzero.search.functionalIdFacets=true`. Without it the facet includes the prefix and
+`matchFacet("ownerId", ownerId)` finds nothing. An existing application with such facets sets the property to `false` to keep
+the old behavior, or stores its documents again: until then only a search by typed ID finds them, while text searches and
+`facetStats()` see the old value.
+
 ## Test indexing, counts, and the public query
 
 Seed documents in an order that cannot accidentally satisfy the expected result, then assert exact facet tuples:

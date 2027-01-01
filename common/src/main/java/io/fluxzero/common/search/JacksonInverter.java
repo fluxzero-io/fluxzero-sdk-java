@@ -38,6 +38,7 @@ import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.api.search.FacetEntry;
 import io.fluxzero.common.api.search.SerializedDocument;
 import io.fluxzero.common.api.search.SortableEntry;
+import io.fluxzero.common.api.search.constraints.FacetConstraint;
 import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.common.search.Document.Entry;
 import io.fluxzero.common.search.Document.EntryType;
@@ -67,6 +68,7 @@ import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -222,6 +224,17 @@ public class JacksonInverter implements Inverter<JsonNode> {
         Facets
      */
 
+    private static final ScopedValue<Boolean> functionalIdFacets = ScopedValue.newInstance();
+
+    /**
+     * Runs a task in which created documents store typed identifiers as facets by functional ID if {@code enabled}, or
+     * else by {@code toString()}. The choice belongs to the application that stores the document. It is not a setting
+     * of the inverter, because applications can share a serializer.
+     */
+    public static <T> T withFunctionalIdFacets(boolean enabled, Supplier<T> task) {
+        return ScopedValue.where(functionalIdFacets, enabled).call(task::get);
+    }
+
     protected Set<FacetEntry> getFacets(Object value) {
         return getFacetsStream(value).collect(Collectors.toCollection(LinkedHashSet::new));
     }
@@ -246,8 +259,9 @@ public class JacksonInverter implements Inverter<JsonNode> {
                         .orElseGet(() -> getPropertyName(holder));
                 if (isLeafValue(propertyValue)
                     || ReflectionUtils.getTypeAnnotation(propertyValue.getClass(), Facet.class) != null) {
-                    String stringValue = propertyValue.toString();
-                    yield stringValue.isBlank() ? Stream.empty() : Stream.of(new FacetEntry(name, stringValue));
+                    String stringValue = functionalIdFacets.orElse(false)
+                            ? FacetConstraint.facetValue(propertyValue) : propertyValue.toString();
+                    yield isBlank(stringValue) ? Stream.empty() : Stream.of(new FacetEntry(name, stringValue));
                 }
                 yield getFacetsStream(propertyValue).map(
                         f -> f.toBuilder().name("%s/%s".formatted(name, f.getName())).build());

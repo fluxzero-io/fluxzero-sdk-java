@@ -42,6 +42,7 @@ import java.util.stream.Stream;
 import static io.fluxzero.sdk.common.serialization.DeserializingMessage.computeForBatchIfAbsent;
 import static io.fluxzero.sdk.common.serialization.DeserializingMessage.getCurrent;
 import static io.fluxzero.sdk.common.serialization.DeserializingMessage.whenBatchCompletes;
+import static io.fluxzero.sdk.persisting.search.DefaultDocumentStore.createDocuments;
 
 /**
  * A batching wrapper for {@link HandlerRepository} that delays persistence operations until the end of the current
@@ -146,8 +147,9 @@ public class BatchingHandlerRepository extends AbstractNamespaced<HandlerReposit
         Object value;
 
         @Getter(lazy = true)
-        SerializedDocument document = value == null ? null : documentSerializer.toDocument(
-                value, id, delegate.getCollection(), delegate.getTimestampFunction().apply(value),
-                delegate.getEndFunction().apply(value));
+        SerializedDocument document = value == null ? null : createDocuments(
+                delegate.getDocumentStore(), () -> documentSerializer.toDocument(
+                        value, id, delegate.getCollection(), delegate.getTimestampFunction().apply(value),
+                        delegate.getEndFunction().apply(value)));
     }
 }

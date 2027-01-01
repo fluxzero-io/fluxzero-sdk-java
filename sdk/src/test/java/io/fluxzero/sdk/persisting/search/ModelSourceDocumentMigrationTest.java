@@ -83,6 +83,19 @@ class ModelSourceDocumentMigrationTest {
                 });
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void rewrittenSourceStoresTypedIdFacetsByFunctionalId(boolean graph) {
+        TestFixture.create(io.fluxzero.sdk.configuration.DefaultFluxzero.builder().replacePropertySource(ignored ->
+                        new io.fluxzero.common.application.SimplePropertySource(java.util.Map.of(
+                                "fluxzero.search.functionalIdFacets", "true"))), graph ? new GraphRewrite() : new Rewrite())
+                .registerCasters(new MoveName()).whenExecuting(ModelSourceDocumentMigrationTest::seed)
+                .expectNoErrors().expectThat(fc -> assertEquals(
+                        java.util.Set.of(new io.fluxzero.common.api.search.FacetEntry("owner", "Legacy name")),
+                        fc.client().getSearchClient().fetchModelDocument(new GetDocument("project", SOURCE, true, true))
+                                .getDocument().getFacets()));
+    }
+
     static class GraphRewrite {
         @HandleDocument
         io.fluxzero.sdk.modeling.Graph<Project> rewrite(io.fluxzero.sdk.modeling.Graph<Project> graph) { return graph; }
@@ -252,7 +265,13 @@ class ModelSourceDocumentMigrationTest {
 
     @Model(searchable = true, name = "SourceProject", persistence = ModelPersistence.DOCUMENT)
     @Revision(1)
-    record Project(@EntityId String id, Details details) {}
+    record Project(@EntityId String id, Details details) {
+        @io.fluxzero.common.search.Facet
+        OwnerId owner() { return new OwnerId(details.name()); }
+    }
+    static class OwnerId extends io.fluxzero.sdk.modeling.Id<Object> {
+        OwnerId(String id) { super(id, "own-"); }
+    }
     record Details(String name) {}
 
     static class MoveName {

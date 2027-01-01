@@ -425,6 +425,61 @@ While both achieve the same result, `matchFacet(...)` is generally faster and mo
 Use <code>@Facet</code> on frequently filtered fields (e.g. <code>status</code>, <code>type</code>, <code>category</code>) to take full advantage of this optimization.
 </Aside>
 
+### Facets on typed IDs
+
+From `fluxzero.defaults.version` `2027.01.01`, or with `fluxzero.search.functionalIdFacets=true`
+(`FLUXZERO_SEARCH_FUNCTIONAL_ID_FACETS`), a facet holds the functional ID of a typed ID, without its prefix:
+
+<Tabs>
+  <TabItem label="Java">
+    ```java
+    public class OwnerId extends Id<Owner> {
+        public OwnerId(String id) {
+            super(id, "own-");
+        }
+    }
+
+    @Searchable
+    public record Asset(@EntityId AssetId assetId, @Facet OwnerId ownerId) {
+    }
+
+    Fluxzero.search(Asset.class).matchFacet("ownerId", new OwnerId("pete")); // finds facet "pete"
+    ```
+  </TabItem>
+  <TabItem label="Kotlin">
+    ```kotlin
+    class OwnerId(id: String) : Id<Owner>(id, "own-")
+
+    @Searchable
+    data class Asset(@EntityId val assetId: AssetId, @Facet val ownerId: OwnerId)
+
+    Fluxzero.search(Asset::class.java).matchFacet("ownerId", OwnerId("pete")) // finds facet "pete"
+    ```
+  </TabItem>
+</Tabs>
+
+The facet of a case-insensitive ID is in lower case. Another value that implements `HasId` is stored by its `getId()`, or
+by `facetValue()` if it overrides that method. An enum is always stored by its `toString()`, also if it
+implements `HasId`. IDs of different types with the same functional ID share one facet: with `@Facet Id<?> ref`, a search
+by `new OwnerId("1")` also finds a document that refers to `new TeamId("1")`.
+
+Without this setting the facet includes the prefix (`own-pete`). `matchFacet` then only finds it if you pass the ID in
+a collection, or pass its `toString()`.
+
+With this setting, a search by typed ID also finds documents that were stored before, with the prefix. It therefore also
+matches another ID whose functional ID equals that text, here `new OwnerId("own-pete")`.
+
+An existing application with such facets has two options when it moves to this defaults version: set
+`fluxzero.search.functionalIdFacets=false` to keep the old behavior, or store its documents again. Until they are stored
+again:
+
+- A search by text and `facetStats()` use the stored text, so they see the old value.
+  Replace `matchFacet("ownerId", ownerId.toString())` by `matchFacet("ownerId", ownerId)`, because the former does not
+  find new documents.
+  For a Model, [`Graph.reindex()`](/docs/guides/modeling-and-persistence/model-migration-tests#explicit-current-state-reindexing) stores the document again.
+- Applications without the setting do not find the new documents when they pass a collection of IDs or the `toString()`
+  of an ID. Enable it in all applications that search the same collection.
+
 ---
 
 ## Facet statistics

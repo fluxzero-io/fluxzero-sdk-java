@@ -66,4 +66,18 @@ public interface HasId {
     default boolean matchExactly() {
         return false;
     }
+
+    /**
+     * Returns the text that represents this identifier as a {@link io.fluxzero.common.search.Facet}, in applications
+     * that store facets by functional ID. Facets are compared exactly, so identifiers that are equal must return the
+     * same text.
+     * <p>
+     * The default is {@link #getId()}. Override this for identifiers that are equal while their {@link #getId()}
+     * differs, for example because they ignore case. Enums are stored by {@code toString()} and do not use this method.
+     *
+     * @return the text to store and match as facet
+     */
+    default String facetValue() {
+        return getId();
+    }
 }
