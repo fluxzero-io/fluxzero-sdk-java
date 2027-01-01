@@ -520,6 +520,63 @@
     "varArgs" : false,
     "documentation" : " Returns the associations of the message without values that have nothing to search for, such as an empty list. The\n repository would search without a filter for these and find every handler.\n"
   }, {
+    "name" : "sharedAssociations",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.StatefulHandler#sharedAssociations",
+    "returnType" : "java.util.Map<java.lang.Object,java.util.Set<java.lang.String>>",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "repositoryAssociations",
+      "type" : "java.util.Map<java.lang.Object,java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "memberCandidates",
+      "type" : "java.util.List<io.fluxzero.sdk.tracking.handling.StatefulHandler.StatefulMemberCandidate>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns all associations with every path at which their value may be found, or an empty map if no value has more\n than one path. A value has several paths if a member that handles the message shares it with the handler itself or\n with another member.\n"
+  }, {
+    "name" : "sharedMatches",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.StatefulHandler#sharedMatches",
+    "returnType" : "java.util.Set<java.lang.String>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "matches",
+      "type" : "java.util.Collection<? extends io.fluxzero.sdk.common.Entry<?>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "matchingMethods",
+      "type" : "java.util.List<java.lang.reflect.Executable>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "memberCandidates",
+      "type" : "java.util.List<io.fluxzero.sdk.tracking.handling.StatefulHandler.StatefulMemberCandidate>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "associations",
+      "type" : "java.util.Map<java.lang.Object,java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "repositoryAssociations",
+      "type" : "java.util.Map<java.lang.Object,java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns the IDs of handlers that are only found because a member shares a value. Such a match can only invoke the\n existing member. It does not keep the message from starting a new handler. If that makes no difference for the\n message, the result is empty.\n"
+  }, {
     "name" : "toString",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.StatefulHandler#toString",
     "returnType" : "java.lang.String",

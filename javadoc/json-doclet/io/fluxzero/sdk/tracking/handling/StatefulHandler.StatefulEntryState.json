@@ -58,6 +58,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "sharedMatch",
+    "qualifiedName" : "io.fluxzero.sdk.tracking.handling.StatefulHandler$StatefulEntryState.sharedMatch",
+    "type" : "boolean",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "value",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.StatefulHandler$StatefulEntryState.value",
     "type" : "java.lang.Object",
@@ -75,6 +83,11 @@
     "parameters" : [ {
       "name" : "entry",
       "type" : "io.fluxzero.sdk.common.Entry<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "sharedMatch",
+      "type" : "boolean",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

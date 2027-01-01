@@ -141,6 +141,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "asMultiPathConstraint",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.DefaultHandlerRepository#asMultiPathConstraint",
+    "returnType" : "io.fluxzero.common.api.search.Constraint",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "associations",
+      "type" : "java.util.Map<java.lang.Object,java.util.Set<java.lang.String>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "createForNamespace",
     "qualifiedName" : "io.fluxzero.sdk.modeling.DefaultHandlerRepository#createForNamespace",
     "returnType" : "io.fluxzero.sdk.modeling.HandlerRepository",
@@ -182,6 +198,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "find",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.DefaultHandlerRepository#find",
+    "returnType" : "java.util.Collection<? extends io.fluxzero.sdk.common.Entry<java.lang.Object>>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "constraint",
+      "type" : "io.fluxzero.common.api.search.Constraint",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "findByAssociation",
     "qualifiedName" : "io.fluxzero.sdk.modeling.DefaultHandlerRepository#findByAssociation",
     "returnType" : "java.util.Collection<? extends io.fluxzero.sdk.common.Entry<java.lang.Object>>",
@@ -194,6 +226,25 @@
     "parameters" : [ {
       "name" : "associations",
       "type" : "java.util.Map<java.lang.Object,java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "findByAssociations",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.DefaultHandlerRepository#findByAssociations",
+    "returnType" : "java.util.Collection<? extends io.fluxzero.sdk.common.Entry<?>>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "associations",
+      "type" : "java.util.Map<java.lang.Object,java.util.Set<java.lang.String>>",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

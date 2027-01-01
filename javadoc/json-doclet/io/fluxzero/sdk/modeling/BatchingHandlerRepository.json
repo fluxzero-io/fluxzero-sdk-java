@@ -98,6 +98,25 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "findByAssociations",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.BatchingHandlerRepository#findByAssociations",
+    "returnType" : "java.util.Collection<? extends io.fluxzero.sdk.common.Entry<?>>",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "associations",
+      "type" : "java.util.Map<java.lang.Object,java.util.Set<java.lang.String>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "flushUpdates",
     "qualifiedName" : "io.fluxzero.sdk.modeling.BatchingHandlerRepository#flushUpdates",
     "returnType" : "void",
@@ -178,6 +197,27 @@
     "annotations" : [ ],
     "typeParameters" : [ ],
     "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "withUpdates",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.BatchingHandlerRepository#withUpdates",
+    "returnType" : "java.util.Collection<? extends io.fluxzero.sdk.common.Entry<?>>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "constraint",
+      "type" : "io.fluxzero.common.api.search.Constraint",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "stored",
+      "type" : "java.util.Collection<? extends io.fluxzero.sdk.common.Entry<?>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null

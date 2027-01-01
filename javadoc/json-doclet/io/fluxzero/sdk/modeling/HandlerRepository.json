@@ -44,6 +44,22 @@
     "varArgs" : false,
     "documentation" : " Finds all handler instances that match the given set of associations.\n <p>\n The association map typically represents values extracted from incoming messages\n (e.g., correlation keys) and will be matched against fields or methods annotated with\n {@code @Association} in registered handler instances.\n\n @param associations a map of association values, where the key is the value to match and the\n                     value is the corresponding property name or path (e.g. {@code foo/bar/name}) in the handler\n @return a collection of entries representing matching handler instances\n"
   }, {
+    "name" : "findByAssociations",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.HandlerRepository#findByAssociations",
+    "returnType" : "java.util.Collection<? extends io.fluxzero.sdk.common.Entry<?>>",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "associations",
+      "type" : "java.util.Map<java.lang.Object,java.util.Set<java.lang.String>>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Finds all handler instances that match the given set of associations, where a value may be found at any of several\n paths. An empty path matches the value anywhere in the handler and must be the only path of that value.\n <p>\n By default, this calls {@link #findByAssociation(Map)} once, or as many times as the largest number of paths of a\n value. Override this method to use a single search.\n\n @param associations a map of association values, where the key is the value to match and the value contains one\n                     or more property names or paths in the handler\n @return a collection of entries representing matching handler instances, without duplicates\n"
+  }, {
     "name" : "forNamespace",
     "qualifiedName" : "io.fluxzero.sdk.modeling.HandlerRepository#forNamespace",
     "returnType" : "io.fluxzero.sdk.modeling.HandlerRepository",
