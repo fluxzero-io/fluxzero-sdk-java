@@ -222,7 +222,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Determines whether a user should be represented by {@link #SYSTEM_USER_ID} in metadata.\n <p>\n The default implementation checks whether the supplied user is the same instance as {@link #getSystemUser()}.\n Providers whose system user is not a stable instance may override this method with their own identity check.\n\n @param user the non-null user being added to metadata\n @return {@code true} if the user represents the system identity\n"
+    "documentation" : " Determines whether a user should be represented by {@link #SYSTEM_USER_ID} in metadata.\n <p>\n The default implementation checks whether the supplied user is the same instance as {@link #getSystemUser()}. If\n the provider returns a new system user on every call, the supplied user must equal it and have the same\n {@link User#id()} instead. That ID must not belong to a regular user.\n <p>\n Override this method if the users do not implement {@link Object#equals(Object)}, or if the system user depends on\n the context or differs between applications that handle each other's messages: {@link #SYSTEM_USER_ID} resolves to\n the system user of the application and context in which the message is handled.\n\n @param user the non-null user being added to metadata\n @return {@code true} if the user represents the system identity\n"
   }, {
     "name" : "removeFromMetadata",
     "qualifiedName" : "io.fluxzero.sdk.tracking.handling.authentication.AbstractUserProvider#removeFromMetadata",
