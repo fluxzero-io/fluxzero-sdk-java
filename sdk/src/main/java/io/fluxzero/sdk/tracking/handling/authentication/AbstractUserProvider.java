@@ -233,14 +233,23 @@ public abstract class AbstractUserProvider implements UserProvider {
     /**
      * Determines whether a user should be represented by {@link #SYSTEM_USER_ID} in metadata.
      * <p>
-     * The default implementation checks whether the supplied user is the same instance as {@link #getSystemUser()}.
-     * Providers whose system user is not a stable instance may override this method with their own identity check.
+     * The default implementation checks whether the supplied user is the same instance as {@link #getSystemUser()}. If
+     * the provider returns a new system user on every call, the supplied user must equal it and have the same
+     * {@link User#id()} instead. That ID must not belong to a regular user.
+     * <p>
+     * Override this method if the users do not implement {@link Object#equals(Object)}, or if the system user depends on
+     * the context or differs between applications that handle each other's messages: {@link #SYSTEM_USER_ID} resolves to
+     * the system user of the application and context in which the message is handled.
      *
      * @param user the non-null user being added to metadata
      * @return {@code true} if the user represents the system identity
      */
     protected boolean isSystemUser(User user) {
-        return user == getSystemUser();
+        User systemUser = getSystemUser();
+        return user == systemUser
+               // With a fixed system user only that instance counts, so that a regular user with its ID stays distinct.
+               || systemUser != null && user.id() != null && user.id().equals(systemUser.id())
+                  && systemUser != getSystemUser() && user.equals(systemUser);
     }
 
     private UserMetadataConfiguration userMetadataConfiguration() {

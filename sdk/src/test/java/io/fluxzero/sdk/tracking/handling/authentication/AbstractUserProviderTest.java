@@ -208,6 +208,50 @@ class AbstractUserProviderTest {
     }
 
     @Test
+    void aSystemUserThatIsCreatedAgainIsRecognized() {
+        TestUserProvider recreating = new TestUserProvider() {
+            @Override
+            public User getSystemUser() {
+                return new MockUser("system");
+            }
+        };
+        withConfiguration(USER_ID_DEFAULTS_VERSION, null, () -> {
+            Metadata metadata = recreating.addToMetadata(Metadata.empty(), recreating.getSystemUser());
+            assertEquals(SYSTEM_USER_ID, metadata.get(DEFAULT_USER_KEY));
+            assertEquals(systemUser, recreating.fromMessage(message(metadata)));
+
+            // Lombok and Kotlin can generate an equals method that leaves out an inherited ID.
+            assertEquals("alice", recreating.addToMetadata(Metadata.empty(), new EqualToSystemUser("alice"))
+                    .get(DEFAULT_USER_KEY));
+            // A provider with a fixed system user keeps telling a regular user with the same ID apart.
+            assertEquals("mockUser", provider.addToMetadata(Metadata.empty(), new EqualToSystemUser("mockUser"))
+                    .get(DEFAULT_USER_KEY));
+        });
+    }
+
+    private record EqualToSystemUser(String id) implements User {
+        @Override
+        public String getName() {
+            return id;
+        }
+
+        @Override
+        public boolean hasRole(String role) {
+            return false;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof MockUser;
+        }
+
+        @Override
+        public int hashCode() {
+            return 0;
+        }
+    }
+
+    @Test
     void newDefaultsRemainCompatibleWithSerializedUsersAndObjectShapedIds() {
         withConfiguration(USER_ID_DEFAULTS_VERSION, null, () -> {
             MockUser metadataUser = new MockUser("metadata");
