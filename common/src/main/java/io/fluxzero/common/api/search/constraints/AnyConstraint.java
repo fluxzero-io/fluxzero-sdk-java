@@ -73,7 +73,7 @@ public class AnyConstraint implements Constraint {
      * @return a constraint that matches if any input matches
      */
     public static Constraint any(Collection<Constraint> constraints) {
-        var list = constraints.stream().filter(c -> !NotConstraint.isEmpty(c)).distinct().collect(toList());
+        var list = FacetConstraint.distinct(constraints);
         return switch (list.size()) {
             case 0 -> NoOpConstraint.instance;
             case 1 -> list.getFirst();

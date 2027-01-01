@@ -68,6 +68,22 @@ class DocumentGraphUpcastingTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
+    void rewrittenProjectionUsesTheFacetFormOfTheApplication(boolean functionalIds) {
+        TestFixture.create(io.fluxzero.sdk.configuration.DefaultFluxzero.builder().replacePropertySource(ignored ->
+                        new io.fluxzero.common.application.SimplePropertySource(Map.of(
+                                "fluxzero.search.functionalIdFacets", String.valueOf(functionalIds)))))
+                .registerCasters(new MoveName()).registerHandlers(new Object() {
+                    @HandleDocument(graphMigration = io.fluxzero.sdk.tracking.handling.GraphMigrationTarget.PROJECTION)
+                    Graph<Root> rewrite(Graph<Root> graph) { return graph; }
+                }).whenExecuting(DocumentGraphUpcastingTest::indexLegacyGraph).expectNoErrors()
+                .expectThat(fc -> assertTrue(fc.client().getSearchClient()
+                        .fetch(new io.fluxzero.common.api.search.GetDocument("root", COLLECTION)).orElseThrow().getFacets()
+                        .contains(new io.fluxzero.common.api.search.FacetEntry(
+                                "owner", functionalIds ? "Legacy name" : "own-Legacy name"))));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void mixedMethodsRetainSingleMethodSelection(boolean async) {
         var caster = new MoveName();
         fixture(async).registerCasters(caster).registerHandlers(new MixedReader())
@@ -269,7 +285,13 @@ class DocumentGraphUpcastingTest {
 
     @Model(searchable = true, name = "UpcastRoot", graphProjection = @GraphProjection(mode = io.fluxzero.sdk.modeling.GraphProjectionMode.ASYNC, collection = COLLECTION))
     @Revision(1)
-    record Root(@EntityId String id, Details details) {}
+    record Root(@EntityId String id, Details details) {
+        @io.fluxzero.common.search.Facet
+        OwnerId owner() { return new OwnerId(details.name()); }
+    }
+    static class OwnerId extends io.fluxzero.sdk.modeling.Id<Object> {
+        OwnerId(String id) { super(id, "own-"); }
+    }
     record Details(String name) {}
 
     @Model(searchable = false, name = "UpcastChild")

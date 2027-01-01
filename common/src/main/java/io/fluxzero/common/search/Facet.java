@@ -47,6 +47,10 @@ import java.lang.annotation.Target;
  * (including a delimiting slash);
  * <p>
  * 7) in other cases the toString() value of the element is used.
+ * <p>
+ * Where these rules use toString(), applications with {@code fluxzero.search.functionalIdFacets=true} use the
+ * {@link io.fluxzero.common.api.HasId#facetValue() facet value} of a typed identifier instead: its functional ID without
+ * prefix. That is the default from {@code fluxzero.defaults.version} 2027.01.01. Enums are always stored by toString().
  */
 @Target({ElementType.METHOD, ElementType.FIELD, ElementType.TYPE})
 @Retention(RetentionPolicy.RUNTIME)

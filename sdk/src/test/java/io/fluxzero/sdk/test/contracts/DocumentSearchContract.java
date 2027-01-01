@@ -106,6 +106,36 @@ public abstract class DocumentSearchContract {
     }
 
     @org.junit.jupiter.api.Test
+    void typedIdFacetsMatchDocumentsStoredBeforeAndAfterTheSwitch() {
+        var client = client("typed-facets-" + UUID.randomUUID());
+        try (var legacy = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook().build(client);
+             var modern = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook()
+                     .replacePropertySource(ignored -> new io.fluxzero.common.application.SimplePropertySource(
+                             java.util.Map.of("fluxzero.search.functionalIdFacets", "true"))).build(client)) {
+            PrefixedOwnerId owner = new PrefixedOwnerId("owner");
+            legacy.documentStore().index(new Owned(owner), "old", "owned").join();
+            modern.documentStore().index(new Owned(owner), "new", "owned").join();
+            modern.documentStore().index(new Owned(new PrefixedOwnerId("other")), "other", "owned").join();
+
+            var search = modern.documentStore().search("owned");
+            assertEquals(Set.of("old", "new"), search.matchFacet("ownerId", owner).streamHits()
+                    .map(SearchHit::getId).collect(toSet()));
+            assertEquals(1, modern.documentStore().search("owned")
+                    .not(io.fluxzero.common.api.search.constraints.FacetConstraint.matchFacet("ownerId", List.of(owner))).count());
+            assertEquals(Set.of("own-owner", "owner", "other"), modern.documentStore().search("owned").facetStats()
+                    .stream().map(io.fluxzero.common.api.search.FacetStats::getValue).collect(toSet()));
+            modern.documentStore().search("owned").matchFacet("ownerId", owner).delete().join();
+            assertEquals(1, modern.documentStore().search("owned").count());
+        }
+    }
+
+    record Owned(@io.fluxzero.common.search.Facet PrefixedOwnerId ownerId) { }
+
+    static class PrefixedOwnerId extends io.fluxzero.sdk.modeling.Id<Object> {
+        PrefixedOwnerId(String id) { super(id, "own-"); }
+    }
+
+    @org.junit.jupiter.api.Test
     void explicitSortsEncodeLiteralSelectorPrefixesRegardlessOfCallOrder() {
         try (var app = DefaultFluxzero.builder().disableKeepalive().disableShutdownHook()
                 .build(client("literal-sort-" + UUID.randomUUID()))) {

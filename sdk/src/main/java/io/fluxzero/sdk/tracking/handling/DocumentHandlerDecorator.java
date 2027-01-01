@@ -42,6 +42,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 import static io.fluxzero.sdk.common.ClientUtils.getSearchParameters;
+import static io.fluxzero.sdk.persisting.search.DefaultDocumentStore.createDocuments;
 
 /**
  * A {@link HandlerDecorator} that intercepts handler methods annotated with {@link HandleDocument} and synchronizes
@@ -147,9 +148,10 @@ public class DocumentHandlerDecorator implements HandlerDecorator {
                 return new HandlerInvoker.DelegatingHandlerInvoker(invoker) {
                     @Override
                     public Object invoke(BiFunction<Object, Object, Object> combiner) {
-                        var migration = ModelSourceDocumentMigration.prepare(
+                        DocumentStore store = documentStoreSupplier.get();
+                        var migration = createDocuments(store, () -> ModelSourceDocumentMigration.prepare(
                                 message, modelSourceType, collection,
-                                documentStoreSupplier.get().getSerializer(), searchClient == null ? null : searchClient.apply(message));
+                                store.getSerializer(), searchClient == null ? null : searchClient.apply(message)));
                         Object result = delegate.invoke(combiner);
                         migration.finish(result);
                         return result;
@@ -239,15 +241,17 @@ public class DocumentHandlerDecorator implements HandlerDecorator {
                     BiFunction<Object, Object, Object> combiner) {
                 Object result = delegate.invoke(combiner);
                 if (result instanceof Graph<?> graph) {
+                    DocumentStore store = documentStoreSupplier.get();
                     if (migrationTarget == GraphMigrationTarget.MODEL_STATE) {
-                        GraphSourceDocumentMigration.finish(message, getMethod(), graph,
-                                documentStoreSupplier.get().getSerializer(),
-                                searchClient == null ? null : searchClient.apply(message));
-                        return result;
+                        return createDocuments(store, () -> {
+                            GraphSourceDocumentMigration.finish(
+                                    message, getMethod(), graph, store.getSerializer(),
+                                    searchClient == null ? null : searchClient.apply(message));
+                            return result;
+                        });
                     }
-                    MaterializedGraphDocumentMigration.create(
-                                    graph, message,
-                                    documentStoreSupplier.get().getSerializer())
+                    createDocuments(store, () -> MaterializedGraphDocumentMigration.create(
+                                    graph, message, store.getSerializer()))
                             .ifPresent(migration -> graphDocumentWriter
                                     .rewrite(migration).join());
                 }

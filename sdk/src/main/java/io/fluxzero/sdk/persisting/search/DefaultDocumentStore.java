@@ -39,8 +39,10 @@ import io.fluxzero.common.api.search.SearchQuery;
 import io.fluxzero.common.api.search.SerializedDocument;
 import io.fluxzero.common.api.search.bulkupdate.IndexDocument;
 import io.fluxzero.common.api.search.bulkupdate.IndexDocumentIfNotExists;
+import io.fluxzero.common.api.search.constraints.FacetConstraint;
 import io.fluxzero.common.application.PropertySource;
 import io.fluxzero.common.reflection.ReflectionUtils;
+import io.fluxzero.common.search.JacksonInverter;
 import io.fluxzero.common.search.ModelGraphDocumentManifest;
 import io.fluxzero.sdk.common.AbstractNamespaced;
 import io.fluxzero.sdk.common.AsyncCompletionScope;
@@ -100,6 +102,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
     @Getter
     private final DocumentSerializer serializer;
     private boolean collectionValues;
+    private boolean functionalIdFacets;
     private Guarantee defaultGuarantee = Guarantee.STORED;
     private PropertySource propertySource = ApplicationProperties::getProperty;
     @Delegate
@@ -132,6 +135,7 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
             Client client,
             DocumentSerializer serializer,
             boolean collectionValues,
+            boolean functionalIdFacets,
             Guarantee defaultGuarantee,
             PropertySource propertySource,
             HasLocalHandlers handlerRegistry,
@@ -144,12 +148,28 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
         this.defaultGuarantee = defaultGuarantee;
         this.propertySource = propertySource;
         this.collectionValues = collectionValues;
+        this.functionalIdFacets = functionalIdFacets;
     }
 
     /** Configures annotation-independent collection queries before first use; namespace copies inherit it. */
     public DefaultDocumentStore withCollectionValues(boolean enabled) {
         collectionValues = enabled;
         return this;
+    }
+
+    /** Configures storing and matching facets by functional ID before first use; namespace copies inherit it. */
+    public DefaultDocumentStore withFunctionalIdFacets(boolean enabled) {
+        functionalIdFacets = enabled;
+        return this;
+    }
+
+    /**
+     * Runs a task that creates documents to store, so that their facets get the form in which the application of the
+     * given store keeps them.
+     */
+    public static <T> T createDocuments(DocumentStore store, Supplier<T> task) {
+        return JacksonInverter.withFunctionalIdFacets(
+                store instanceof DefaultDocumentStore s && s.functionalIdFacets, task);
     }
 
     /** Configures the concrete application delivery default before first use; namespace copies inherit it. */
@@ -201,11 +221,12 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
                                          Instant begin, Instant end, Metadata metadata, Guarantee guarantee,
                                          boolean ifNotExists) {
         try {
-            object = object instanceof Entity<?> e ? e.get() : object;
+            Object value = object instanceof Entity<?> e ? e.get() : object;
             String name = determineCollection(collection);
-            var documents = List.of(serializer.toDocument(object, id.toString(), name, begin, end, metadata));
+            var documents = List.of(createDocuments(this, () -> serializer.toDocument(
+                    value, id.toString(), name, begin, end, metadata)));
             return AsyncCompletionScope.register(getCollectionSettings().write(
-                    writeTarget(name, Collections.singletonList(object)),
+                    writeTarget(name, Collections.singletonList(value)),
                     () -> getSearchClient().index(documents, resolveGuarantee(guarantee), ifNotExists)));
         } catch (Exception e) {
             throw new DocumentStoreException(format(
@@ -293,13 +314,13 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
                 .id(update.getId().toString()).type(update.getType());
         if (update instanceof IndexDocument u) {
             var document = u.getObject() instanceof SerializedDocument s
-                    ? s : serializer.toDocument(u.getObject(), u.getId().toString(), collection, u.getTimestamp(),
-                                                u.getEnd());
+                    ? s : createDocuments(this, () -> serializer.toDocument(
+                            u.getObject(), u.getId().toString(), collection, u.getTimestamp(), u.getEnd()));
             return builder.object(document).build();
         } else if (update instanceof IndexDocumentIfNotExists u) {
             var document = u.getObject() instanceof SerializedDocument s
-                    ? s : serializer.toDocument(u.getObject(), u.getId().toString(), collection, u.getTimestamp(),
-                                                u.getEnd());
+                    ? s : createDocuments(this, () -> serializer.toDocument(
+                            u.getObject(), u.getId().toString(), collection, u.getTimestamp(), u.getEnd()));
             return builder.object(document).build();
         }
         return builder.build();
@@ -548,12 +569,13 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
                 ? local.forNamespace(namespace) : handlerRegistry;
         return namespacedClient == client && namespacedHandlerRegistry == handlerRegistry ? this
                 : new DefaultDocumentStore(
-                        namespacedClient, serializer, collectionValues, defaultGuarantee, propertySource,
+                        namespacedClient, serializer, collectionValues, functionalIdFacets, defaultGuarantee,
+                        propertySource,
                         namespacedHandlerRegistry,
                         modelNamePrefix,
                         () -> modelRepositorySupplier.get()
                                 .forNamespace(namespace),
-                        () -> modelTypesSupplier.get()).withCollectionValues(collectionValues);
+                        () -> modelTypesSupplier.get());
     }
 
     protected class DefaultSearch<R> implements Search<R> {
@@ -587,7 +609,11 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
         private boolean explicitValueSorting;
 
         private SearchQuery buildQuery() {
-            SearchQuery query = queryBuilder.build();
+            return resolve(queryBuilder.build());
+        }
+
+        private SearchQuery resolve(SearchQuery query) {
+            query = FacetConstraint.resolveIds(query, functionalIdFacets);
             return collectionValues ? io.fluxzero.common.api.search.constraints.CollectionValuesConstraint.apply(query) : query;
         }
 
@@ -630,12 +656,10 @@ public class DefaultDocumentStore extends AbstractNamespaced<DocumentStore> impl
             for (ModelRelationConstraint constraint :
                     constraints) {
                 useModelCurrentDocumentCollection();
+                Objects.requireNonNull(constraint, "Model relation constraint");
+                SearchQuery query = constraint.getQuery() == null ? null : resolve(constraint.getQuery());
                 relationConstraints.add(
-                        Objects.requireNonNull(
-                                collectionValues && constraint.getQuery() != null
-                                        ? constraint.toBuilder().query(io.fluxzero.common.api.search.constraints.CollectionValuesConstraint
-                                                .apply(constraint.getQuery())).build() : constraint,
-                                "Model relation constraint"));
+                        query == constraint.getQuery() ? constraint : constraint.toBuilder().query(query).build());
             }
             return this;
         }

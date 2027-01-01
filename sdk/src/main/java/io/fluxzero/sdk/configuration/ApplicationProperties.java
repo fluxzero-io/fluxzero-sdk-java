@@ -248,6 +248,24 @@ public class ApplicationProperties {
     }
 
     /**
+     * Selects whether typed identifiers are stored and matched as {@link io.fluxzero.common.search.Facet facets} by
+     * functional ID, without prefix, from defaults version 2027.01.01. Without it they are stored by {@code toString()},
+     * so {@code matchFacet} does not find an identifier that has a prefix. An existing application with such facets
+     * sets this to {@code false} to keep the old behavior, or stores its documents again. Until then only a search by
+     * typed identifier finds them; text searches and facet counts see the old value.
+     * Environment variable: {@code FLUXZERO_SEARCH_FUNCTIONAL_ID_FACETS}.
+     */
+    public static final String FUNCTIONAL_ID_FACETS_PROPERTY = "fluxzero.search.functionalIdFacets";
+    private static final LocalDate FUNCTIONAL_ID_FACETS_DEFAULTS_VERSION = LocalDate.of(2027, 1, 1);
+
+    /** Resolves the form of identifier facets once from the owning application's property source. */
+    public static boolean functionalIdFacets(PropertySource source) {
+        String configured = source.get(FUNCTIONAL_ID_FACETS_PROPERTY);
+        return configured == null ? defaultsVersionAtLeast(source, FUNCTIONAL_ID_FACETS_DEFAULTS_VERSION)
+                : Boolean.parseBoolean(configured.trim());
+    }
+
+    /**
      * Prefix of the retention time of a single search collection, followed by the exact name of that collection. For
      * example {@code fluxzero.search.retention.minutes=P7D}, or {@code "-"} to disable retention. This replaces the
      * retention time in annotations of types that are stored in the collection. A blank value counts as not
@@ -513,6 +531,13 @@ public class ApplicationProperties {
      *         <td>{@code fluxzero.test.isolateTestHandlers=true}</td>
      *         <td>In a {@code TestFixture}, give handler classes from test sources that have no consumer
      *         configuration a default consumer apart from the application's handlers.</td>
+     *     </tr>
+     *     <tr>
+     *         <td>{@code >= 2027.01.01}</td>
+     *         <td>{@code fluxzero.search.functionalIdFacets = true}</td>
+     *         <td>A {@code @Facet} on a typed ID is stored by functional ID instead of with its prefix, and
+     *         {@code matchFacet} finds it by typed ID. An existing application with such facets sets this to
+     *         {@code false} to keep the old behavior, or stores its documents again.</td>
      *     </tr>
      * </table>
      * <p>

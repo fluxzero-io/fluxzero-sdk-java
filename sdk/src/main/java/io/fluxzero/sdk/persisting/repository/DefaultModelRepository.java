@@ -127,6 +127,7 @@ import static io.fluxzero.common.MessageType.NOTIFICATION;
 import static io.fluxzero.common.SearchUtils.parseTimeProperty;
 import static io.fluxzero.common.api.search.ModelGraphComposition.UNBOUNDED;
 import static io.fluxzero.common.api.tracking.SegmentRange.MAX_SEGMENT;
+import static io.fluxzero.sdk.persisting.search.DefaultDocumentStore.createDocuments;
 
 /**
  * Default repository for independently stored models.
@@ -2224,8 +2225,8 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     ? old.getMetadata().without(io.fluxzero.common.search.ModelSearchDocument.SUMMARY)
                     : deadlines.isEmpty() ? Metadata.empty()
                     : DeadlineMetadata.with(Metadata.empty(), modelId, deadlines);
-            SerializedDocument document = documents.toDocument(
-                    current.get(), modelId, collection, begin, end, documentMetadata);
+            SerializedDocument document = createDocuments(documentStore, () -> documents.toDocument(
+                    current.get(), modelId, collection, begin, end, documentMetadata));
             document = metadata.isSearchable() ? io.fluxzero.common.search.ModelSearchDocument.preserveSummary(document)
                     : document.withoutSearchIndexes();
             var request = new io.fluxzero.common.api.modeling.ReindexModel(document, expected,
@@ -3556,9 +3557,9 @@ public class DefaultModelRepository extends AbstractNamespaced<ModelRepository>
                     blankToNull(model.timestampPath()), value, false, () -> eventTimestamp);
             Instant end = parseTimeProperty(
                     blankToNull(model.endPath()), value, true, () -> begin);
-            SerializedDocument document = documentSerializer.toDocument(
+            SerializedDocument document = createDocuments(documentStore, () -> documentSerializer.toDocument(
                     value, transition.modelId(), collection,
-                    begin, end, metadata);
+                    begin, end, metadata));
             document = transition.metadata().isSearchable()
                     ? io.fluxzero.common.search.ModelSearchDocument.preserveSummary(document)
                     : document.withoutSearchIndexes();

@@ -5284,6 +5284,7 @@
         "facetStats()",
         "facetStatsAsync()",
         "matchFacet(...)",
+        "fluxzero.search.functionalIdFacets",
         "getName()",
         "getValue()",
         "getCount()",

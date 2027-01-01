@@ -56,6 +56,7 @@ See [all versioned defaults](docs/developer/guides/Configuration/280-application
 | `2026.12.20` | `fluxzero.protectedData.manageLifecycle=true`, `fluxzero.protectedData.dropOnModelDeletion=true` (independent switches on supporting Runtime nodes) |
 | `2026.12.21` | `fluxzero.auth.broadMethodSelection=true` (role selection across equally specific handler declarations) |
 | `2026.12.22` | `fluxzero.test.isolateTestHandlers=true` (`TestFixture` gives unconfigured handlers from test sources their own default consumer) |
+| `2027.01.01` | `fluxzero.search.functionalIdFacets=true` (a `@Facet` on a typed ID is stored without its prefix, and `matchFacet` finds it; set `false` to keep existing facets as they are, or store the documents again) |
 
 ## Work on the SDK
 

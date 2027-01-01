@@ -235,6 +235,14 @@ public abstract class Id<T> implements HasId, Comparable<Id<?>>, Leaf {
     }
 
     /**
+     * Returns the functional ID without prefix, in lower case if this ID is case-insensitive.
+     */
+    @Override
+    public String facetValue() {
+        return caseSensitive ? functionalId : functionalId.toLowerCase();
+    }
+
+    /**
      * Returns the id under which the entity will be stored in a repository. This may differ from the functional
      */
     @Override

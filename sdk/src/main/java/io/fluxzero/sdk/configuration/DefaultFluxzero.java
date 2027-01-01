@@ -1413,7 +1413,8 @@ public class DefaultFluxzero implements Fluxzero {
             commandModelRepository.configureGraphProjectionCompletion(configuredGraphProjectionCompletion());
             routingModels.set(modelCommitHandlerRegistry);
             if (runtimeDocumentStore instanceof DefaultDocumentStore defaultDocumentStore) {
-                defaultDocumentStore.withCollectionValues(ApplicationProperties.collectionValues(propertySource));
+                defaultDocumentStore.withCollectionValues(ApplicationProperties.collectionValues(propertySource))
+                        .withFunctionalIdFacets(ApplicationProperties.functionalIdFacets(propertySource));
                 defaultDocumentStore.configureModelGraphSupport(
                         commandModelRepository,
                         modelCommitHandlerRegistry::knownModelTypes);
