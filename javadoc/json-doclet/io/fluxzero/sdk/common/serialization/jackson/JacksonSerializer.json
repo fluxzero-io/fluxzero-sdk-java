@@ -37,6 +37,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "containerSupport",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer.containerSupport",
+    "type" : "java.util.function.Function<java.lang.Class<?>,java.lang.Boolean>",
+    "modifiers" : [ "final", "private" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "contentFilter",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer.contentFilter",
     "type" : "io.fluxzero.sdk.common.serialization.ContentFilter",
@@ -242,6 +250,25 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "canDeserializeContainer",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer#canDeserializeContainer",
+    "returnType" : "boolean",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "type",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "containsEnumSubclass",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer#containsEnumSubclass",
     "returnType" : "boolean",
@@ -251,6 +278,22 @@
     "parameters" : [ {
       "name" : "type",
       "type" : "com.fasterxml.jackson.databind.JavaType",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "createDeserializationContext",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer#createDeserializationContext",
+    "returnType" : "com.fasterxml.jackson.databind.DeserializationContext",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "parser",
+      "type" : "com.fasterxml.jackson.core.JsonParser",
       "varArgs" : false,
       "annotations" : [ ]
     } ],
@@ -545,6 +588,38 @@
     "varArgs" : false,
     "documentation" : " Determines whether the given type is known to the Jackson type system.\n"
   }, {
+    "name" : "isPublicJavaClassWithDefaultConstructor",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer#isPublicJavaClassWithDefaultConstructor",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "type",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Recognizes ordinary classes such as ArrayList without invoking a custom deserializer for them. "
+  }, {
+    "name" : "isStandardLibraryClass",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer#isStandardLibraryClass",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "type",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "mayContainClassProperty",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer#mayContainClassProperty",
     "returnType" : "boolean",
@@ -709,6 +784,22 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Returns a canonical string name for the given type.\n"
+  }, {
+    "name" : "supportsContainerType",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer#supportsContainerType",
+    "returnType" : "boolean",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "type",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Finds the classes that no reader can create: views, wrappers and entries of the Java and Kotlin standard library.\n Application classes always keep their own type, as a reader may have a codec for them.\n"
   }, {
     "name" : "supportsEnumType",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer#supportsEnumType",

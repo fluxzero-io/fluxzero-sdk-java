@@ -227,6 +227,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "canDeserializeContainer",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer#canDeserializeContainer",
+    "returnType" : "boolean",
+    "modifiers" : [ "protected" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "type",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns whether a collection, map or map entry can be deserialized as the given class. If not,\n {@link #getType(Object)} replaces it by a standard type. Must return {@code true} for other classes.\n"
+  }, {
     "name" : "clone",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer#clone",
     "returnType" : "V",
@@ -716,6 +732,38 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "getContainerType",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer#getContainerType",
+    "returnType" : "java.lang.Class<?>",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "container",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "getElementType",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer#getElementType",
+    "returnType" : "java.lang.reflect.Type",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "elements",
+      "type" : "java.util.Collection<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Returns the common type of the given elements, or null if there are none. "
+  }, {
     "name" : "getRevision",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer#getRevision",
     "returnType" : "int",
@@ -732,6 +780,22 @@
     "varArgs" : false,
     "documentation" : " Determines the revision written alongside {@link #getTypeString(Object)}. The default uses the payload's\n runtime class; serializers that normalize that class can override this to keep type and revision consistent.\n"
   }, {
+    "name" : "getStandardContainerType",
+    "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer#getStandardContainerType",
+    "returnType" : "java.lang.Class<?>",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "type",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "Returns the class that keeps the contents and order of any collection or map of the given type. "
+  }, {
     "name" : "getType",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer#getType",
     "returnType" : "java.lang.reflect.Type",
@@ -746,7 +810,7 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Determines the full type signature of the given object.\n"
+    "documentation" : " Determines the full type signature of the given object. A collection, map or map entry that cannot be deserialized\n as its own class, such as the result of {@code list.reversed()} or {@code map.values()}, gets a standard type\n instead.\n"
   }, {
     "name" : "getTypeString",
     "qualifiedName" : "io.fluxzero.sdk.common.serialization.AbstractSerializer#getTypeString",
