@@ -30,6 +30,8 @@ import io.fluxzero.sdk.common.Entry;
 import io.fluxzero.sdk.common.Message;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import io.fluxzero.sdk.common.serialization.jackson.JacksonSerializer;
+import io.fluxzero.sdk.modeling.BatchingHandlerRepository;
+import io.fluxzero.sdk.modeling.DefaultHandlerRepository;
 import io.fluxzero.sdk.modeling.Entity;
 import io.fluxzero.sdk.modeling.EntityId;
 import io.fluxzero.sdk.modeling.EntityParameterResolver;
@@ -37,6 +39,8 @@ import io.fluxzero.sdk.modeling.HandlerRepository;
 import io.fluxzero.sdk.modeling.Id;
 import io.fluxzero.sdk.modeling.ImmutableEntity;
 import io.fluxzero.sdk.modeling.Member;
+import io.fluxzero.sdk.persisting.search.DocumentSerializer;
+import io.fluxzero.sdk.persisting.search.DocumentStore;
 import io.fluxzero.sdk.publishing.routing.RoutingKey;
 import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
@@ -58,6 +62,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
@@ -66,6 +71,10 @@ import java.util.function.IntSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 
 public class StatefulHandlerTest {
 
@@ -624,6 +633,153 @@ public class StatefulHandlerTest {
                     .andThen()
                     .whenEvent(new BatchStarted(List.of()))
                     .expectOnlyCommands("started");
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {false, true})
+        void membersThatShareAnAssociationAreReached(boolean async) {
+            var fixture = async ? TestFixture.createAsync(Parcel.class) : TestFixture.create(Parcel.class);
+            fixture.givenStateful(new Parcel("p1", "o1", List.of(new ParcelLine("line", "o2")), List.of()))
+                    .whenEvent(new OrderDelayed("o2"))
+                    .expectOnlyCommands("line")
+                    .andThen()
+                    .whenEvent(new OrderDelayed("o1"))
+                    .expectOnlyCommands("p1")
+                    .andThen()
+                    .whenEvent(new CarrierAssigned("o2", "unknown"))
+                    .expectOnlyCommands("assigned line")
+                    .andThen()
+                    .whenEvent(new OrderPlaced("o2"))
+                    .expectOnlyCommands("placed o2")
+                    .andThen()
+                    // The search ignores case, so the existing handler is found and no other one starts.
+                    .whenEvent(new OrderPlaced("O1"))
+                    .expectOnlyCommands("noted");
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {false, true})
+        void passiveMemberLeavesTheAnswerToAnotherHandler(boolean async) {
+            var fixture = async ? TestFixture.createAsync(Shipment.class) : TestFixture.create(Shipment.class);
+            fixture.givenStateful(new Shipment("s1", Instant.parse("2024-01-01T00:00:00Z"), "o1", List.of()))
+                    .givenStateful(new Shipment("s2", Instant.parse("2025-01-01T00:00:00Z"), "o2",
+                                                List.of(new ShipmentLine("line", "o1"))))
+                    // The newest handler normally goes first, but its line is passive.
+                    .whenCommand(new ShipOrder("o1"))
+                    .expectOnlyEvents("s1", "line")
+                    .expectResult("shipped s1");
+        }
+
+        @Test
+        void customRepositoriesKeepTheirOwnSearchForSharedAssociations() {
+            HandlerRepository custom = mock(HandlerRepository.class, CALLS_REAL_METHODS);
+            doAnswer(call -> findParcels(call.getArgument(0))).when(custom).findByAssociation(anyMap());
+            var defaultSubclass = new DefaultHandlerRepository(
+                    mock(DocumentStore.class), "parcels", Parcel.class, Parcel.class.getAnnotation(Stateful.class)) {
+                @Override
+                public Collection<? extends Entry<Object>> findByAssociation(Map<Object, String> associations) {
+                    return findParcels(associations);
+                }
+            };
+            var batching = new BatchingHandlerRepository(defaultSubclass, mock(DocumentSerializer.class));
+
+            for (HandlerRepository repository : List.of(custom, defaultSubclass, batching)) {
+                assertEquals(List.of("byBoth", "byId", "byOrder"),
+                             repository.findByAssociations(Map.of("x", Set.of("orderId", "id"))).stream()
+                                     .map(Entry::getId).sorted().toList());
+            }
+        }
+
+        private static List<Entry<Object>> findParcels(Map<Object, String> associations) {
+            Map<String, Parcel> stored = Map.of(
+                    "byOrder", new Parcel("a", "x", List.of(), List.of()),
+                    "byId", new Parcel("x", "b", List.of(), List.of()),
+                    "byBoth", new Parcel("x", "x", List.of(), List.of()));
+            return stored.entrySet().stream()
+                    .filter(e -> associations.entrySet().stream().anyMatch(a -> a.getKey().equals(
+                            ReflectionUtils.readProperty(a.getValue(), e.getValue()).orElseThrow())))
+                    .<Entry<Object>>map(e -> new StorageActionTests.CountingEntry(e.getKey(), e.getValue())).toList();
+        }
+
+        record OrderDelayed(String orderId) {
+        }
+
+        record OrderPlaced(String orderId) {
+        }
+
+        record CarrierAssigned(String orderId, String carrier) {
+        }
+
+        @Stateful
+        record Parcel(@EntityId String id, @Association String orderId, @Member List<ParcelLine> lines,
+                      @Member List<ParcelNote> notes) {
+            @HandleEvent
+            static Parcel on(OrderPlaced event) {
+                Fluxzero.sendAndForgetCommand("placed " + event.orderId());
+                return new Parcel("new", event.orderId(), List.of(), List.of());
+            }
+
+            @HandleEvent
+            void on(OrderDelayed event) {
+                Fluxzero.sendAndForgetCommand(id);
+            }
+
+            @HandleEvent
+            @Association("carrier")
+            void on(CarrierAssigned event) {
+                Fluxzero.sendAndForgetCommand("assigned " + id);
+            }
+        }
+
+        record ShipOrder(String orderId) {
+        }
+
+        @Stateful(timestampPath = "changedAt")
+        record Shipment(@EntityId String id, Instant changedAt, @Association String orderId,
+                        @Member List<ShipmentLine> lines) {
+            @HandleCommand
+            String on(ShipOrder command) {
+                Fluxzero.publishEvent(id);
+                return "shipped " + id;
+            }
+        }
+
+        record ShipmentLine(@EntityId String lineId, @Association String orderId) {
+            @HandleCommand(passive = true)
+            void on(ShipOrder command) {
+                Fluxzero.publishEvent(lineId);
+            }
+        }
+
+        record ParcelNote(@EntityId String noteId, @Association String orderId) {
+            @HandleEvent
+            static ParcelNote on(OrderPlaced event) {
+                Fluxzero.sendAndForgetCommand("noted");
+                return new ParcelNote("note", event.orderId());
+            }
+
+            @HandleEvent
+            static ParcelNote on(CarrierAssigned event) {
+                Fluxzero.sendAndForgetCommand("noted");
+                return new ParcelNote("note", event.orderId());
+            }
+        }
+
+        record ParcelLine(@EntityId String lineId, @Association String orderId) {
+            @HandleEvent
+            void on(OrderPlaced event) {
+                Fluxzero.sendAndForgetCommand("placed " + lineId);
+            }
+
+            @HandleEvent
+            void on(CarrierAssigned event) {
+                Fluxzero.sendAndForgetCommand("assigned " + lineId);
+            }
+
+            @HandleEvent
+            void on(OrderDelayed event) {
+                Fluxzero.sendAndForgetCommand(lineId);
+            }
         }
 
         record BatchShipped(List<String> orderIds, String itemRef) {

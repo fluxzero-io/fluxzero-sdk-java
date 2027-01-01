@@ -178,6 +178,8 @@ Key behavior:
 - If the parent and a member both handle the same message, Fluxzero applies the parent mutation first and then invokes
   matching members from the updated parent
 - Multiple members may match one message, both within one parent and across parents
+- If a request matches multiple handlers or members, all are invoked but only one of them answers. If a member handles the
+  same request as its parent, set `passive = true` on the member to let a parent answer
 - For map-backed members, newly added members use `@EntityId` or `@Member(idProperty = "...")` as the map key
 - Java record parents do not need `@With` on `@Member` components; records are rebuilt through the canonical
   constructor. Kotlin data classes are rebuilt through copy semantics.

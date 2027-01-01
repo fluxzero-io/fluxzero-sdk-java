@@ -15,6 +15,7 @@
 package io.fluxzero.sdk.modeling;
 
 import io.fluxzero.common.api.search.BulkUpdate;
+import io.fluxzero.common.api.search.Constraint;
 import io.fluxzero.common.api.search.SearchQuery;
 import io.fluxzero.common.api.search.SerializedDocument;
 import io.fluxzero.common.api.search.bulkupdate.DeleteDocument;
@@ -34,6 +35,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Stream;
 
@@ -73,10 +75,25 @@ public class BatchingHandlerRepository extends AbstractNamespaced<HandlerReposit
         if (associations.isEmpty()) {
             return Collections.emptyList();
         }
-        var query = SearchQuery.builder().constraint(delegate.asConstraint(associations))
-                .collection(delegate.getCollection()).build();
+        return withUpdates(delegate.asConstraint(associations), delegate.findByAssociation(associations));
+    }
+
+    @Override
+    public Collection<? extends Entry<?>> findByAssociations(Map<Object, Set<String>> associations) {
+        if (getClass() != BatchingHandlerRepository.class || delegate.getClass() != DefaultHandlerRepository.class) {
+            // A subclass may have changed how associations are searched.
+            return HandlerRepository.super.findByAssociations(associations);
+        }
+        if (associations.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return withUpdates(delegate.asMultiPathConstraint(associations), delegate.findByAssociations(associations));
+    }
+
+    private Collection<? extends Entry<?>> withUpdates(Constraint constraint, Collection<? extends Entry<?>> stored) {
+        var query = SearchQuery.builder().constraint(constraint).collection(delegate.getCollection()).build();
         return Stream.concat(updates().values().stream().filter(u -> query.matches(u.getDocument())),
-                             removeOutdatedValues(delegate.findByAssociation(associations))).toList();
+                             removeOutdatedValues(stored)).toList();
     }
 
     @Override

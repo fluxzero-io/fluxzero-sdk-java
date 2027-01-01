@@ -36,6 +36,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -125,7 +126,22 @@ public class DefaultHandlerRepository extends AbstractNamespaced<HandlerReposito
         if (associations.isEmpty()) {
             return Collections.emptyList();
         }
-        var constraint = asConstraint(associations);
+        return find(asConstraint(associations));
+    }
+
+    @Override
+    public Collection<? extends Entry<?>> findByAssociations(Map<Object, Set<String>> associations) {
+        if (getClass() != DefaultHandlerRepository.class) {
+            // A subclass may have changed how associations are searched.
+            return HandlerRepository.super.findByAssociations(associations);
+        }
+        if (associations.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return find(asMultiPathConstraint(associations));
+    }
+
+    private Collection<? extends Entry<Object>> find(Constraint constraint) {
         return documentStore.search(collection).constraint(constraint).streamHits()
                 .filter(h -> type.isAssignableFrom(h.getValue().getClass())).toList();
     }
@@ -133,6 +149,11 @@ public class DefaultHandlerRepository extends AbstractNamespaced<HandlerReposito
     protected Constraint asConstraint(Map<Object, String> associations) {
         return AnyConstraint.any(associations.entrySet().stream().map(e -> MatchConstraint.match(
                 e.getKey(), e.getValue())).toArray(Constraint[]::new));
+    }
+
+    Constraint asMultiPathConstraint(Map<Object, Set<String>> associations) {
+        return AnyConstraint.any(associations.entrySet().stream().map(e -> MatchConstraint.match(
+                e.getKey(), e.getValue().toArray(String[]::new))).toArray(Constraint[]::new));
     }
 
     @Override

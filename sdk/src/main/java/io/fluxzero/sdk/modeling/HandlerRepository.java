@@ -18,7 +18,10 @@ import io.fluxzero.sdk.common.Entry;
 import io.fluxzero.sdk.common.Namespaced;
 
 import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -50,6 +53,36 @@ public interface HandlerRepository extends Namespaced<HandlerRepository> {
      * @return a collection of entries representing matching handler instances
      */
     Collection<? extends Entry<?>> findByAssociation(Map<Object, String> associations);
+
+    /**
+     * Finds all handler instances that match the given set of associations, where a value may be found at any of several
+     * paths. An empty path matches the value anywhere in the handler and must be the only path of that value.
+     * <p>
+     * By default, this calls {@link #findByAssociation(Map)} once, or as many times as the largest number of paths of a
+     * value. Override this method to use a single search.
+     *
+     * @param associations a map of association values, where the key is the value to match and the value contains one
+     *                     or more property names or paths in the handler
+     * @return a collection of entries representing matching handler instances, without duplicates
+     */
+    default Collection<? extends Entry<?>> findByAssociations(Map<Object, Set<String>> associations) {
+        int searches = associations.values().stream().mapToInt(Set::size).max().orElse(1);
+        Map<String, Entry<?>> result = new LinkedHashMap<>();
+        for (int i = 0; i < searches; i++) {
+            Map<Object, String> singlePaths = new LinkedHashMap<>();
+            for (Map.Entry<Object, Set<String>> association : associations.entrySet()) {
+                if (i < association.getValue().size()) {
+                    singlePaths.put(association.getKey(), List.copyOf(association.getValue()).get(i));
+                }
+            }
+            Collection<? extends Entry<?>> matches = findByAssociation(singlePaths);
+            if (searches == 1) {
+                return matches;
+            }
+            matches.forEach(entry -> result.putIfAbsent(entry.getId(), entry));
+        }
+        return result.values();
+    }
 
     /**
      * Retrieves all currently stored handler instances.
