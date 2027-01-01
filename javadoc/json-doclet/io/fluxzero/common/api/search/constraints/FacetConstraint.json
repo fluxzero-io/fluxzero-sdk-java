@@ -7,11 +7,6 @@
   "annotations" : [ {
     "annotationType" : "lombok.Value",
     "values" : {}
-  }, {
-    "annotationType" : "lombok.AllArgsConstructor",
-    "values" : {
-      "access" : "PRIVATE"
-    }
   } ],
   "documentation" : " A constraint that matches documents containing a specific {@link FacetEntry}.\n <p>\n Facets are indexed fields marked using {@code @Facet} annotations. Using this constraint allows for efficient lookups\n because the facet matching is typically executed directly by the backing search store. This can make it significantly\n faster than using a general {@link MatchConstraint} for the same purpose.\n\n <p>\n Example usage to match a single facet:\n <pre>{@code\n Constraint facetMatch = FacetConstraint.matchFacet(\"country\", \"Netherlands\");\n }</pre>\n\n @see Constraint\n @see io.fluxzero.common.search.Facet\n @see FacetEntry\n",
   "typeParameters" : [ ],
@@ -28,19 +23,85 @@
     } ],
     "documentation" : " The facet that must be present in the document for this constraint to match.\n",
     "constantValue" : null
+  }, {
+    "name" : "idValues",
+    "qualifiedName" : "io.fluxzero.common.api.search.constraints.FacetConstraint.idValues",
+    "type" : "java.util.List<java.lang.String>",
+    "modifiers" : [ ],
+    "annotations" : [ {
+      "annotationType" : "com.fasterxml.jackson.annotation.JsonInclude",
+      "values" : {
+        "value" : "NON_NULL"
+      }
+    }, {
+      "annotationType" : "lombok.EqualsAndHashCode.Exclude",
+      "values" : {}
+    } ],
+    "documentation" : null,
+    "constantValue" : null
   } ],
   "constructors" : [ {
     "name" : "FacetConstraint",
     "qualifiedName" : "io.fluxzero.common.api.search.constraints.FacetConstraint#FacetConstraint",
-    "modifiers" : [ "public" ],
-    "annotations" : [ ],
+    "modifiers" : [ "private" ],
+    "annotations" : [ {
+      "annotationType" : "java.beans.ConstructorProperties",
+      "values" : {
+        "value" : "\"facet\",\"idValues\""
+      }
+    } ],
     "typeParameters" : [ ],
-    "parameters" : [ ],
+    "parameters" : [ {
+      "name" : "facet",
+      "type" : "io.fluxzero.common.api.search.@lombok.NonNull FacetEntry",
+      "varArgs" : false,
+      "annotations" : [ {
+        "annotationType" : "lombok.NonNull",
+        "values" : {}
+      } ]
+    }, {
+      "name" : "idValues",
+      "type" : "java.util.List<java.lang.String>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
   } ],
   "methods" : [ {
+    "name" : "distinct",
+    "qualifiedName" : "io.fluxzero.common.api.search.constraints.FacetConstraint#distinct",
+    "returnType" : "java.util.List<io.fluxzero.common.api.search.Constraint>",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "constraints",
+      "type" : "java.util.Collection<io.fluxzero.common.api.search.Constraint>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Leaves out empty and repeated constraints. Equal constraints that stand for different typed identifiers are kept.\n"
+  }, {
+    "name" : "facetValue",
+    "qualifiedName" : "io.fluxzero.common.api.search.constraints.FacetConstraint#facetValue",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "value",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns the text under which a value is stored as facet by applications that store facets by functional ID: the\n {@link HasId#facetValue() facet value} of an identifier, and {@code toString()} for enums and all other values.\n"
+  }, {
     "name" : "hasPathConstraint",
     "qualifiedName" : "io.fluxzero.common.api.search.constraints.FacetConstraint#hasPathConstraint",
     "returnType" : "boolean",
@@ -90,7 +151,33 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Factory method to create a constraint that matches documents with the given facet name and value.\n <p>\n If the value is a {@link Collection}, multiple facets are matched using an {@link AnyConstraint} over the\n individual values. If the value is a {@link HasId}, its identifier is used for matching.\n\n @param name  the facet field name (normalized internally)\n @param value the expected facet value\n @return a {@code FacetConstraint} or a composite constraint if {@code value} is a collection, or\n {@link NoOpConstraint} if the name is null or the value is null/empty.\n"
+    "documentation" : " Factory method to create a constraint that matches documents with the given facet name and value.\n <p>\n If the value is a {@link Collection}, multiple facets are matched using an {@link AnyConstraint} over the\n individual values.\n <p>\n A typed identifier matches the facet of an equal identifier and a text facet with its {@link HasId#getId() ID},\n if the application stores facets by functional ID ({@code fluxzero.search.functionalIdFacets=true}). That includes\n documents that were stored with the identifier's {@code toString()} before this was enabled. Otherwise a single\n identifier only matches its ID, and an identifier in a collection its {@code toString()}.\n\n @param name  the facet field name (normalized internally)\n @param value the expected facet value\n @return a {@code FacetConstraint} or a composite constraint if {@code value} is a collection, or\n {@link NoOpConstraint} if the name is null or the value is null/empty.\n"
+  }, {
+    "name" : "matchValue",
+    "qualifiedName" : "io.fluxzero.common.api.search.constraints.FacetConstraint#matchValue",
+    "returnType" : "io.fluxzero.common.api.search.Constraint",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "name",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "text",
+      "type" : "java.lang.String",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "value",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   }, {
     "name" : "matches",
     "qualifiedName" : "io.fluxzero.common.api.search.constraints.FacetConstraint#matches",
@@ -104,6 +191,69 @@
     "parameters" : [ {
       "name" : "document",
       "type" : "io.fluxzero.common.search.Document",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "resolveIds",
+    "qualifiedName" : "io.fluxzero.common.api.search.constraints.FacetConstraint#resolveIds",
+    "returnType" : "io.fluxzero.common.api.search.Constraint",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "constraint",
+      "type" : "io.fluxzero.common.api.search.Constraint",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "functionalIds",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "resolveIds",
+    "qualifiedName" : "io.fluxzero.common.api.search.constraints.FacetConstraint#resolveIds",
+    "returnType" : "io.fluxzero.common.api.search.SearchQuery",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "query",
+      "type" : "io.fluxzero.common.api.search.SearchQuery",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "functionalIds",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Chooses how the query matches facets of typed identifiers, before it is sent. The result holds plain facets only,\n which every search store understands. The given query does not change.\n\n @param query         the query of the application\n @param functionalIds {@code true} to find identifiers that were stored as facet by functional ID as well as\n                      those stored by {@code toString()}; {@code false} to match the {@code facet} only\n"
+  }, {
+    "name" : "resolveIds",
+    "qualifiedName" : "io.fluxzero.common.api.search.constraints.FacetConstraint#resolveIds",
+    "returnType" : "java.util.List<io.fluxzero.common.api.search.Constraint>",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "constraints",
+      "type" : "java.util.List<io.fluxzero.common.api.search.Constraint>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "functionalIds",
+      "type" : "boolean",
       "varArgs" : false,
       "annotations" : [ ]
     } ],

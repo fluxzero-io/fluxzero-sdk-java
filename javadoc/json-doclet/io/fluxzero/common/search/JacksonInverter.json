@@ -57,6 +57,14 @@
     "documentation" : null,
     "constantValue" : null
   }, {
+    "name" : "functionalIdFacets",
+    "qualifiedName" : "io.fluxzero.common.search.JacksonInverter.functionalIdFacets",
+    "type" : "java.lang.ScopedValue<java.lang.Boolean>",
+    "modifiers" : [ "final", "private", "static" ],
+    "annotations" : [ ],
+    "documentation" : null,
+    "constantValue" : null
+  }, {
     "name" : "objectMapper",
     "qualifiedName" : "io.fluxzero.common.search.JacksonInverter.objectMapper",
     "type" : "com.fasterxml.jackson.databind.json.JsonMapper",
@@ -779,6 +787,27 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : null
+  }, {
+    "name" : "withFunctionalIdFacets",
+    "qualifiedName" : "io.fluxzero.common.search.JacksonInverter#withFunctionalIdFacets",
+    "returnType" : "T",
+    "modifiers" : [ "public", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ "T" ],
+    "parameters" : [ {
+      "name" : "enabled",
+      "type" : "boolean",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "task",
+      "type" : "java.util.function.Supplier<T>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Runs a task in which created documents store typed identifiers as facets by functional ID if {@code enabled}, or\n else by {@code toString()}. The choice belongs to the application that stores the document. It is not a setting\n of the inverter, because applications can share a serializer.\n"
   }, {
     "name" : "writeJson",
     "qualifiedName" : "io.fluxzero.common.search.JacksonInverter#writeJson",

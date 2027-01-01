@@ -715,6 +715,22 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "resolve",
+    "qualifiedName" : "io.fluxzero.sdk.persisting.search.DefaultDocumentStore$DefaultSearch#resolve",
+    "returnType" : "io.fluxzero.common.api.search.SearchQuery",
+    "modifiers" : [ "private" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "query",
+      "type" : "io.fluxzero.common.api.search.SearchQuery",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
     "name" : "searchRequest",
     "qualifiedName" : "io.fluxzero.sdk.persisting.search.DefaultDocumentStore$DefaultSearch#searchRequest",
     "returnType" : "io.fluxzero.common.api.search.SearchDocuments",

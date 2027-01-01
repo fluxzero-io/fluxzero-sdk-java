@@ -12,6 +12,17 @@
   "fields" : [ ],
   "constructors" : [ ],
   "methods" : [ {
+    "name" : "facetValue",
+    "qualifiedName" : "io.fluxzero.common.api.HasId#facetValue",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "default", "public" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns the text that represents this identifier as a {@link io.fluxzero.common.search.Facet}, in applications\n that store facets by functional ID. Facets are compared exactly, so identifiers that are equal must return the\n same text.\n <p>\n The default is {@link #getId()}. Override this for identifiers that are equal while their {@link #getId()}\n differs, for example because they ignore case. Enums are stored by {@code toString()} and do not use this method.\n\n @return the text to store and match as facet\n"
+  }, {
     "name" : "getId",
     "qualifiedName" : "io.fluxzero.common.api.HasId#getId",
     "returnType" : "java.lang.String",

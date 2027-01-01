@@ -291,6 +291,20 @@
     "varArgs" : false,
     "documentation" : null
   }, {
+    "name" : "facetValue",
+    "qualifiedName" : "io.fluxzero.sdk.modeling.Id#facetValue",
+    "returnType" : "java.lang.String",
+    "modifiers" : [ "public" ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.Override",
+      "values" : {}
+    } ],
+    "typeParameters" : [ ],
+    "parameters" : [ ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Returns the functional ID without prefix, in lower case if this ID is case-insensitive.\n"
+  }, {
     "name" : "getId",
     "qualifiedName" : "io.fluxzero.sdk.modeling.Id#getId",
     "returnType" : "java.lang.String",
