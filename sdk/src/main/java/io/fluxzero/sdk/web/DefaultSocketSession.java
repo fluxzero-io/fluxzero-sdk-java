@@ -43,10 +43,12 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 
@@ -96,6 +98,28 @@ public class DefaultSocketSession implements SocketSession {
     private final AtomicBoolean closed = new AtomicBoolean();
 
     private final Map<Long, PendingRequest<?>> pendingRequests = new ConcurrentHashMap<>();
+
+    /** The {@link SocketEndpoint} classes that keep an instance for this session. */
+    private final Set<Class<?>> endpoints = ConcurrentHashMap.newKeySet();
+
+    /** The index of the message that closed this session, or -1 if it is open or was closed without a tracked message. */
+    private final AtomicLong closeIndex = new AtomicLong(-1);
+
+    /** Registers an endpoint class that keeps an instance for this session until it is released. */
+    void attach(Class<?> endpoint) {
+        endpoints.add(endpoint);
+    }
+
+    /** Releases the session for the given class. Returns true if no endpoint class uses the session any longer. */
+    boolean release(Class<?> handlerType) {
+        endpoints.remove(handlerType);
+        return endpoints.isEmpty();
+    }
+
+    /** Returns whether the given class uses this session, or no endpoint class does. */
+    boolean isManagedBy(Class<?> handlerType) {
+        return endpoints.isEmpty() || endpoints.contains(handlerType);
+    }
 
     /**
      * Returns the user currently associated with this socket session.
@@ -181,7 +205,9 @@ public class DefaultSocketSession implements SocketSession {
         if (request == null || !request.isValid()) {
             return Optional.empty();
         }
-        var payload = message.withData(new Data<>(JsonUtils.asBytes(request.getRequest()), null, 0));
+        // Another handler may have cached a request context for this frame, which has the envelope as its body.
+        var payload = message.withData(new Data<>(JsonUtils.asBytes(request.getRequest()), null, 0))
+                .withoutContext(DefaultWebRequestContext.class);
         return new RequestMessage(payload, frame, format)
                 .apply(m -> handler.getInvoker(m)
                         .map(i -> new HandlerInvoker.DelegatingHandlerInvoker(i) {
@@ -319,6 +345,21 @@ public class DefaultSocketSession implements SocketSession {
                 abortCallback.accept(this, code);
             }
         }
+    }
+
+    /** Handles a message that closes this session. */
+    void onClose(DeserializingMessage message) {
+        ofNullable(message.getIndex()).ifPresent(closeIndex::set);
+        onClose();
+    }
+
+    /**
+     * Returns whether this session was closed before the given message. A consumer that runs behind can still get the
+     * message that opened this session after another consumer handled its close, or while the application closes it.
+     */
+    boolean isClosedBefore(DeserializingMessage message) {
+        return !isOpen() && (message.getIndex() == null
+                             || closeIndex.get() >= 0 && message.getIndex() > closeIndex.get());
     }
 
     /**

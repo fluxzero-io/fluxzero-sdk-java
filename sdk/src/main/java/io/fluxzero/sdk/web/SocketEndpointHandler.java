@@ -39,6 +39,7 @@ import java.lang.reflect.Executable;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -105,7 +106,8 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
         this.targetClass = targetClass;
         this.targetMatcher = targetMatcher;
         this.wrapperMatcher = wrapperMatcher;
-        this.repository = repositoryProvider.getRepository(SocketEndpointWrapper.class);
+        this.repository = repositoryProvider.getRepository(ClassSessions.class)
+                .computeIfAbsent(targetClass, type -> new ClassSessions());
         this.associations = new HandlerAssociations(targetClass, parameterResolvers, methodAnnotationProvider);
     }
 
@@ -158,6 +160,8 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
         }
         var messageAssociations = associations.associations(message, targetMatcher.matchingMethods(message));
         var wrapperInvokers = repository.values().stream()
+                // There is no instance yet while a connection opens, or if another handler handled the matching frame.
+                .filter(wrapper -> wrapper.unwrap() != null)
                 .filter(wrapper -> messageAssociations.isEmpty()
                                    || associations.matchesTarget(wrapper.unwrap(), messageAssociations))
                 .flatMap(wrapper -> targetMatcher.getInvoker(wrapper.unwrap(), message).stream());
@@ -167,6 +171,12 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
     @Override
     public String toString() {
         return "SocketEndpointHandler[%s]".formatted(targetClass);
+    }
+
+    /**
+     * The open sessions of one endpoint class by session ID. Handlers of the same class share them across message types.
+     */
+    private static class ClassSessions extends ConcurrentHashMap<Object, SocketEndpointWrapper> {
     }
 
     /**
@@ -217,6 +227,9 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
         protected Object onOpenOrMessage(SocketSession session, DeserializingMessage message) {
             if (this.session == null) {
                 this.session = session;
+                if (session instanceof DefaultSocketSession s) {
+                    s.attach(targetHandler.getTargetClass());
+                }
                 closed.set(false);
                 targetHandler.onDelete(() -> abort(1000));
                 Fluxzero.getOptionally().ifPresent(fc -> fc.beforeShutdown(() -> abort(1001)));
@@ -259,7 +272,7 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
 
         protected void trySchedulePing() {
             ofNullable(getPingDelay()).ifPresent(delay -> {
-                if (isOpen()) {
+                if (session != null && isOpen()) {
                     var taskScheduler = Fluxzero.get().taskScheduler();
                     pingDeadline = taskScheduler.schedule(delay, () -> sendPing(getPingTimeout(), taskScheduler));
                 }

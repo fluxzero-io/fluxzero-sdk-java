@@ -361,6 +361,13 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
 
     protected DeserializingMessage withSessionUser(DeserializingMessage message) {
         String method = WebRequest.getMethod(message.getMetadata());
+        if (message.getMessageType() == WEBREQUEST && WS_OPEN.equals(method)) {
+            // An endpoint that never handled the close, e.g. because it was unregistered, may have left a closed session.
+            ofNullable(WebRequest.getSocketSessionId(message.getMetadata())).ifPresent(
+                    sessionId -> openSessions.computeIfPresent(
+                            new SessionKey(getConsumerNamespace(message), sessionId),
+                            (key, session) -> session.isClosedBefore(message) ? null : session));
+        }
         if (message.getMessageType() != WEBREQUEST || !isEstablishedWebsocketFrame(method)) {
             return message;
         }
@@ -505,13 +512,36 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
                 HandlerInvoker remover = HandlerInvoker.run(() -> ofNullable(openSessions.get(key))
                         .ifPresent(session -> {
                             try {
-                                session.onClose();
+                                session.onClose(message);
                             } finally {
-                                openSessions.remove(key, session);
+                                // Endpoints that still have to handle the close need the session and its user.
+                                if (session.release(getTargetClass())) {
+                                    openSessions.remove(key, session);
+                                }
                             }
                         }));
                 return delegate.getInvoker(message).map(i -> i.andFinally(remover))
-                        .or(() -> Optional.of(remover));
+                        .or(() -> Optional.of(isForOtherEndpoint(message, key) ? asPassive(remover) : remover));
+            }
+
+            boolean isForOtherEndpoint(DeserializingMessage message, SessionKey key) {
+                // Without an index, the message is handled locally, where only one active handler is invoked.
+                return message.getIndex() == null && ofNullable(openSessions.get(key))
+                        .filter(session -> !session.isManagedBy(getTargetClass())).isPresent();
+            }
+
+            HandlerInvoker asPassive(HandlerInvoker invoker) {
+                return new HandlerInvoker.DelegatingHandlerInvoker(invoker) {
+                    @Override
+                    public boolean isPassive() {
+                        return true;
+                    }
+
+                    @Override
+                    public Object invoke(BiFunction<Object, Object, Object> resultCombiner) {
+                        return delegate.invoke(resultCombiner);
+                    }
+                };
             }
 
             boolean matches(DeserializingMessage message) {

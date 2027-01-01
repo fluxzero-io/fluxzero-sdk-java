@@ -32,7 +32,8 @@ import static java.util.concurrent.TimeUnit.SECONDS;
  * </p>
  *
  * <p>
- * Fluxzero creates a new endpoint instance per WebSocket session.
+ * Fluxzero creates a new endpoint instance per WebSocket session. An application can have several endpoint classes, each
+ * of which only handles the messages and notifications of its own sessions.
  * Non-socket handlers on the same endpoint, such as {@code @HandleEvent}, may also use
  * {@link io.fluxzero.sdk.tracking.handling.Association} to target only endpoint instances whose state matches the
  * incoming message instead of invoking every active session.
