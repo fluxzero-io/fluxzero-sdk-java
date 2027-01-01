@@ -53,6 +53,12 @@ cluster internals.
 `maxFetchBytes = -1` inherits it; `0` is deliberately unbounded. Raise limits only after measuring payload size and
 memory behavior.
 
+When WebSocket tracking uses a local cache, its shared tracker inherits the application byte limit.
+Active consumer blueprints on filtering-capable connections bypass this cache.
+Individual consumers can receive smaller pages on concurrent cache misses. The SDK sizes these requests
+per tracking client using the available heap ceiling and the pending request sizes. This does not bound
+total heap usage or resize requests already sent. Local scans retain the consumer limits.
+
 Retained Aggregate-history paging has its own `fluxzero.eventsourcing.maxFetchBytes` setting. Read history fetching
 for the versioned default, explicit count-only override, and oversized-event/older-Runtime limits. Neither property
 is a universal heap-memory cap or the independent Model-history configuration.

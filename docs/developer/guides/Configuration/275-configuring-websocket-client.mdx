@@ -221,6 +221,16 @@ message type.
 The `cacheSize` determines how many messages are buffered in-memory per topic. This helps reduce round-trips to the
 Runtime and can significantly boost performance in high-fanout projections or handlers.
 
+Consumers with an active blueprint on a connection that supports server filtering bypass the local cache.
+The shared tracker reads from the time it starts. It sizes its requests from the cache capacity and inherits
+`fluxzero.tracking.maxFetchBytes` (`FLUXZERO_TRACKING_MAX_FETCH_BYTES`). A limit on an individual consumer
+does not configure the shared tracker.
+
+At startup, several consumers can miss the cache at once. The SDK may request smaller remote batches while
+other reads are pending. It keeps the configured limits for local scans. An explicit byte limit of zero
+still disables byte limiting. Leave heap space for decoding and concurrent handlers. A single oversized
+message can still be returned on its own.
+
 ### Isolate catch-up reads
 
 A large replay can delay live handlers that share the connection. By default, EVENT trackers share one extra

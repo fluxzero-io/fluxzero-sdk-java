@@ -744,6 +744,9 @@ public class WebSocketClient extends AbstractClient {
          * When {@code cacheSize > 0}, a single central tracker will be responsible for reading the latest messages from
          * the Fluxzero Runtime for a given topic. These messages are cached locally and can be reused by other
          * trackers, significantly reducing round-trips and load on the Fluxzero Runtime.
+         * The shared tracker sizes its requests from this capacity and inherits the application fetch byte limit.
+         * Concurrent cache misses may request smaller remote batches to reduce heap pressure. A byte limit of
+         * zero still disables byte limiting. The cache capacity bounds message count, not total heap usage.
          * <p>
          * If set to 0, each tracker reads directly from the Fluxzero Runtime independently.
          * <p>
