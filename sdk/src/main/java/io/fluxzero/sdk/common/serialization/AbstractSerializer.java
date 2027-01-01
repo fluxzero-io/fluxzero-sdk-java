@@ -44,6 +44,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Queue;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.SortedSet;
@@ -263,29 +264,72 @@ public abstract class AbstractSerializer<I> implements Serializer {
     }
 
     /**
-     * Determines the full type signature of the given object.
+     * Determines the full type signature of the given object. A collection, map or map entry that cannot be deserialized
+     * as its own class, such as the result of {@code list.reversed()} or {@code map.values()}, gets a standard type
+     * instead.
      */
     protected Type getType(Object object) {
-        if (object == null) {
-            return Void.class;
-        }
-        Class<?> type = object.getClass();
-        if (Collection.class.isAssignableFrom(type)) {
-            List<Class<?>> children = ReflectionUtils.determineCommonAncestors((Collection<?>) object);
-            if (!children.isEmpty()) {
-                return parameterize(type, children.getFirst());
+        return switch (object) {
+            case null -> Void.class;
+            case Collection<?> collection -> {
+                Type element = getElementType(collection);
+                yield element == null ? getContainerType(collection)
+                        : parameterize(getContainerType(collection), element);
             }
-        } else if (Map.class.isAssignableFrom(type)) {
-            Map<?, ?> map = (Map<?, ?>) object;
-            List<Class<?>> keys = ReflectionUtils.determineCommonAncestors(map.keySet());
-            if (!keys.isEmpty()) {
-                List<Class<?>> values = ReflectionUtils.determineCommonAncestors(map.values());
-                if (!values.isEmpty()) {
-                    return parameterize(type, keys.getFirst(), values.getFirst());
-                }
+            case Map<?, ?> map -> {
+                Type key = getElementType(map.keySet());
+                Type value = key == null ? null : getElementType(map.values());
+                yield value == null ? getContainerType(map) : parameterize(getContainerType(map), key, value);
             }
+            case Map.Entry<?, ?> entry -> getElementType(List.of(entry));
+            default -> object.getClass();
+        };
+    }
+
+    /**
+     * Returns whether a collection, map or map entry can be deserialized as the given class. If not,
+     * {@link #getType(Object)} replaces it by a standard type. Must return {@code true} for other classes.
+     */
+    protected boolean canDeserializeContainer(Class<?> type) {
+        return true;
+    }
+
+    private Class<?> getContainerType(Object container) {
+        Class<?> type = container.getClass();
+        if (canDeserializeContainer(type)) {
+            return type;
         }
-        return type;
+        return switch (container) {
+            // A comparator is not serialized, so sorting again is only safe in natural order.
+            case SortedMap<?, ?> map when map.comparator() == null -> TreeMap.class;
+            case SortedSet<?> set when set.comparator() == null -> TreeSet.class;
+            default -> getStandardContainerType(type);
+        };
+    }
+
+    /** Returns the common type of the given elements, or null if there are none. */
+    private Type getElementType(Collection<?> elements) {
+        List<Class<?>> ancestors = ReflectionUtils.determineCommonAncestors(elements);
+        if (ancestors.isEmpty()) {
+            return null;
+        }
+        Class<?> type = ancestors.getFirst();
+        if (canDeserializeContainer(type)) {
+            return type;
+        }
+        if (Map.Entry.class.isAssignableFrom(type)) {
+            return parameterize(Map.Entry.class,
+                                getElementType(elements.stream().map(e -> ((Map.Entry<?, ?>) e).getKey()).toList()),
+                                getElementType(elements.stream().map(e -> ((Map.Entry<?, ?>) e).getValue()).toList()));
+        }
+        return getStandardContainerType(type);
+    }
+
+    /** Returns the class that keeps the contents and order of any collection or map of the given type. */
+    private static Class<?> getStandardContainerType(Class<?> type) {
+        return Map.class.isAssignableFrom(type) ? LinkedHashMap.class
+                : Set.class.isAssignableFrom(type) ? LinkedHashSet.class
+                : Queue.class.isAssignableFrom(type) ? LinkedList.class : ArrayList.class;
     }
 
     /**

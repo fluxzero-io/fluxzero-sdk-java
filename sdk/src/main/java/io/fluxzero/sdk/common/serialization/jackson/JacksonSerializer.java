@@ -21,15 +21,23 @@ import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.core.util.JsonParserDelegate;
+import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JavaType;
+import com.fasterxml.jackson.databind.JsonDeserializer;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.databind.deser.BeanDeserializerBase;
 import com.fasterxml.jackson.databind.deser.DefaultDeserializationContext;
+import com.fasterxml.jackson.databind.deser.std.CollectionDeserializer;
+import com.fasterxml.jackson.databind.deser.std.DelegatingDeserializer;
+import com.fasterxml.jackson.databind.deser.std.MapDeserializer;
+import com.fasterxml.jackson.databind.deser.std.StringCollectionDeserializer;
 import com.fasterxml.jackson.databind.exc.InvalidDefinitionException;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.ser.BeanPropertyWriter;
 import com.fasterxml.jackson.databind.ser.BeanSerializer;
+import com.fasterxml.jackson.databind.ser.impl.MapEntrySerializer;
 import com.fasterxml.jackson.databind.ser.impl.UnwrappingBeanPropertyWriter;
 import com.fasterxml.jackson.databind.ser.impl.UnwrappingBeanSerializer;
 import com.fasterxml.jackson.databind.type.MapLikeType;
@@ -54,6 +62,7 @@ import lombok.extern.slf4j.Slf4j;
 import java.io.IOException;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
+import java.lang.reflect.Modifier;
 import java.lang.reflect.Type;
 import java.nio.ByteOrder;
 import java.time.Instant;
@@ -61,8 +70,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.RandomAccess;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
@@ -114,6 +127,7 @@ public class JacksonSerializer extends AbstractSerializer<JsonNode> implements D
     private final ContentFilter contentFilter;
     private final Function<String, JavaType> typeCache = memoize(this::getJavaType);
     private final Function<Type, String> typeStringCache = memoize(this::getCanonicalType);
+    private final Function<Class<?>, Boolean> containerSupport = memoize(this::supportsContainerType);
     private final Inverter<JsonNode> inverter;
 
     /**
@@ -515,6 +529,10 @@ public class JacksonSerializer extends AbstractSerializer<JsonNode> implements D
                 type = mapType.withKeyType(key);
             }
         }
+        if (type.hasRawClass(Map.Entry.class)) {
+            return objectMapper.getTypeFactory().constructSimpleType(Map.Entry.class, new JavaType[]{
+                    normalizeEnumType(type.containedType(0), true), normalizeEnumType(type.containedType(1))});
+        }
         if (type.getContentType() != null) {
             JavaType content = normalizeEnumType(type.getContentType());
             if (content != type.getContentType()) {
@@ -528,13 +546,84 @@ public class JacksonSerializer extends AbstractSerializer<JsonNode> implements D
         Class<?> superclass = type.getRawClass().getSuperclass();
         return superclass != null && superclass.isEnum()
                || type.getKeyType() != null && containsEnumSubclass(type.getKeyType())
-               || type.getContentType() != null && containsEnumSubclass(type.getContentType());
+               || type.getContentType() != null && containsEnumSubclass(type.getContentType())
+               || type.hasRawClass(Map.Entry.class)
+                  && type.getBindings().getTypeParameters().stream().anyMatch(this::containsEnumSubclass);
+    }
+
+    @Override
+    protected boolean canDeserializeContainer(Class<?> type) {
+        return containerSupport.apply(type);
+    }
+
+    /**
+     * Finds the classes that no reader can create: views, wrappers and entries of the Java and Kotlin standard library.
+     * Application classes always keep their own type, as a reader may have a codec for them.
+     */
+    private boolean supportsContainerType(Class<?> type) {
+        if (type == RandomAccess.class) {
+            return false; // The common type of some lists, such as a list and its reversed view.
+        }
+        boolean collection = Collection.class.isAssignableFrom(type);
+        boolean map = Map.class.isAssignableFrom(type);
+        boolean entry = Map.Entry.class.isAssignableFrom(type);
+        if (!collection && !map && !entry || !isStandardLibraryClass(type)) {
+            return true;
+        }
+        if (entry && Modifier.isAbstract(type.getModifiers())) {
+            return false; // Jackson reads Map.Entry only with a key and value type.
+        }
+        if (collection && type.getTypeParameters().length > 1) {
+            return false; // A view of a map, which cannot be described with the type of its elements.
+        }
+        if (isPublicJavaClassWithDefaultConstructor(type)
+            || EnumSet.class.isAssignableFrom(type) || EnumMap.class.isAssignableFrom(type)) {
+            return true;
+        }
+        try (JsonParser parser = objectMapper.createParser(map ? "{}" : "[]")) {
+            JavaType javaType = objectMapper.constructType(type);
+            DeserializationContext context = createDeserializationContext(parser);
+            JsonDeserializer<?> deserializer = context.findRootValueDeserializer(javaType);
+            while (deserializer instanceof DelegatingDeserializer wrapper) {
+                deserializer = wrapper.getDelegatee();
+            }
+            if (entry) {
+                // A bean deserializer cannot read the ordinary form of an entry, which is {key: value}.
+                return !(deserializer instanceof BeanDeserializerBase)
+                       || objectMapper.getSerializerProviderInstance().findValueSerializer(type).getClass()
+                          != MapEntrySerializer.class;
+            }
+            // Other deserializers are dedicated to the class, such as those for List.of() and ArrayBlockingQueue.
+            if (deserializer.getClass() == CollectionDeserializer.class
+                || deserializer.getClass() == StringCollectionDeserializer.class
+                || deserializer.getClass() == MapDeserializer.class) {
+                parser.nextToken();
+                deserializer.deserialize(parser, context);
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean isStandardLibraryClass(Class<?> type) {
+        return Stream.of("java.", "jdk.", "kotlin.").anyMatch(type.getName()::startsWith);
+    }
+
+    /** Recognizes ordinary classes such as ArrayList without invoking a custom deserializer for them. */
+    private static boolean isPublicJavaClassWithDefaultConstructor(Class<?> type) {
+        return type.getName().startsWith("java.") && Modifier.isPublic(type.getModifiers())
+               && Arrays.stream(type.getConstructors()).anyMatch(c -> c.getParameterCount() == 0);
+    }
+
+    private DeserializationContext createDeserializationContext(JsonParser parser) {
+        return ((DefaultDeserializationContext) objectMapper.getDeserializationContext())
+                .createInstance(objectMapper.getDeserializationConfig(), parser, objectMapper.getInjectableValues());
     }
 
     private boolean supportsEnumType(JavaType type, boolean mapKey) {
         try {
-            var context = ((DefaultDeserializationContext) objectMapper.getDeserializationContext())
-                    .createInstance(objectMapper.getDeserializationConfig(), null, objectMapper.getInjectableValues());
+            var context = createDeserializationContext(null);
             // Unlike canDeserialize(), contextual lookup also checks map keys and container elements.
             return mapKey ? context.findKeyDeserializer(type, null) != null
                     : context.findRootValueDeserializer(type) != null;
