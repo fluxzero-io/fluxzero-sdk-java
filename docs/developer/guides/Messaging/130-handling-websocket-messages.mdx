@@ -213,5 +213,7 @@ use `Request failed`. This applies to synchronous handlers and handlers returnin
 and Kotlin. Use functional exceptions for deliberate caller-facing rejections and keep their text suitable for
 that caller. Explicitly constructed socket responses remain application-controlled.
 
+The connection stays open when a handler fails on a request, so the caller can correct the request and try again.
+
 Technical failures retain the original cause in an internal log correlated by request ID. Failed-send and
 unmatched-response logs identify the request without copying its request or response body.

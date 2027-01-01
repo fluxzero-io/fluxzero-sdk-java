@@ -42,6 +42,12 @@ import static java.util.concurrent.TimeUnit.SECONDS;
  * {@link io.fluxzero.sdk.configuration.spring.ConditionalOnMissingProperty}.
  * </p>
  *
+ * <p>
+ * If a {@link HandleSocketMessage} method throws an exception for a {@link SocketRequest}, the client gets an error for that
+ * request and the session stays open. An exception that is thrown for a message without a request ID, or while opening the
+ * session, closes the session.
+ * </p>
+ *
  * @see HandleSocketOpen
  * @see HandleSocketMessage
  */

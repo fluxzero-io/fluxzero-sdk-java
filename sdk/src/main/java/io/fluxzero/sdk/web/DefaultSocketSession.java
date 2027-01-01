@@ -192,6 +192,8 @@ public class DefaultSocketSession implements SocketSession {
 
                             @NotNull
                             private Object getSocketResponse() {
+                                // Unlike the message type, the context survives interceptors that replace the payload.
+                                m.putContext(SocketRequest.class, request);
                                 try {
                                     Object result = delegate.invoke();
                                     if (result instanceof CompletableFuture<?> future) {

@@ -222,6 +222,8 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
                 Fluxzero.getOptionally().ifPresent(fc -> fc.beforeShutdown(() -> abort(1001)));
                 trySchedulePing();
             }
+            // A failed request is answered with an error. The connection stays usable, as with a failed future.
+            boolean closeOnError = message.getContext(SocketRequest.class).isEmpty();
             try {
                 Optional<HandlerInvoker> invoker = targetHandler.getInvoker(message);
                 if (invoker.isEmpty() && targetHandler.isEmpty()) {
@@ -231,13 +233,16 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
                         log.error(
                                 "SocketEndpoint of type {} is missing a factory handler method or default constructor.",
                                 targetHandler.getTargetClass());
+                        closeOnError = true;
                         throw e;
                     }
                     invoker = targetHandler.instantiateTarget().getInvoker(message);
                 }
                 return invoker.map(HandlerInvoker::invoke).orElse(null);
             } catch (Throwable t) {
-                abort(1006);
+                if (closeOnError) {
+                    abort(1006);
+                }
                 throw t;
             }
         }
