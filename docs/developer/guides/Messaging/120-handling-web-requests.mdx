@@ -201,11 +201,10 @@ All of these annotations support implicit naming and type conversion.
 A parameter that is absent from the request is `null`. Declare a wrapper type such as `Integer` (or a nullable type in
 Kotlin) for an optional parameter: a primitive parameter is required. A missing primitive value, or a value that
 cannot be converted to the declared type, is answered with `400 Bad Request` and a message that names the parameter.
-Malformed JSON is answered with `400 Bad Request` as well.
+Malformed JSON and malformed form values are answered with `400 Bad Request` as well.
 
-Type arguments count too: a `Set<UserId>` contains `UserId` objects. Use such a collection to receive every value of
-a query parameter, header or form field that occurs more than once.
-An array receives only the first value.
+Type arguments count too: a `Set<UserId>` contains `UserId` objects. Use such a collection, or
+an array such as `UserId[]`, to receive every value of a query parameter, header or form field that occurs more than once.
 
 Named body parameters that are missing or JSON `null` may fall back to another configured parameter source.
 See <Jdoclink className="WebRequestContext" /> for source precedence and conversion.

@@ -132,6 +132,33 @@ class WebParameterTypeTest {
             receive(path, header, cookie, form);
         }
 
+        @HandlePost("/arrays/{id}")
+        void arrays(@PathParam("id") UserId[] path, @QueryParam("id") String[] texts,
+                    @QueryParam("number") int[] numbers, @QueryParam("id") List<UserId>[] lists,
+                    @HeaderParam("X-Id") UserId[] header,
+                    @FormParam("id") UserId[] form, @QueryParam("bytes") byte[] bytes,
+                    @QueryParam("bytes") char[] chars) {
+            receive(path, texts, numbers, lists, header, form, bytes, chars);
+        }
+
+        @HandlePost("/multipart/text")
+        void multipartText(@FormParam("id") UserId id, @FormParam("id") Set<UserId> ids,
+                           @FormParam("id") UserId[] idArray, @FormParam("id") Optional<UserId> optional,
+                           @FormParam("number") Integer number, @FormParam("number") List<Long> numbers,
+                           @FormParam("id") WebFormPart[] parts) {
+            receive(id, ids, idArray, optional, number, numbers, parts);
+        }
+
+        @HandlePost("/optionals")
+        void optionals(@FormParam("id") Optional<List<UserId>> list, @FormParam("id") Optional<UserId[]> array) {
+            receive(list, array.map(List::of));
+        }
+
+        @HandlePost("/form")
+        void form(@FormParam("id") UserId id) {
+            receive(id);
+        }
+
         @HandlePost("/multipart")
         void multipart(@FormParam("file") List<WebFormPart> parts, @FormParam("file") Set<String> texts,
                        @FormParam("file") List<byte[]> bytes, @FormParam("file") List<InputStream> streams,
@@ -239,7 +266,7 @@ class WebParameterTypeTest {
         var fixture = fixture(async).registerHandlers(generic);
         try (var app = fixture.getFluxzero()) {
             var received = receive(fixture, WebRequest.post("/query/untyped?id=ann&id=bob").build());
-            assertArrayEquals(new UserId[]{ann}, assertInstanceOf(UserId[].class, received.getFirst()));
+            assertArrayEquals(new UserId[]{ann, bob}, assertInstanceOf(UserId[].class, received.getFirst()));
             assertEquals(List.of("ann", "bob"), received.get(1));
 
             receive(fixture, WebRequest.post("/generic?id=ann").build());
@@ -275,6 +302,103 @@ class WebParameterTypeTest {
                             assertInstanceOf(InputStream.class, streams.get(i)).readAllBytes(), UTF_8));
                 }
                 assertEquals(Optional.of(parts.getFirst()), received.get(4));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void arraysReceiveEveryValue(boolean async) {
+        var fixture = fixture(async);
+        try (var app = fixture.getFluxzero()) {
+            for (boolean several : new boolean[]{false, true}) {
+                var received = receive(fixture, WebRequest
+                        .post("/arrays/ann?id=ann&number=1&bytes=YW5u" + (several ? "&id=bob&number=2&bytes=Ym9i" : ""))
+                        .header("X-Id", "ann").header("X-Id", several ? "bob" : "ann")
+                        .contentType("application/x-www-form-urlencoded").body("id=ann" + (several ? "&id=bob" : ""))
+                        .build());
+                UserId[] ids = several ? new UserId[]{ann, bob} : new UserId[]{ann};
+                assertArrayEquals(new UserId[]{ann}, (UserId[]) received.get(0));
+                assertArrayEquals(several ? new String[]{"ann", "bob"} : new String[]{"ann"},
+                                  (String[]) received.get(1));
+                assertArrayEquals(several ? new int[]{1, 2} : new int[]{1}, (int[]) received.get(2));
+                assertArrayEquals(Arrays.stream(ids).map(List::of).toArray(), (Object[]) received.get(3));
+                assertArrayEquals(new UserId[]{ann, several ? bob : ann}, (UserId[]) received.get(4));
+                assertArrayEquals(ids, (UserId[]) received.get(5));
+                // Bytes and characters are one value.
+                assertArrayEquals("ann".getBytes(UTF_8), (byte[]) received.get(6));
+                assertArrayEquals("YW5u".toCharArray(), (char[]) received.get(7));
+            }
+            receive(fixture, WebRequest.post("/query/untyped").build()).forEach(value -> assertNull(value));
+            fixture.whenWebRequest(WebRequest.post("/arrays/ann?number=1&number=two").build())
+                    .expectError(ValidationException.class)
+                    .expectWebResponse(r -> r.getStatus() == 400
+                                            && "The query parameter 'number' is invalid.".equals(r.getPayload()));
+        }
+    }
+
+    private static WebRequest multipart(String path, String... fields) {
+        var body = new StringBuilder();
+        for (String field : fields) {
+            String[] parts = field.split("=");
+            body.append("--x\r\nContent-Disposition: form-data; name=\"").append(parts[0])
+                    .append("\"\r\n\r\n").append(parts[1]).append("\r\n");
+        }
+        return WebRequest.post(path).contentType("multipart/form-data; boundary=x").body(body + "--x--\r\n").build();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void multipartTextIsReadLikeAUrlEncodedForm(boolean async) {
+        var fixture = fixture(async);
+        try (var app = fixture.getFluxzero()) {
+            var received = receive(fixture, multipart("/multipart/text", "id=ann", "number=1", "id=bob", "number=2"));
+            assertEquals(List.of(ann, Set.of(ann, bob)), received.subList(0, 2));
+            assertArrayEquals(new UserId[]{ann, bob}, (UserId[]) received.get(2));
+            assertEquals(List.of(Optional.of(ann), 1, List.of(1L, 2L)), received.subList(3, 6));
+            assertEquals(List.of("ann", "bob"), Arrays.stream((WebFormPart[]) received.get(6))
+                    .map(WebFormPart::asString).toList());
+
+            for (WebRequest request : List.of(
+                    multipart("/optionals", "id=ann", "id=bob"),
+                    WebRequest.post("/optionals").contentType("application/x-www-form-urlencoded")
+                            .body("id=ann&id=bob").build())) {
+                assertEquals(List.of(Optional.of(List.of(ann, bob)), Optional.of(List.of(ann, bob))),
+                             receive(fixture, request));
+            }
+            for (WebRequest request : List.of(
+                    multipart("/body/object", "name=math", "present=ann", "present=bob"),
+                    WebRequest.post("/body/object").contentType("application/x-www-form-urlencoded")
+                            .body("name=math&present=ann&present=bob").build())) {
+                assertEquals(List.of(new Attendance("math", Set.of(ann, bob))), receive(fixture, request));
+            }
+
+            fixture.whenWebRequest(multipart("/multipart/text", "number=one")).expectError(ValidationException.class)
+                    .expectWebResponse(r -> r.getStatus() == 400
+                                            && "The form parameter 'number' is invalid.".equals(r.getPayload()));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void malformedFormsAreRefusedLikeMalformedJson(boolean async) {
+        var fixture = fixture(async);
+        try (var app = fixture.getFluxzero()) {
+            for (String path : List.of("/form", "/body/object")) {
+                for (var form : Map.of("--x\r\nContent-Disposition: form-data; name=\"id\"",
+                                       "multipart/form-data; boundary=x",
+                                       "--x\r\nContent-Disposition: form-data; name=\"id\"\r\n\r\nann",
+                                       "multipart/form-data; boundary=\"x\"",
+                                       "id=%zz", "application/x-www-form-urlencoded").entrySet()) {
+                    endpoint.received.clear();
+                    fixture.whenWebRequest(WebRequest.post(path).contentType(form.getValue())
+                                                   .body(form.getKey()).build())
+                            .expectError(DeserializationException.class)
+                            .expectWebResponse(r -> r.getStatus() == 400
+                                                    && "The request could not be read. Please check its format."
+                                                            .equals(r.getPayload())).andThen();
+                    assertEquals(List.of(), endpoint.received);
+                }
             }
         }
     }

@@ -26,7 +26,7 @@ import java.lang.annotation.Target;
  * directly on the injected parameter.
  * </p>
  * <p>
- * Use a collection such as {@code Set<UserId>} to receive every value of a repeated parameter, converted to the
+ * Use a collection or array such as {@code Set<UserId>} to receive every value of a repeated parameter, converted to the
  * declared element type.
  * </p>
  *

@@ -54,9 +54,8 @@ import static io.fluxzero.common.ObjectUtils.isBlank;
  * </ul>
  *
  * <p>The value is converted to the declared type of the parameter, including its type arguments: a {@code Set<UserId>}
- * contains {@code UserId} objects. Such a collection receives every value of a repeated query parameter, header or
- * form field; an array receives only the first. A blank text in a collection may become {@code null}. Elements of a
- * multipart field can be {@link WebFormPart}, {@code String}, {@code byte[]} or {@code InputStream}.
+ * contains {@code UserId} objects. Such a collection, or an array such as {@code UserId[]}, receives every value of a
+ * repeated query parameter, header or form field. A blank text in a collection may become {@code null}.
  *
  * <p>If the parameter cannot be found in the request, {@code null} is returned. A primitive parameter cannot receive
  * {@code null}: its absence, and a value that cannot be read as the declared type, is rejected with a
