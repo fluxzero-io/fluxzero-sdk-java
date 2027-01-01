@@ -27,8 +27,15 @@ import java.lang.annotation.Target;
  * </p>
  * <p>
  * Multipart parts can be injected as {@link WebFormPart} to access headers, filename, content type, and bytes. Text
- * fields can be injected as {@code String}; file contents can be injected as {@code byte[]} or
- * {@code java.io.InputStream}.
+ * fields can be injected as {@code String} or any type that can be read from text, such as {@code Integer} or a custom
+ * ID, as in a URL-encoded form; file contents can be injected as {@code byte[]} or
+ * {@code java.io.InputStream}. Use a collection or array such as {@code List<WebFormPart>} or {@code UserId[]} to
+ * receive every value of a repeated field.
+ * </p>
+ * <p>
+ * A form with a malformed part or encoded value is refused with a
+ * {@link io.fluxzero.sdk.common.serialization.DeserializationException}, which the default response mapper answers with
+ * 400 Bad Request. A multipart body without its boundary is read as an empty form.
  * </p>
  *
  * The handler's {@link HandleWeb#maxBodyBytes()} can limit the entire encoded form body before binding,

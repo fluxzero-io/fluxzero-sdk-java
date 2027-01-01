@@ -26,7 +26,7 @@ import lombok.SneakyThrows;
  * <p>
  * The module sets up a custom deserializer for {@link String} values. This deserializer: 1. Converts blank strings
  * (strings containing only whitespace) to {@code null}. 2. Trims non-blank strings to remove leading and trailing
- * whitespace.
+ * whitespace. A JSON object or array is refused, because it has no text value.
  * <p>
  * This module is enabled by default in {@link JsonUtils} and hence in {@code JacksonSerializer}.
  */
@@ -47,6 +47,10 @@ public class StripStringsModule extends SimpleModule {
         @SneakyThrows
         public String deserialize(JsonParser parser, DeserializationContext context) {
             String result = parser.getValueAsString();
+            if (result == null) {
+                // An object or array has no text value. Refuse it like Jackson does for an ordinary string.
+                return (String) context.handleUnexpectedToken(String.class, parser);
+            }
             return result.isBlank() ? null : result.trim();
         }
     }

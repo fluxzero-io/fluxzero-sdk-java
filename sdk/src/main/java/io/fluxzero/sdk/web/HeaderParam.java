@@ -24,6 +24,10 @@ import java.lang.annotation.Target;
  * <p>
  * Standard validation annotations may be declared directly on the injected parameter.
  * </p>
+ * <p>
+ * Use a collection or array such as {@code Set<UserId>} to receive every value of a repeated header, converted to the declared
+ * element type.
+ * </p>
  *
  * <h2>Example:</h2>
  * <pre>{@code
