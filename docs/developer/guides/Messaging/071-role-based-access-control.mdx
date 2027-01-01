@@ -511,6 +511,12 @@ fails with that error. Only a message without a sender entry can inherit the act
 When storing user IDs, avoid `$system` and the literal string `null`. They represent the system user and
 an anonymous sender, respectively.
 
+`getSystemUser()` may return a new system user on every call if its class implements `equals`, as a record or data class
+does. A sender that equals it and has the same ID is then stored as the system user, so reserve that ID. Override
+`isSystemUser` if the system user depends on the context, such as a tenant, or differs between applications that handle
+each other's messages: a stored system user resolves to that of the application and context in which the message is
+handled.
+
 ### Injecting only the sender's ID
 
 A handler, `@Apply`, `@AssertLegal` or `@InterceptApply` method that only needs to know who sent the message can
