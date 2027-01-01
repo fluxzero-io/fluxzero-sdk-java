@@ -14,11 +14,22 @@
 
 package io.fluxzero.sdk.web;
 
+import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.fluxzero.common.serialization.JsonUtils;
 import lombok.Value;
 
 import java.io.InputStream;
+import java.lang.reflect.Array;
+import java.lang.reflect.GenericArrayType;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+import java.lang.reflect.TypeVariable;
+import java.lang.reflect.WildcardType;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
 
 /**
  * Wrapper around a resolved parameter value in a web request.
@@ -56,40 +67,121 @@ public class ParameterValue {
     /**
      * Converts the underlying value to the specified target type.
      * <p>
-     * If conversion fails or the value is not present, {@code null} is returned.
+     * If the value is not present, {@code null} is returned. An array receives every value that the request supplies
+     * under the name, except a {@code byte[]} or {@code char[]}, which holds a single value. A value that cannot be
+     * read as the given type is refused with an exception.
      *
      * @param type the desired target type
      * @param <V>  the generic type to cast to
      * @return the converted value or {@code null} if unavailable
      */
+    @SuppressWarnings("unchecked")
     public <V> V as(Class<V> type) {
-        Object rawValue = value;
-        if (rawValue == null) {
-            return null;
+        if (value == null || type.isInstance(value)) {
+            return (V) value;
         }
-        if (rawValue instanceof java.util.List<?> values && !type.isInstance(rawValue)) {
-            rawValue = values.isEmpty() ? null : values.getFirst();
-            if (rawValue == null) {
-                return null;
-            }
+        if (value instanceof List<?> values) {
+            return holdsSeveralValues(type) ? (V) toArray(values, type.getComponentType())
+                    : values.isEmpty() ? null : new ParameterValue(values.getFirst()).as(type);
         }
-        if (type.isInstance(rawValue)) {
-            return type.cast(rawValue);
-        }
-        if (rawValue instanceof WebFormPart part) {
-            if (type == String.class) {
-                return type.cast(part.asString());
-            }
-            if (type == byte[].class) {
-                return type.cast(part.getContent());
-            }
-            if (type == InputStream.class) {
-                return type.cast(part.getInputStream());
-            }
-        }
-        if (rawValue instanceof JsonNode node) {
+        if (value instanceof JsonNode node) {
             return JsonUtils.convertValue(node, type);
         }
-        return JsonUtils.convertValue(JsonUtils.valueToTree(rawValue), type);
+        if (value instanceof WebFormPart part) {
+            if (type == String.class) {
+                return (V) part.asString();
+            }
+            if (type == byte[].class) {
+                return (V) part.getContent();
+            }
+            if (type == InputStream.class) {
+                return (V) part.getInputStream();
+            }
+            if (holdsSeveralValues(type)) {
+                return (V) toArray(List.of(part), type.getComponentType());
+            }
+        }
+        return JsonUtils.convertValue(toTree(value), type);
+    }
+
+    /**
+     * Converts the underlying value to the declared type of a handler parameter, including its type arguments. A
+     * collection or array receives every value that the request supplies under the name. A type variable of a generic
+     * handler class is unknown here, so a type that contains one is converted as its class.
+     *
+     * @param declaredType the type as declared, such as {@code Set<UserId>}
+     * @param rawType      the class of that type
+     * @return the converted value or {@code null} if unavailable
+     */
+    Object as(Type declaredType, Class<?> rawType) {
+        if (value == null || declaredType instanceof Class<?> || hasTypeVariable(declaredType)
+            || declaredType instanceof JavaType known && !known.hasGenericTypes()) {
+            return as(rawType);
+        }
+        if (value instanceof JsonNode node) {
+            return JsonUtils.convertValue(node, declaredType);
+        }
+        JavaType type = JsonUtils.typeFactory().constructType(declaredType);
+        JavaType elementType = type.isContainerType() && type.getContentType() != null
+                ? type.getContentType() : type.containedTypeOrUnknown(0);
+        if (value instanceof List<?> && rawType.isInstance(value) && containsOnly((List<?>) value, elementType)) {
+            return value;
+        }
+        List<?> values = value instanceof List<?> list ? list : List.of(value);
+        if (rawType.isArray()) {
+            return toArray(values, elementType);
+        }
+        boolean acceptsAll = Iterable.class.isAssignableFrom(rawType);
+        boolean hasParts = values.stream().anyMatch(WebFormPart.class::isInstance);
+        Class<?> elementClass = elementType.getRawClass();
+        if (rawType == Optional.class
+            && (hasParts || holdsSeveralValues(elementClass) || Iterable.class.isAssignableFrom(elementClass))) {
+            return Optional.ofNullable(as(elementType, elementClass));
+        }
+        if (acceptsAll && hasParts) {
+            // A form part does not survive a conversion through JSON, so convert each like a single parameter.
+            Collection<Object> result = JsonUtils.convertValue(List.of(), declaredType);
+            values.forEach(part -> result.add(new ParameterValue(part).as(elementType, elementClass)));
+            return result;
+        }
+        Object source = acceptsAll ? value : values.isEmpty() ? null : values.getFirst();
+        return JsonUtils.convertValue(toTree(source), declaredType);
+    }
+
+    private static boolean holdsSeveralValues(Class<?> type) {
+        return type.isArray() && type != byte[].class && type != char[].class;
+    }
+
+    private static Object toArray(List<?> values, Type elementType) {
+        Class<?> elementClass = elementType instanceof JavaType type ? type.getRawClass() : (Class<?>) elementType;
+        Object result = Array.newInstance(elementClass, values.size());
+        for (int i = 0; i < values.size(); i++) {
+            Array.set(result, i, new ParameterValue(values.get(i)).as(elementType, elementClass));
+        }
+        return result;
+    }
+
+    /** A text field of a multipart form is read like the same field of a URL-encoded form. */
+    private static JsonNode toTree(Object value) {
+        return JsonUtils.valueToTree(textOrValue(value));
+    }
+
+    static Object textOrValue(Object value) {
+        return value instanceof WebFormPart part && !part.isFile() ? part.asString() : value;
+    }
+
+    private static boolean hasTypeVariable(Type type) {
+        return switch (type) {
+            case TypeVariable<?> ignored -> true;
+            case ParameterizedType t ->
+                    Arrays.stream(t.getActualTypeArguments()).anyMatch(ParameterValue::hasTypeVariable);
+            case GenericArrayType t -> hasTypeVariable(t.getGenericComponentType());
+            case WildcardType t -> Arrays.stream(t.getUpperBounds()).anyMatch(ParameterValue::hasTypeVariable);
+            default -> false;
+        };
+    }
+
+    private static boolean containsOnly(List<?> values, JavaType elementType) {
+        return !elementType.hasGenericTypes() && values.stream().allMatch(elementType.getRawClass()::isInstance);
     }
 }

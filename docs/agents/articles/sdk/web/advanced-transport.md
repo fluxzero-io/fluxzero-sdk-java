@@ -38,8 +38,8 @@ requested assets, use fingerprinted URLs and appropriate cache lifetimes to redu
 
 ## Form and multipart parameters
 
-Use `@FormParam` on handler parameters for URL-encoded and multipart parts. Bind text as `String`, file bytes as
-`byte[]`/`InputStream`, or use `WebFormPart` when filename, content type, or part headers matter:
+Use `@FormParam` on handler parameters for URL-encoded and multipart parts. Bind text as `String`
+or a type that reads from text, such as `Integer` or a custom ID, file bytes as `byte[]`/`InputStream`, or use `WebFormPart` when filename, content type, or part headers matter:
 
 ```java
 @HandlePost("/api/uploads")

@@ -23,6 +23,7 @@ import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.common.serialization.JsonUtils;
 import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage;
+import io.fluxzero.sdk.common.serialization.DeserializationException;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import lombok.Getter;
 
@@ -196,6 +197,8 @@ public class DefaultWebRequestContext implements WebRequestContext {
 
     /**
      * Returns parsed form parameter values grouped by name, parsing the body on demand.
+     *
+     * @throws DeserializationException if a part or an encoded value is malformed
      */
     public Map<String, List<String>> getFormParameters() {
         return formParameters();
@@ -203,6 +206,8 @@ public class DefaultWebRequestContext implements WebRequestContext {
 
     /**
      * Returns parsed multipart form parts grouped by name, parsing the body on demand.
+     *
+     * @throws DeserializationException if a part or an encoded value is malformed
      */
     public Map<String, List<WebFormPart>> getFormParts() {
         return formParts();
@@ -210,12 +215,15 @@ public class DefaultWebRequestContext implements WebRequestContext {
 
     Map<String, Object> formObject() {
         Map<String, Object> result = new LinkedHashMap<>();
-        formParameterValues().forEach((key, value) -> result.put(key, firstOrListObject(value)));
+        formParameterValues().forEach((key, values) -> result.put(
+                key, firstOrListObject(values.stream().map(ParameterValue::textOrValue).toList())));
         return result;
     }
 
     /**
-     * Returns the JSON representation of the request body, parsing it on demand.
+     * Returns the JSON representation of the request body, parsing it on demand, or {@code null} if the body is empty.
+     *
+     * @throws DeserializationException if the body contains malformed JSON
      */
     public JsonNode getJsonBody() {
         return jsonBody();
@@ -282,7 +290,13 @@ public class DefaultWebRequestContext implements WebRequestContext {
 
     private Map<String, List<Object>> formParameterValues() {
         if (!formParametersParsed) {
-            ParsedForm parsedForm = parseForm(bodySupplier.get());
+            byte[] body = bodySupplier.get();
+            ParsedForm parsedForm;
+            try {
+                parsedForm = parseForm(body);
+            } catch (IllegalArgumentException e) {
+                throw new DeserializationException("Could not deserialize web request body", e);
+            }
             formParameterValues = parsedForm.parameterValues();
             formParameters = parsedForm.parameters();
             formParts = parsedForm.parts();
@@ -305,8 +319,8 @@ public class DefaultWebRequestContext implements WebRequestContext {
         }
         try {
             return JsonUtils.readTree(body);
-        } catch (RuntimeException ignored) {
-            return null;
+        } catch (Exception e) {
+            throw new DeserializationException("Could not deserialize web request body", e);
         }
     }
 

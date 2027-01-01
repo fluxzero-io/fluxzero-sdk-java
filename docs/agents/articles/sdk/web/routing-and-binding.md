@@ -73,6 +73,8 @@ The same rule applies in Java and Kotlin. `ReflectionUtils.hasProperty` distingu
 
 An absent parameter is `null`. A primitive parameter (`int`, `boolean`, Kotlin `Int`) is required: when it is missing, or when any parameter value cannot be converted to its declared type, the resolver throws a `ValidationException` such as `The query parameter 'offset' is required.` or `... is invalid.`, which the default mapper answers with 400. Use a wrapper or nullable type for optional parameters.
 
+Type arguments are honored: `@BodyParam("present") Set<UserId>` contains `UserId` objects. A collection with an element type, or an array such as `UserId[]`, receives every value of a repeated query parameter, header, or form field. A blank text in a collection may become `null`. Malformed JSON for a `@BodyParam` and a malformed part or encoded value in a form give a `DeserializationException`, answered with 400 as for a request DTO. A multipart body without its boundary is read as an empty form. A type variable of a generic handler base class, as in `List<T>`, is not resolved: declare the concrete type.
+
 Name injected parameters explicitly when the route or public contract depends on a different name. Java annotation processing records method parameter metadata, but an explicit `@PathParam("articleId")` or `@QueryParam("offset")` keeps the binding and OpenAPI intent visible.
 
 The same method-parameter boundary applies in Kotlin:

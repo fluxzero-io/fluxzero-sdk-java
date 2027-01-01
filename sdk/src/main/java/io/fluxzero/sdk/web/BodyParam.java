@@ -25,6 +25,12 @@ import java.lang.annotation.Target;
  * If no explicit field name is provided, the method parameter name is used.
  * Nested JSON properties may be addressed using dot or slash notation.
  * </p>
+ * <p>
+ * The field is converted to the declared type, including its type arguments: a {@code Set<UserId>} contains
+ * {@code UserId} objects. A missing field, JSON {@code null} or blank body gives {@code null}. Malformed JSON is
+ * refused with a {@link io.fluxzero.sdk.common.serialization.DeserializationException}, which the default response
+ * mapper answers with 400 Bad Request.
+ * </p>
  *
  * <h2>Example:</h2>
  * <pre>{@code
