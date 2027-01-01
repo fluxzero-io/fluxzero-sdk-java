@@ -57,6 +57,7 @@ import java.lang.reflect.Type;
 import java.lang.reflect.WildcardType;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -248,6 +249,10 @@ public class StatefulHandler implements Handler<DeserializingMessage> {
                 invokers.add(new StatefulEntryInvoker(initialInvokers.getFirst(), parentInvoker, state, message,
                                                       memberCandidates));
             }
+        }
+        if (message.getMessageType().isRequest()) {
+            // The first one answers, so let passive ones go last.
+            invokers.sort(Comparator.comparing(HandlerInvoker::isPassive));
         }
         return HandlerInvoker.join(invokers);
     }

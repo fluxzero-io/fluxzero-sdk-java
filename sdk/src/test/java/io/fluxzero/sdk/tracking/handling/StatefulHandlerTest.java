@@ -657,6 +657,19 @@ public class StatefulHandlerTest {
                     .expectOnlyCommands("noted");
         }
 
+        @ParameterizedTest
+        @ValueSource(booleans = {false, true})
+        void passiveMemberLeavesTheAnswerToAnotherHandler(boolean async) {
+            var fixture = async ? TestFixture.createAsync(Shipment.class) : TestFixture.create(Shipment.class);
+            fixture.givenStateful(new Shipment("s1", Instant.parse("2024-01-01T00:00:00Z"), "o1", List.of()))
+                    .givenStateful(new Shipment("s2", Instant.parse("2025-01-01T00:00:00Z"), "o2",
+                                                List.of(new ShipmentLine("line", "o1"))))
+                    // The newest handler normally goes first, but its line is passive.
+                    .whenCommand(new ShipOrder("o1"))
+                    .expectOnlyEvents("s1", "line")
+                    .expectResult("shipped s1");
+        }
+
         @Test
         void customRepositoriesKeepTheirOwnSearchForSharedAssociations() {
             HandlerRepository custom = mock(HandlerRepository.class, CALLS_REAL_METHODS);
@@ -715,6 +728,26 @@ public class StatefulHandlerTest {
             @Association("carrier")
             void on(CarrierAssigned event) {
                 Fluxzero.sendAndForgetCommand("assigned " + id);
+            }
+        }
+
+        record ShipOrder(String orderId) {
+        }
+
+        @Stateful(timestampPath = "changedAt")
+        record Shipment(@EntityId String id, Instant changedAt, @Association String orderId,
+                        @Member List<ShipmentLine> lines) {
+            @HandleCommand
+            String on(ShipOrder command) {
+                Fluxzero.publishEvent(id);
+                return "shipped " + id;
+            }
+        }
+
+        record ShipmentLine(@EntityId String lineId, @Association String orderId) {
+            @HandleCommand(passive = true)
+            void on(ShipOrder command) {
+                Fluxzero.publishEvent(lineId);
             }
         }
 
