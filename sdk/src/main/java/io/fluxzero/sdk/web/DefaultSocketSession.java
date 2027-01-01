@@ -30,9 +30,10 @@ import io.fluxzero.sdk.publishing.ResultGateway;
 import io.fluxzero.sdk.tracking.handling.Request;
 import io.fluxzero.sdk.tracking.handling.authentication.RefreshableUser;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
-import lombok.AllArgsConstructor;
 import lombok.AccessLevel;
 import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.Value;
 import lombok.experimental.Accessors;
 import lombok.extern.slf4j.Slf4j;
@@ -43,7 +44,6 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
@@ -52,6 +52,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 
+import static io.fluxzero.sdk.web.HttpRequestMethod.WS_OPEN;
 import static java.util.Optional.ofNullable;
 
 /**
@@ -74,7 +75,7 @@ import static java.util.Optional.ofNullable;
  * Sessions are identified by a unique session ID and can include custom headers. Delivery guarantees are honored
  * according to the underlying {@link ResultGateway} implementation.
  */
-@AllArgsConstructor
+@RequiredArgsConstructor
 @Slf4j
 public class DefaultSocketSession implements SocketSession {
     @Getter
@@ -99,26 +100,23 @@ public class DefaultSocketSession implements SocketSession {
 
     private final Map<Long, PendingRequest<?>> pendingRequests = new ConcurrentHashMap<>();
 
-    /** The {@link SocketEndpoint} classes that keep an instance for this session. */
-    private final Set<Class<?>> endpoints = ConcurrentHashMap.newKeySet();
+    /** The index of the message for which this session was created, or null if that message was not tracked. */
+    @Setter(AccessLevel.PACKAGE)
+    private volatile Long openIndex;
 
     /** The index of the message that closed this session, or -1 if it is open or was closed without a tracked message. */
     private final AtomicLong closeIndex = new AtomicLong(-1);
 
-    /** Registers an endpoint class that keeps an instance for this session until it is released. */
-    void attach(Class<?> endpoint) {
-        endpoints.add(endpoint);
-    }
+    private final AtomicBoolean expired = new AtomicBoolean();
 
-    /** Releases the session for the given class. Returns true if no endpoint class uses the session any longer. */
-    boolean release(Class<?> handlerType) {
-        endpoints.remove(handlerType);
-        return endpoints.isEmpty();
-    }
+    /** Whether this session was only created to close its connection, or to handle the close. */
+    @Getter(AccessLevel.PACKAGE)
+    @Setter(AccessLevel.PACKAGE)
+    private volatile boolean temporary;
 
-    /** Returns whether the given class uses this session, or no endpoint class does. */
-    boolean isManagedBy(Class<?> handlerType) {
-        return endpoints.isEmpty() || endpoints.contains(handlerType);
+    /** Returns true the first time, so the removal of this session is only scheduled once. */
+    boolean expire() {
+        return expired.compareAndSet(false, true);
     }
 
     /**
@@ -371,8 +369,14 @@ public class DefaultSocketSession implements SocketSession {
      * message that opened this session after another consumer handled its close, or while the application closes it.
      */
     boolean isClosedBefore(DeserializingMessage message) {
-        return !isOpen() && (message.getIndex() == null
-                             || closeIndex.get() >= 0 && message.getIndex() > closeIndex.get());
+        if (isOpen()) {
+            return false;
+        }
+        Long index = message.getIndex();
+        return index == null || closeIndex.get() >= 0 && index > closeIndex.get()
+               // a connection is only opened once
+               || openIndex != null && index > openIndex
+                  && WS_OPEN.equals(WebRequest.getMethod(message.getMetadata()));
     }
 
     /**

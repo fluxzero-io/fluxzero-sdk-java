@@ -211,6 +211,8 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
         private final AtomicBoolean closed = new AtomicBoolean();
 
         private volatile SocketSession session;
+        /** Whether the connection was already closed when this endpoint got its first message. */
+        private volatile boolean closedBefore;
         private volatile Registration pingDeadline;
 
         @Getter(lazy = true)
@@ -227,9 +229,7 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
         protected Object onOpenOrMessage(SocketSession session, DeserializingMessage message) {
             if (this.session == null) {
                 this.session = session;
-                if (session instanceof DefaultSocketSession s) {
-                    s.attach(targetHandler.getTargetClass());
-                }
+                closedBefore = !session.isOpen();
                 closed.set(false);
                 targetHandler.onDelete(() -> abort(1000));
                 Fluxzero.getOptionally().ifPresent(fc -> fc.beforeShutdown(() -> abort(1001)));
@@ -285,6 +285,10 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
                     log.warn("Failed to get a ping response in time for session {}. Closing connection.",
                              session.sessionId());
                     abort(1002);
+                    if (closedBefore) {
+                        // The close may already have been handled before this endpoint existed.
+                        release();
+                    }
                 });
                 try {
                     session.sendPing(getClass().getSimpleName());
@@ -300,9 +304,13 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
             try {
                 targetHandler.getInvoker(message).ifPresent(HandlerInvoker::invoke);
             } finally {
-                if (closed.compareAndSet(false, true)) {
-                    closeCallback.cancel();
-                }
+                release();
+            }
+        }
+
+        private void release() {
+            if (closed.compareAndSet(false, true)) {
+                closeCallback.cancel();
             }
         }
 

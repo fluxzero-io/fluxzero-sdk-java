@@ -37,6 +37,7 @@ import java.lang.annotation.Annotation;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Parameter;
 import java.net.URI;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -104,6 +105,12 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
     private final Serializer serializer;
     private final TaskScheduler taskScheduler;
 
+    /**
+     * How long a closed session stays available to handlers that still have to handle the close, e.g. because their
+     * consumer runs behind.
+     */
+    private static final Duration closedSessionRetention = Duration.ofMinutes(1);
+
     private final Set<String> websocketPaths = new CopyOnWriteArraySet<>();
     private final Map<SessionKey, DefaultSocketSession> openSessions = new ConcurrentHashMap<>();
     private final Set<Handler<DeserializingMessage>> websocketHandlers = new CopyOnWriteArraySet<>();
@@ -137,11 +144,15 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
         SessionKey key = new SessionKey(namespace, requireSocketSessionId(m.getMetadata()));
         return openSessions.computeIfAbsent(key, ignored -> {
             String target = m instanceof DeserializingMessage dm ? dm.getSerializedObject().getSource() : null;
-            return new DefaultSocketSession(key.sessionId(), namespace, target,
-                                            WebRequest.getUrl(m.getMetadata()),
-                                            WebRequest.getHeaders(m.getMetadata()),
-                                            new RefreshableUser(User.getCurrent()),
-                                            webResponseGateway.forNamespace(namespace), taskScheduler, this::onAbort);
+            var session = new DefaultSocketSession(key.sessionId(), namespace, target,
+                                                   WebRequest.getUrl(m.getMetadata()),
+                                                   WebRequest.getHeaders(m.getMetadata()),
+                                                   new RefreshableUser(User.getCurrent()),
+                                                   webResponseGateway.forNamespace(namespace), taskScheduler,
+                                                   this::onAbort);
+            session.setOpenIndex(m instanceof DeserializingMessage dm ? dm.getIndex() : null);
+            session.setTemporary(WS_CLOSE.equals(WebRequest.getMethod(m.getMetadata())));
+            return session;
         });
     }
 
@@ -191,6 +202,7 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
                               handler.getTargetClass(), t);
                 }
             }
+            closeSession(message);
         });
     }
 
@@ -238,9 +250,8 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
             handler = useSessionUser(handler);
             handler = handleRequest(handler);
             handler = closeOnError(handler);
-            handler = cleanUpOnClose(handler);
             websocketHandlers.add(handler);
-            return handler;
+            return cleanUpOnClose(handler);
         };
     }
 
@@ -416,8 +427,9 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
 
     protected DeserializingMessage withSessionUser(DeserializingMessage message) {
         String method = WebRequest.getMethod(message.getMetadata());
-        if (message.getMessageType() == WEBREQUEST && WS_OPEN.equals(method)) {
-            // An endpoint that never handled the close, e.g. because it was unregistered, may have left a closed session.
+        if (message.getMessageType() == WEBREQUEST
+            && (WS_OPEN.equals(method) || WS_MESSAGE.equals(method) || WS_PONG.equals(method))) {
+            // A closed session stays available for a while. This message belongs to a new connection with the same ID.
             ofNullable(WebRequest.getSocketSessionId(message.getMetadata())).ifPresent(
                     sessionId -> openSessions.computeIfPresent(
                             new SessionKey(getConsumerNamespace(message), sessionId),
@@ -548,7 +560,12 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
                                     return delegate.invoke(resultCombiner);
                                 } catch (Throwable e) {
                                     try {
-                                        getOrCreateSocketSession(message).close();
+                                        boolean exists = openSessions.containsKey(sessionKey(message));
+                                        var session = getOrCreateSocketSession(message);
+                                        if (!exists) {
+                                            session.setTemporary(true);
+                                        }
+                                        session.close();
                                     } catch (Throwable t) {
                                         e.addSuppressed(t);
                                     }
@@ -581,50 +598,58 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
 
             @Override
             public Optional<HandlerInvoker> getInvoker(DeserializingMessage message) {
-                if (!matches(message)) {
-                    return delegate.getInvoker(message);
+                var invoker = delegate.getInvoker(message);
+                if (message.getMessageType() != WEBREQUEST
+                    || !WS_CLOSE.equals(WebRequest.getMethod(message.getMetadata()))) {
+                    return invoker;
                 }
-                SessionKey key = sessionKey(message);
-                HandlerInvoker remover = HandlerInvoker.run(() -> ofNullable(openSessions.get(key))
-                        .ifPresent(session -> {
-                            try {
-                                session.onClose(message);
-                            } finally {
-                                // Endpoints that still have to handle the close need the session and its user.
-                                if (session.release(getTargetClass())) {
-                                    openSessions.remove(key, session);
-                                }
-                            }
-                        }));
-                return delegate.getInvoker(message).map(i -> i.andFinally(remover))
-                        .or(() -> Optional.of(isForOtherEndpoint(message, key) ? asPassive(remover) : remover));
+                var result = invoker.orElseGet(HandlerInvoker::noOp);
+                if (message.getIndex() == null && (invoker.isEmpty() || !hasCloseMethod(delegate, message))) {
+                    result = result.andFinally(HandlerInvoker.run(() -> handOver(message)));
+                }
+                return Optional.of(result.andFinally(HandlerInvoker.run(() -> closeSession(message))));
             }
 
-            boolean isForOtherEndpoint(DeserializingMessage message, SessionKey key) {
-                // Without an index, the message is handled locally, where only one active handler is invoked.
-                return message.getIndex() == null && ofNullable(openSessions.get(key))
-                        .filter(session -> !session.isManagedBy(getTargetClass())).isPresent();
-            }
-
-            HandlerInvoker asPassive(HandlerInvoker invoker) {
-                return new HandlerInvoker.DelegatingHandlerInvoker(invoker) {
-                    @Override
-                    public boolean isPassive() {
-                        return true;
+            /*
+                Locally only the first active handler is invoked. If that handler has no method for the close, the first
+                one that does gets it. A message with an index is tracked, and reaches every handler.
+             */
+            void handOver(DeserializingMessage message) {
+                for (Handler<DeserializingMessage> handler : websocketHandlers) {
+                    var invoker = handler == delegate ? Optional.<HandlerInvoker>empty()
+                            : handler.getInvoker(message).filter(i -> !i.isPassive());
+                    if (invoker.isPresent()) {
+                        invoker.get().invoke();
+                        if (hasCloseMethod(handler, message)) {
+                            return;
+                        }
                     }
-
-                    @Override
-                    public Object invoke(BiFunction<Object, Object, Object> resultCombiner) {
-                        return delegate.invoke(resultCombiner);
-                    }
-                };
+                }
             }
 
-            boolean matches(DeserializingMessage message) {
-                return message.getMessageType() == WEBREQUEST
-                       && WS_CLOSE.equals(WebRequest.getMethod(message.getMetadata()));
+            // An endpoint without such a method still has to clean up its instance.
+            boolean hasCloseMethod(Handler<DeserializingMessage> handler, DeserializingMessage message) {
+                return ofNullable(socketRoutes.get(handler.getTargetClass()))
+                        .flatMap(routes -> route(routes, WS_CLOSE, message)).isPresent();
             }
         };
+    }
+
+    private void closeSession(DeserializingMessage message) {
+        SessionKey key = sessionKey(message);
+        ofNullable(openSessions.get(key)).ifPresent(session -> {
+            try {
+                session.onClose(message);
+            } finally {
+                if (session.isTemporary()) {
+                    // It does not know the user of the connection. Others need a session of their own.
+                    openSessions.remove(key, session);
+                } else if (session.expire()) {
+                    // Other handlers may still have to handle the close. They need this session and its user.
+                    taskScheduler.schedule(closedSessionRetention, () -> openSessions.remove(key, session));
+                }
+            }
+        });
     }
 
     protected record SocketPattern(Executable executable, WebPattern pattern) {

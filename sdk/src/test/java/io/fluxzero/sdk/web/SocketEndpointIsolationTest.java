@@ -32,6 +32,7 @@ import io.fluxzero.sdk.test.Then;
 import io.fluxzero.sdk.tracking.Consumer;
 import io.fluxzero.sdk.tracking.handling.Association;
 import io.fluxzero.sdk.tracking.handling.HandleNotification;
+import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import io.fluxzero.sdk.tracking.handling.HandleQuery;
 import io.fluxzero.sdk.tracking.handling.LocalHandler;
 import io.fluxzero.sdk.tracking.handling.Request;
@@ -261,6 +262,110 @@ class SocketEndpointIsolationTest {
         assertFalse(recorder.session("s1").isOpen());
     }
 
+    static Stream<Arguments> ordinaryRegistrations() {
+        return Arrays.stream(Mode.values()).flatMap(mode -> Stream.of(
+                Arguments.of(mode, List.of(Lobby.class, Auction.class)),
+                Arguments.of(mode, List.of(Auction.class, Lobby.class)),
+                Arguments.of(mode, List.of(Status.class, Lobby.class)),
+                Arguments.of(mode, List.of(LobbyOpenings.class, LobbyClosings.class)),
+                Arguments.of(mode, List.of(LobbyEndpoint.class, LobbyClosings.class)),
+                Arguments.of(mode, List.of(LobbyClosings.class, LobbyOpenings.class)),
+                Arguments.of(mode, List.of(new Hall("/hall"), Lobby.class)),
+                // locally only one handler is invoked per class
+                Arguments.of(mode, mode == Mode.SYNC ? List.of(new Hall("/lobby"))
+                        : List.of(new Hall("/hall"), new Hall("/lobby")))));
+    }
+
+    @ParameterizedTest
+    @MethodSource("ordinaryRegistrations")
+    void ordinaryCloseHandlerKeepsTheSessionAndUserOfItsConnection(Mode mode, List<?> handlers) {
+        TestFixture fixture = fixture(mode, handlers)
+                .givenWebRequest(frame(WS_OPEN, "/lobby", "s1"))
+                .givenWebRequest(frame(WS_OPEN, "/lobby", "s2"));
+        then(fixture.whenWebRequest(frame(WS_CLOSE, "/lobby", "s1", "1000")), "lobby s1 closed 1000 by user-lobby");
+        then(fixture.whenExecuting(fc -> recorder.session("s2").close(4000)), "lobby s2 closed 4000 by user-lobby");
+        // the proxy confirms the close
+        then(fixture.whenWebRequest(frame(WS_CLOSE, "/lobby", "s2", "4000")), "lobby s2 closed 4000 by user-lobby");
+        // the ID can be used again
+        fixture.givenWebRequest(frame(WS_OPEN, "/lobby", "s1"));
+        assertTrue(recorder.sessions.getLast().isOpen());
+        then(fixture.whenWebRequest(frame(WS_CLOSE, "/lobby", "s1", "1001")), "lobby s1 closed 1001 by user-lobby");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void closeHandlerIsInvokedIfNoHandlerUsedTheConnection(Mode mode) {
+        then(fixture(mode, List.of(Auction.class, Status.class, LobbyClosings.class))
+                     .whenWebRequest(frame(WS_CLOSE, "/lobby", "s1", "1000")),
+             "lobby s1 closed 1000 by system in another session");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void connectionCanBeOpenedAgainAfterTheApplicationClosedIt(Mode mode) {
+        TestFixture fixture = fixture(mode, List.of(Lobby.class)).givenWebRequest(frame(WS_OPEN, "/lobby", "s1"));
+        then(fixture.whenExecuting(fc -> recorder.session("s1").close(4000)), "lobby s1 closed 4000 by user-lobby");
+        fixture.givenWebRequest(frame(WS_OPEN, "/lobby", "s1"));
+        assertTrue(recorder.sessions.getLast().isOpen());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void messageAfterTheCloseDoesNotKeepAnEndpointAlive(Mode mode) {
+        TestFixture fixture = fixture(mode, List.of(Ticker.class)).givenWebRequest(frame(WS_OPEN, "/ticker", "s1"));
+        fixture.given(fc -> recorder.session("s1").close(4000))
+                .givenWebRequest(frame(WS_MESSAGE, "/ticker", "s1", "hi"));
+        then(fixture.whenEvent(new Announced("news")), "ticker announced");
+        // without an answer to its ping
+        then(fixture.givenElapsedTime(Duration.ofMinutes(5)).whenEvent(new Announced("news")));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void failureWithoutASessionDoesNotHideTheUserOfTheClose(Mode mode) {
+        TestFixture fixture = fixture(mode, List.of(Presence.class))
+                .givenWebRequest(frame(WS_OPEN, "/presence", "s1"));
+        fixture.whenWebRequest(frame(WS_MESSAGE, "/presence", "s1", "fail"))
+                .expectError(IllegalCommandException.class)
+                .andThen()
+                // the proxy confirms the close
+                .whenWebRequest(frame(WS_CLOSE, "/presence", "s1", "1000"))
+                .expectNoErrors();
+        assertEquals("presence closed by system", recorder.calls.getLast());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void closedSessionIsReleasedAfterAWhile(Mode mode) {
+        then(fixture(mode, List.of(Lobby.class))
+                     .givenWebRequest(frame(WS_OPEN, "/lobby", "s1"))
+                     .givenWebRequest(frame(WS_CLOSE, "/lobby", "s1", "1000"))
+                     .givenElapsedTime(Duration.ofMinutes(2))
+                     .whenWebRequest(frame(WS_CLOSE, "/lobby", "s1", "1000")),
+             "lobby s1 closed 1000 by system in another session", "lobby s1 closed 1000 by user-lobby");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void passiveCloseHandlerDoesNotPreventTheClose(Mode mode) {
+        for (List<Class<?>> handlers : List.<List<Class<?>>>of(List.of(PassiveClosings.class, Status.class),
+                                                              List.of(Status.class, PassiveClosings.class))) {
+            TestFixture fixture = fixture(mode, handlers).givenWebRequest(frame(WS_OPEN, "/status", "s1"));
+            then(fixture.whenWebRequest(frame(WS_CLOSE, "/status", "s1", "1000")), "passive closing 1000");
+            assertFalse(recorder.session("s1").isOpen());
+            recorder.sessions.clear();
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void closeHandlerWithoutSessionParameterKeepsTheUserOfTheConnection(Mode mode) {
+        TestFixture fixture = fixture(mode, List.of(Auction.class, Visitors.class))
+                .givenWebRequest(frame(WS_OPEN, "/visitors", "s1"))
+                .givenWebRequest(frame(WS_MESSAGE, "/visitors", "s1", "hi"));
+        then(fixture.whenWebRequest(frame(WS_CLOSE, "/visitors", "s1", "1000")), "visitor user-visitors left");
+    }
+
     @ParameterizedTest
     @EnumSource
     void closeHandlerCanUseItsOwnInstance(Mode mode) {
@@ -367,11 +472,11 @@ class SocketEndpointIsolationTest {
         }, WEBRESPONSE);
     }
 
-    private TestFixture fixture(Mode mode, List<Class<?>> endpoints) {
+    private TestFixture fixture(Mode mode, List<?> endpoints) {
         return fixture(DefaultFluxzero.builder(), mode, endpoints);
     }
 
-    private TestFixture fixture(FluxzeroBuilder builder, Mode mode, List<Class<?>> endpoints) {
+    private TestFixture fixture(FluxzeroBuilder builder, Mode mode, List<?> endpoints) {
         builder = builder.registerUserProvider(new OpeningUserProvider());
         if (mode.defaultsVersion != null) {
             builder = builder.replacePropertySource(source -> new SimplePropertySource(
@@ -437,6 +542,11 @@ class SocketEndpointIsolationTest {
 
         void opened(SocketSession session) {
             sessions.add(session);
+        }
+
+        void closed(String path, String code, SocketSession current, User user) {
+            add(path + " " + current.sessionId() + " closed " + code + " by " + ((NamedUser) user).id()
+                + (sessions.contains(current) ? "" : " in another session"));
         }
 
         SocketSession session(String sessionId) {
@@ -636,6 +746,24 @@ class SocketEndpointIsolationTest {
     }
 
     @SocketEndpoint
+    @Path("/ticker")
+    static class Ticker {
+        @HandleSocketOpen
+        void open(SocketSession session, @Autowired Recorder recorder) {
+            recorder.opened(session);
+        }
+
+        @HandleSocketMessage
+        void message(String text) {
+        }
+
+        @HandleNotification
+        void announced(Announced event, @Autowired Recorder recorder) {
+            recorder.add("ticker announced");
+        }
+    }
+
+    @SocketEndpoint
     @Path("/busy")
     static class Busy {
         private SocketSession session;
@@ -722,6 +850,95 @@ class SocketEndpointIsolationTest {
         @HandleSocketClose
         void close(String code, @Autowired Recorder recorder) {
             recorder.add("closing " + code);
+        }
+    }
+
+    @Path("/lobby")
+    static class Lobby {
+        @HandleSocketOpen
+        void open(SocketSession session, @Autowired Recorder recorder) {
+            recorder.opened(session);
+        }
+
+        @HandleSocketClose
+        void close(String code, SocketSession current, User user, @Autowired Recorder recorder) {
+            recorder.closed("lobby", code, current, user);
+        }
+    }
+
+    /** Can be registered at several paths. */
+    record Hall(@Path String path) {
+        @HandleSocketOpen
+        void open(SocketSession session, @Autowired Recorder recorder) {
+            recorder.opened(session);
+        }
+
+        @HandleSocketClose
+        void close(String code, SocketSession current, User user, @Autowired Recorder recorder) {
+            recorder.closed("lobby", code, current, user);
+        }
+    }
+
+    /** Does not use a session. */
+    @Path("/presence")
+    static class Presence {
+        @HandleSocketOpen
+        void open() {
+        }
+
+        @HandleSocketMessage
+        void message(String text) {
+            throw new IllegalCommandException(text);
+        }
+
+        @HandleSocketClose
+        void close(User user, @Autowired Recorder recorder) {
+            recorder.add("presence closed by " + (user == null ? null : ((NamedUser) user).id()));
+        }
+    }
+
+    @SocketEndpoint
+    @Path("/lobby")
+    static class LobbyEndpoint extends LobbyOpenings {
+    }
+
+    @Path("/lobby")
+    static class LobbyOpenings {
+        @HandleSocketOpen
+        void open(SocketSession session, @Autowired Recorder recorder) {
+            recorder.opened(session);
+        }
+    }
+
+    @Path("/lobby")
+    static class LobbyClosings {
+        @HandleSocketClose
+        void close(String code, SocketSession current, User user, @Autowired Recorder recorder) {
+            recorder.closed("lobby", code, current, user);
+        }
+    }
+
+    @Path("/status")
+    static class PassiveClosings {
+        @HandleWeb(value = "", method = WS_CLOSE, passive = true)
+        void close(String code, @Autowired Recorder recorder) {
+            recorder.add("passive closing " + code);
+        }
+    }
+
+    @Path("/visitors")
+    static class Visitors {
+        @HandleSocketOpen
+        void open(SocketSession session) {
+        }
+
+        @HandleSocketMessage
+        void message(String text) {
+        }
+
+        @HandleSocketClose
+        void close(User user, @Autowired Recorder recorder) {
+            recorder.add("visitor " + ((NamedUser) user).id() + " left");
         }
     }
 
