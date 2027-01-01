@@ -435,7 +435,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Returns parsed form parameter values grouped by name, parsing the body on demand.\n"
+    "documentation" : " Returns parsed form parameter values grouped by name, parsing the body on demand.\n\n @throws DeserializationException if a part or an encoded value is malformed\n"
   }, {
     "name" : "getFormParts",
     "qualifiedName" : "io.fluxzero.sdk.web.DefaultWebRequestContext#getFormParts",
@@ -446,7 +446,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Returns parsed multipart form parts grouped by name, parsing the body on demand.\n"
+    "documentation" : " Returns parsed multipart form parts grouped by name, parsing the body on demand.\n\n @throws DeserializationException if a part or an encoded value is malformed\n"
   }, {
     "name" : "getJsonBody",
     "qualifiedName" : "io.fluxzero.sdk.web.DefaultWebRequestContext#getJsonBody",
@@ -457,7 +457,7 @@
     "parameters" : [ ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Returns the JSON representation of the request body, parsing it on demand.\n"
+    "documentation" : " Returns the JSON representation of the request body, parsing it on demand, or {@code null} if the body is empty.\n\n @throws DeserializationException if the body contains malformed JSON\n"
   }, {
     "name" : "getMetadata",
     "qualifiedName" : "io.fluxzero.sdk.web.DefaultWebRequestContext#getMetadata",

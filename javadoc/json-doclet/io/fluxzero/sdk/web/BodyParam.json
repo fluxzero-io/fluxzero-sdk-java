@@ -20,7 +20,7 @@
       "type" : "BODY"
     }
   } ],
-  "documentation" : " Injects a field from a JSON request body into a handler method parameter.\n <p>\n If no explicit field name is provided, the method parameter name is used.\n Nested JSON properties may be addressed using dot or slash notation.\n </p>\n\n <h2>Example:</h2>\n <pre>{@code\n @HandlePost(\"/bookings\")\n BookingId createBooking(@BodyParam HotelId hotelId,\n                         @BodyParam RoomId roomId,\n                         @BodyParam BookingDetails details) { ... }\n }</pre>\n",
+  "documentation" : " Injects a field from a JSON request body into a handler method parameter.\n <p>\n If no explicit field name is provided, the method parameter name is used.\n Nested JSON properties may be addressed using dot or slash notation.\n </p>\n <p>\n The field is converted to the declared type, including its type arguments: a {@code Set<UserId>} contains\n {@code UserId} objects. A missing field, JSON {@code null} or blank body gives {@code null}. Malformed JSON is\n refused with a {@link io.fluxzero.sdk.common.serialization.DeserializationException}, which the default response\n mapper answers with 400 Bad Request.\n </p>\n\n <h2>Example:</h2>\n <pre>{@code\n @HandlePost(\"/bookings\")\n BookingId createBooking(@BodyParam HotelId hotelId,\n                         @BodyParam RoomId roomId,\n                         @BodyParam BookingDetails details) { ... }\n }</pre>\n",
   "typeParameters" : [ ],
   "superClass" : null,
   "interfaces" : [ "java.lang.annotation.Annotation" ],

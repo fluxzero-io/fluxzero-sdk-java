@@ -37,7 +37,12 @@
     "qualifiedName" : "io.fluxzero.sdk.web.ParameterValue#as",
     "returnType" : "V",
     "modifiers" : [ "public" ],
-    "annotations" : [ ],
+    "annotations" : [ {
+      "annotationType" : "java.lang.SuppressWarnings",
+      "values" : {
+        "value" : "\"unchecked\""
+      }
+    } ],
     "typeParameters" : [ "V" ],
     "parameters" : [ {
       "name" : "type",
@@ -47,7 +52,65 @@
     } ],
     "thrownTypes" : [ ],
     "varArgs" : false,
-    "documentation" : " Converts the underlying value to the specified target type.\n <p>\n If conversion fails or the value is not present, {@code null} is returned.\n\n @param type the desired target type\n @param <V>  the generic type to cast to\n @return the converted value or {@code null} if unavailable\n"
+    "documentation" : " Converts the underlying value to the specified target type.\n <p>\n If the value is not present, {@code null} is returned. An array receives every value that the request supplies\n under the name, except a {@code byte[]} or {@code char[]}, which holds a single value. A value that cannot be\n read as the given type is refused with an exception.\n\n @param type the desired target type\n @param <V>  the generic type to cast to\n @return the converted value or {@code null} if unavailable\n"
+  }, {
+    "name" : "as",
+    "qualifiedName" : "io.fluxzero.sdk.web.ParameterValue#as",
+    "returnType" : "java.lang.Object",
+    "modifiers" : [ ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "declaredType",
+      "type" : "java.lang.reflect.Type",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "rawType",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : " Converts the underlying value to the declared type of a handler parameter, including its type arguments. A\n collection or array receives every value that the request supplies under the name. A type variable of a generic\n handler class is unknown here, so a type that contains one is converted as its class.\n\n @param declaredType the type as declared, such as {@code Set<UserId>}\n @param rawType      the class of that type\n @return the converted value or {@code null} if unavailable\n"
+  }, {
+    "name" : "containsOnly",
+    "qualifiedName" : "io.fluxzero.sdk.web.ParameterValue#containsOnly",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "values",
+      "type" : "java.util.List<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "elementType",
+      "type" : "com.fasterxml.jackson.databind.JavaType",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "hasTypeVariable",
+    "qualifiedName" : "io.fluxzero.sdk.web.ParameterValue#hasTypeVariable",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "type",
+      "type" : "java.lang.reflect.Type",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
   }, {
     "name" : "hasValue",
     "qualifiedName" : "io.fluxzero.sdk.web.ParameterValue#hasValue",
@@ -59,6 +122,75 @@
     "thrownTypes" : [ ],
     "varArgs" : false,
     "documentation" : " Returns whether a non-null parameter value is present.\n"
+  }, {
+    "name" : "holdsSeveralValues",
+    "qualifiedName" : "io.fluxzero.sdk.web.ParameterValue#holdsSeveralValues",
+    "returnType" : "boolean",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "type",
+      "type" : "java.lang.Class<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "textOrValue",
+    "qualifiedName" : "io.fluxzero.sdk.web.ParameterValue#textOrValue",
+    "returnType" : "java.lang.Object",
+    "modifiers" : [ "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "value",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "toArray",
+    "qualifiedName" : "io.fluxzero.sdk.web.ParameterValue#toArray",
+    "returnType" : "java.lang.Object",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "values",
+      "type" : "java.util.List<?>",
+      "varArgs" : false,
+      "annotations" : [ ]
+    }, {
+      "name" : "elementType",
+      "type" : "java.lang.reflect.Type",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : null
+  }, {
+    "name" : "toTree",
+    "qualifiedName" : "io.fluxzero.sdk.web.ParameterValue#toTree",
+    "returnType" : "com.fasterxml.jackson.databind.JsonNode",
+    "modifiers" : [ "private", "static" ],
+    "annotations" : [ ],
+    "typeParameters" : [ ],
+    "parameters" : [ {
+      "name" : "value",
+      "type" : "java.lang.Object",
+      "varArgs" : false,
+      "annotations" : [ ]
+    } ],
+    "thrownTypes" : [ ],
+    "varArgs" : false,
+    "documentation" : "A text field of a multipart form is read like the same field of a URL-encoded form. "
   } ],
   "enumConstants" : [ ],
   "recordComponents" : [ ],

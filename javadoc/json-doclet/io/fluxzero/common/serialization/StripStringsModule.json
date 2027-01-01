@@ -5,7 +5,7 @@
   "kind" : "class",
   "modifiers" : [ "public" ],
   "annotations" : [ ],
-  "documentation" : " A Jackson module that customizes the deserialization of strings.\n <p>\n The module sets up a custom deserializer for {@link String} values. This deserializer: 1. Converts blank strings\n (strings containing only whitespace) to {@code null}. 2. Trims non-blank strings to remove leading and trailing\n whitespace.\n <p>\n This module is enabled by default in {@link JsonUtils} and hence in {@code JacksonSerializer}.\n",
+  "documentation" : " A Jackson module that customizes the deserialization of strings.\n <p>\n The module sets up a custom deserializer for {@link String} values. This deserializer: 1. Converts blank strings\n (strings containing only whitespace) to {@code null}. 2. Trims non-blank strings to remove leading and trailing\n whitespace. A JSON object or array is refused, because it has no text value.\n <p>\n This module is enabled by default in {@link JsonUtils} and hence in {@code JacksonSerializer}.\n",
   "typeParameters" : [ ],
   "superClass" : "com.fasterxml.jackson.databind.module.SimpleModule",
   "interfaces" : [ ],
