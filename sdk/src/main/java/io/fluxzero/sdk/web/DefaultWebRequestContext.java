@@ -23,6 +23,7 @@ import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.common.serialization.JsonUtils;
 import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.common.serialization.ChunkedDeserializingMessage;
+import io.fluxzero.sdk.common.serialization.DeserializationException;
 import io.fluxzero.sdk.common.serialization.DeserializingMessage;
 import lombok.Getter;
 
@@ -215,7 +216,9 @@ public class DefaultWebRequestContext implements WebRequestContext {
     }
 
     /**
-     * Returns the JSON representation of the request body, parsing it on demand.
+     * Returns the JSON representation of the request body, parsing it on demand, or {@code null} if the body is empty.
+     *
+     * @throws DeserializationException if the body contains malformed JSON
      */
     public JsonNode getJsonBody() {
         return jsonBody();
@@ -305,8 +308,8 @@ public class DefaultWebRequestContext implements WebRequestContext {
         }
         try {
             return JsonUtils.readTree(body);
-        } catch (RuntimeException ignored) {
-            return null;
+        } catch (Exception e) {
+            throw new DeserializationException("Could not deserialize web request body", e);
         }
     }
 

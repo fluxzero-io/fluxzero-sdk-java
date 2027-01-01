@@ -53,6 +53,11 @@ import static io.fluxzero.common.ObjectUtils.isBlank;
  *   <li>If neither is available, the name is resolved from a generated {@link ParameterRegistry} class.</li>
  * </ul>
  *
+ * <p>The value is converted to the declared type of the parameter, including its type arguments: a {@code Set<UserId>}
+ * contains {@code UserId} objects. Such a collection receives every value of a repeated query parameter, header or
+ * form field; an array receives only the first. A blank text in a collection may become {@code null}. Elements of a
+ * multipart field can be {@link WebFormPart}, {@code String}, {@code byte[]} or {@code InputStream}.
+ *
  * <p>If the parameter cannot be found in the request, {@code null} is returned. A primitive parameter cannot receive
  * {@code null}: its absence, and a value that cannot be read as the declared type, is rejected with a
  * {@link ValidationException} that names the parameter, which the default response mapper answers with 400 Bad
@@ -91,7 +96,8 @@ public class WebParamParameterResolver implements ParameterResolver<HasMessage> 
             ParameterValue parameterValue = context.getParameter(name, f.getType());
             Object result;
             try {
-                result = parameterValue == null ? null : parameterValue.as(p.getType());
+                result = parameterValue == null ? null
+                        : parameterValue.as(p.getParameterizedType(), p.getType());
             } catch (RuntimeException e) {
                 // The caller sent a value that cannot be read as the declared type.
                 throw invalidParameter(f.getType(), name, "invalid");

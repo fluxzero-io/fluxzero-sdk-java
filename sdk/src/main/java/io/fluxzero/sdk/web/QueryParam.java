@@ -25,6 +25,10 @@ import java.lang.annotation.Target;
  * Standard validation annotations such as {@code @NotBlank}, {@code @Min}, or {@code @Pattern} may be declared
  * directly on the injected parameter.
  * </p>
+ * <p>
+ * Use a collection such as {@code Set<UserId>} to receive every value of a repeated parameter, converted to the
+ * declared element type.
+ * </p>
  *
  * <h2>Example:</h2>
  * <pre>{@code

@@ -14,11 +14,21 @@
 
 package io.fluxzero.sdk.web;
 
+import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.fluxzero.common.serialization.JsonUtils;
 import lombok.Value;
 
 import java.io.InputStream;
+import java.lang.reflect.GenericArrayType;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+import java.lang.reflect.TypeVariable;
+import java.lang.reflect.WildcardType;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
 
 /**
  * Wrapper around a resolved parameter value in a web request.
@@ -56,7 +66,8 @@ public class ParameterValue {
     /**
      * Converts the underlying value to the specified target type.
      * <p>
-     * If conversion fails or the value is not present, {@code null} is returned.
+     * If the value is not present, {@code null} is returned. A value that cannot be read as the given type is refused
+     * with an exception.
      *
      * @param type the desired target type
      * @param <V>  the generic type to cast to
@@ -67,7 +78,7 @@ public class ParameterValue {
         if (rawValue == null) {
             return null;
         }
-        if (rawValue instanceof java.util.List<?> values && !type.isInstance(rawValue)) {
+        if (rawValue instanceof List<?> values && !type.isInstance(rawValue)) {
             rawValue = values.isEmpty() ? null : values.getFirst();
             if (rawValue == null) {
                 return null;
@@ -91,5 +102,58 @@ public class ParameterValue {
             return JsonUtils.convertValue(node, type);
         }
         return JsonUtils.convertValue(JsonUtils.valueToTree(rawValue), type);
+    }
+
+    /**
+     * Converts the underlying value to the declared type of a handler parameter, including its type arguments. A
+     * collection receives every value that the request supplies under the name. A type variable of a generic handler
+     * class is unknown here, so a type that contains one is converted as its class.
+     *
+     * @param declaredType the type as declared, such as {@code Set<UserId>}
+     * @param rawType      the class of that type
+     * @return the converted value or {@code null} if unavailable
+     */
+    Object as(Type declaredType, Class<?> rawType) {
+        if (value == null || declaredType instanceof Class<?> || hasTypeVariable(declaredType)) {
+            return as(rawType);
+        }
+        if (value instanceof JsonNode node) {
+            return JsonUtils.convertValue(node, declaredType);
+        }
+        JavaType type = JsonUtils.typeFactory().constructType(declaredType);
+        JavaType elementType = type.isCollectionLikeType() ? type.getContentType() : type.containedTypeOrUnknown(0);
+        if (value instanceof List<?> && rawType.isInstance(value) && containsOnly((List<?>) value, elementType)) {
+            return value;
+        }
+        boolean acceptsAll = Iterable.class.isAssignableFrom(rawType);
+        List<?> values = value instanceof List<?> list ? list : List.of(value);
+        if (values.stream().anyMatch(WebFormPart.class::isInstance)) {
+            // A form part does not survive a conversion through JSON, so convert each like a single parameter.
+            if (acceptsAll) {
+                Collection<Object> result = JsonUtils.convertValue(List.of(), declaredType);
+                values.forEach(part -> result.add(new ParameterValue(part).as(elementType.getRawClass())));
+                return result;
+            }
+            if (rawType == Optional.class) {
+                return Optional.ofNullable(as(elementType.getRawClass()));
+            }
+        }
+        Object source = acceptsAll ? value : values.isEmpty() ? null : values.getFirst();
+        return JsonUtils.convertValue(JsonUtils.valueToTree(source), declaredType);
+    }
+
+    private static boolean hasTypeVariable(Type type) {
+        return switch (type) {
+            case TypeVariable<?> ignored -> true;
+            case ParameterizedType t ->
+                    Arrays.stream(t.getActualTypeArguments()).anyMatch(ParameterValue::hasTypeVariable);
+            case GenericArrayType t -> hasTypeVariable(t.getGenericComponentType());
+            case WildcardType t -> Arrays.stream(t.getUpperBounds()).anyMatch(ParameterValue::hasTypeVariable);
+            default -> false;
+        };
+    }
+
+    private static boolean containsOnly(List<?> values, JavaType elementType) {
+        return !elementType.hasGenericTypes() && values.stream().allMatch(elementType.getRawClass()::isInstance);
     }
 }

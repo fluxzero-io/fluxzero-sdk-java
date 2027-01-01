@@ -28,7 +28,8 @@ import java.lang.annotation.Target;
  * <p>
  * Multipart parts can be injected as {@link WebFormPart} to access headers, filename, content type, and bytes. Text
  * fields can be injected as {@code String}; file contents can be injected as {@code byte[]} or
- * {@code java.io.InputStream}.
+ * {@code java.io.InputStream}. Use a collection such as {@code List<WebFormPart>} or {@code Set<String>} to receive
+ * every value of a repeated field.
  * </p>
  *
  * The handler's {@link HandleWeb#maxBodyBytes()} can limit the entire encoded form body before binding,
