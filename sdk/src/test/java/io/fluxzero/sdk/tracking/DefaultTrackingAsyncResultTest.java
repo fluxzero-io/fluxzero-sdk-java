@@ -872,19 +872,29 @@ class DefaultTrackingAsyncResultTest {
         CountDownLatch secondStarted = new CountDownLatch(1);
         List<String> order = new CopyOnWriteArrayList<>();
 
+        Handler<DeserializingMessage> handler = handler(message -> {
+            order.add(message.getMessageId() + "-start");
+            if (message.getMessageId().equals("first")) {
+                firstStarted.countDown();
+                releaseFirst.join();
+                order.add("first-end");
+            } else {
+                secondStarted.countDown();
+            }
+        });
+        // a message without a handler does not release the messages after it
+        Handler<DeserializingMessage> selective = new Handler.DelegatingHandler<>(handler) {
+            @Override
+            public Optional<HandlerInvoker> getInvoker(DeserializingMessage message) {
+                return message.getMessageId().equals("unhandled") ? Optional.empty() : delegate.getInvoker(message);
+            }
+        };
+
         try {
             tracking.handleBatch(
-                    List.of(message(serializer, "first", 42), message(serializer, "second", 42)),
-                    List.of(handler(message -> {
-                        order.add(message.getMessageId() + "-start");
-                        if (message.getMessageId().equals("first")) {
-                            firstStarted.countDown();
-                            releaseFirst.join();
-                            order.add("first-end");
-                        } else {
-                            secondStarted.countDown();
-                        }
-                    })),
+                    List.of(message(serializer, "first", 42), message(serializer, "unhandled", 42),
+                            message(serializer, "second", 42)),
+                    List.of(selective),
                     asyncConfig(false).toBuilder().awaitOutgoingWrites(false).build(),
                     true);
 
@@ -1201,6 +1211,50 @@ class DefaultTrackingAsyncResultTest {
                                 HasMetadata.CHUNK_INDEX, "1"), firstChunk.getMessageId(), firstChunk.getTimestamp());
             streaming.appendObservedContinuation(finalChunk);
             assertTrue(followerStarted.await(1, TimeUnit.SECONDS));
+        } finally {
+            streaming.fail(new IllegalStateException("test cleanup"));
+            tracking.close();
+        }
+    }
+
+    @Test
+    void unhandledIncompleteStreamDoesNotReleaseTheBatchBeforeItsFollowerIsHandled() throws Exception {
+        JacksonSerializer serializer = new JacksonSerializer();
+        TestTracking tracking = tracking(MessageType.EVENT, mock(ResultGateway.class), serializer);
+        SerializedMessage chunk = new SerializedMessage(new Data<>(new byte[0], byte[].class.getName(), 0, null),
+                Metadata.of(HasMetadata.FIRST_CHUNK, "true", HasMetadata.FINAL_CHUNK, "false",
+                            HasMetadata.CHUNK_INDEX, "0"), "stream", System.currentTimeMillis());
+        chunk.setSegment(42);
+        var streaming = new ChunkedDeserializingMessage(chunk, MessageType.EVENT, null, serializer);
+        CompletableFuture<Void> releaseFirst = new CompletableFuture<>();
+        CompletableFuture<Void> releaseFollower = new CompletableFuture<>();
+        CountDownLatch followerStarted = new CountDownLatch(1);
+        Handler<DeserializingMessage> handler = new Handler.DelegatingHandler<>(handler(message -> {
+            boolean first = message.getMessageId().equals("first");
+            if (!first) {
+                followerStarted.countDown();
+            }
+            (first ? releaseFirst : releaseFollower).join();
+        })) {
+            @Override
+            public Optional<HandlerInvoker> getInvoker(DeserializingMessage message) {
+                if (message.getMessageId().equals("follower")) {
+                    // the first message was still being handled when its follower was scheduled
+                    releaseFirst.complete(null);
+                }
+                return message == streaming ? Optional.empty() : delegate.getInvoker(message);
+            }
+        };
+        try (var batch = new TestTask(() -> tracking.handleBatch(
+                List.of(message(serializer, "first", 42), streaming, message(serializer, "follower", 42)),
+                List.of(handler), asyncConfig(false), false), () -> {
+            releaseFirst.complete(null);
+            releaseFollower.complete(null);
+        })) {
+            assertTrue(followerStarted.await(1, TimeUnit.SECONDS));
+            assertThrows(Throwable.class, () -> batch.awaitCompletion(Duration.ofMillis(200)));
+            releaseFollower.complete(null);
+            batch.awaitCompletion(Duration.ofSeconds(1));
         } finally {
             streaming.fail(new IllegalStateException("test cleanup"));
             tracking.close();

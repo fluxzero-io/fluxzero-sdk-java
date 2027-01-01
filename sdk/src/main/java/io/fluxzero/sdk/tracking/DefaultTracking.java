@@ -1606,7 +1606,8 @@ public class DefaultTracking implements Tracking {
         }
 
         void endMessage() {
-            if (currentSegment != null) {
+            // Without a handler for this message, the next one still has to wait for the messages before it.
+            if (currentSegment != null && currentCompletion != null) {
                 segmentTails.put(currentSegment, combinedCompletion());
                 if (needsLaterBatch) {
                     if (streamingSegments == null) {
@@ -1635,9 +1636,6 @@ public class DefaultTracking implements Tracking {
         }
 
         private CompletableFuture<?> combinedCompletion() {
-            if (currentCompletion == null) {
-                return completedHandling;
-            }
             if (additionalCompletions == null) {
                 return currentCompletion;
             }
