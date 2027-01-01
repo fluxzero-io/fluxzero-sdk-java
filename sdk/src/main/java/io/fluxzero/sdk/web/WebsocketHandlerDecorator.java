@@ -38,6 +38,7 @@ import java.lang.reflect.Executable;
 import java.lang.reflect.Parameter;
 import java.net.URI;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -46,6 +47,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 import static io.fluxzero.common.MessageType.WEBREQUEST;
 import static io.fluxzero.common.reflection.ReflectionUtils.getAllMethods;
@@ -107,7 +109,13 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
     private final Set<Handler<DeserializingMessage>> websocketHandlers = new CopyOnWriteArraySet<>();
     private final Set<Class<?>> registeredRoutes = ConcurrentHashMap.newKeySet();
     private final Map<WebPattern, Integer> frameLimits = new LinkedHashMap<>();
-    private volatile WebRouteMatcher<Integer> limitedRoutes;
+    private volatile WebRouteMatcher<Integer> messageRoutes = new WebRouteMatcher<>();
+    private volatile boolean limited;
+    /** The socket methods of each class, including those of instances that have their own path. */
+    private final Map<Class<?>, WebRouteMatcher<SocketPattern>> socketRoutes = new ConcurrentHashMap<>();
+    private final Set<WebPattern> sessionPatterns = new LinkedHashSet<>();
+    /** The paths of endpoints and of methods that use the session, regardless of the kind of frame, or null if there are none. */
+    private volatile WebRouteMatcher<WebPattern> sessionRoutes;
 
     /**
      * Resolves a {@link SocketSession} parameter from the current {@link HasMessage} context.
@@ -224,7 +232,7 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
             }
             if (!registeredRoutes.contains(handler.getTargetClass())) {
                 var config = HandlerConfiguration.builder().methodAnnotation(HandleWeb.class).build();
-                registerFrameLimits(patterns.stream()
+                registerFrameRoutes(handler.getTargetClass(), patterns.stream()
                         .filter(p -> config.methodMatches(p.executable().getDeclaringClass(), p.executable())).toList());
             }
             handler = useSessionUser(handler);
@@ -346,7 +354,7 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
     }
 
     protected Handler<DeserializingMessage> useSessionUser(Handler<DeserializingMessage> handler) {
-        return new DelegatingHandler<>(handler) {
+        return new DelegatingHandler<DeserializingMessage>(handler) {
             @Override
             public ConsumerFilter getConsumerFilter() {
                 return consumerFilter(delegate, List.of());
@@ -354,7 +362,54 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
 
             @Override
             public Optional<HandlerInvoker> getInvoker(DeserializingMessage message) {
-                return delegate.getInvoker(withSessionUser(message));
+                if (message.getMessageType() != WEBREQUEST
+                    || !isEstablishedWebsocketFrame(WebRequest.getMethod(message.getMetadata()))) {
+                    return delegate.getInvoker(withSessionUser(message));
+                }
+                // Check this first, as the connection can be opened during the selection.
+                boolean opened = ofNullable(WebRequest.getSocketSessionId(message.getMetadata()))
+                        .map(id -> openSessions.get(sessionKey(message))).filter(DefaultSocketSession::isOpen)
+                        .isPresent();
+                // Other handlers of this message can add the user of the session while this one is being selected.
+                var user = withSessionUser(message).getContext(RefreshableUser.class);
+                var selected = delegate.getInvoker(message);
+                Handler<DeserializingMessage> handler = delegate;
+                // The user of the connection may be allowed to use a method that is refused before the opening.
+                return selected.or(() -> opened ? Optional.empty() : refusedBeforeOpening(message))
+                        .map(i -> new HandlerInvoker.DelegatingHandlerInvoker(i) {
+                            private volatile Optional<HandlerInvoker> current = selected;
+
+                            @Override
+                            public Object invoke(BiFunction<Object, Object, Object> resultCombiner) {
+                                if (!withSessionUser(message).getContext(RefreshableUser.class).equals(user)) {
+                                    // The connection was opened after this handler was selected, e.g. by the previous
+                                    // message in the same batch. Select again, as the user of the session matters.
+                                    current = message.apply(handler::getInvoker);
+                                }
+                                return current.map(h -> h.invoke(resultCombiner)).orElse(null);
+                            }
+
+                            @Override
+                            public boolean isPassive() {
+                                return current.orElse(delegate).isPassive();
+                            }
+
+                            @Override
+                            public boolean wasSkipped() {
+                                return current.map(HandlerInvoker::wasSkipped).orElse(true);
+                            }
+                        });
+            }
+
+            Optional<HandlerInvoker> refusedBeforeOpening(DeserializingMessage message) {
+                // Only tracked messages are selected before earlier messages have been handled.
+                if (message.getIndex() == null || !usesSession(message)) {
+                    return Optional.empty();
+                }
+                // If the method stays refused, the invocation counts as skipped. Interceptors of the consumer do see it.
+                return ofNullable(socketRoutes.get(getTargetClass()))
+                        .flatMap(routes -> route(routes, WebRequest.getMethod(message.getMetadata()), message))
+                        .map(route -> HandlerInvoker.noOp(getTargetClass(), route.executable()));
             }
         };
     }
@@ -385,18 +440,17 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
         };
     }
 
-    void registerFrameLimits(Class<?> type, WebRouteMatcher<WebHandlerMatcher.WebMethodMatcher> routes) {
+    void registerFrameRoutes(Class<?> type, WebRouteMatcher<WebHandlerMatcher.WebMethodMatcher> routes) {
+        if (type == SocketEndpointHandler.SocketEndpointWrapper.class) {
+            return; // matches every path, so it does not tell which connections belong to this application
+        }
         registeredRoutes.add(type);
-        registerFrameLimits(routes.values().filter(route -> WS_MESSAGE.equals(route.pattern().getMethod()))
+        registerFrameRoutes(type, routes.values().filter(route -> isWebsocket(route.pattern().getMethod()))
                 .map(route -> new SocketPattern(route.matcher().getExecutable(), route.pattern())).toList());
     }
 
     // Sessions are shared. Every controller can see a frame before its endpoint is selected.
-    private synchronized void registerFrameLimits(List<SocketPattern> patterns) {
-        if (patterns.isEmpty()) {
-            return;
-        }
-        boolean limited = limitedRoutes != null;
+    private synchronized void registerFrameRoutes(Class<?> type, List<SocketPattern> patterns) {
         for (var route : patterns) {
             if (WS_MESSAGE.equals(route.pattern().getMethod())) {
                 int limit = WebBodyPolicy.of(route.executable()).maxBytes();
@@ -404,12 +458,37 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
                 limited |= limit >= 0;
             }
         }
-        if (limited) {
-            // Include unlimited routes so a more specific route can override a limited wildcard.
-            var routes = new WebRouteMatcher<Integer>();
-            frameLimits.forEach(routes::add);
-            limitedRoutes = routes;
+        // Include unlimited routes so a more specific route can override a limited wildcard.
+        var routes = new WebRouteMatcher<Integer>();
+        frameLimits.forEach(routes::add);
+        messageRoutes = routes;
+        socketRoutes.compute(type, (t, known) -> {
+            var result = new WebRouteMatcher<SocketPattern>();
+            concat(known == null ? Stream.empty() : known.values(), patterns.stream()).distinct()
+                    .forEach(p -> result.add(p.pattern(), p));
+            return result;
+        });
+        boolean endpoint = ReflectionUtils.getTypeAnnotation(type, SocketEndpoint.class) != null;
+        if (sessionPatterns.addAll(patterns.stream().filter(p -> endpoint || mayApply(p.executable(), type))
+                                           .map(p -> new WebPattern(p.pattern().getUri(), WS_MESSAGE)).toList())) {
+            var sessions = new WebRouteMatcher<WebPattern>();
+            sessionPatterns.forEach(p -> sessions.add(p, p));
+            sessionRoutes = sessions;
         }
+    }
+
+    /** Returns whether a handler for this connection uses its session, so the session exists or will be created. */
+    private boolean usesSession(DeserializingMessage message) {
+        return sessionRoutes != null && route(sessionRoutes, WS_MESSAGE, message).isPresent();
+    }
+
+    private static <T> Optional<T> route(WebRouteMatcher<T> routes, String method, DeserializingMessage message) {
+        // A cached request context here would retain the envelope as the body of the inner request.
+        URI uri = URI.create(message.getMetadata().containsKey(WebRequest.urlKey)
+                                     ? WebRequest.getUrl(message.getMetadata()) : "");
+        String origin = WebRequestRoute.origin(uri);
+        return routes.match(method, origin.isEmpty() ? null : origin, uri.getRawPath())
+                .map(WebRouteMatcher.Match::value);
     }
 
     protected Handler<DeserializingMessage> handleRequest(Handler<DeserializingMessage> handler) {
@@ -425,23 +504,20 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
                 if (!matches(message)) {
                     return delegate.getInvoker(message);
                 }
-                var limits = limitedRoutes;
-                if (limits != null) {
-                    // A cached request context here would retain the envelope as the body of the inner request.
-                    URI uri = URI.create(ofNullable(WebRequest.getUrl(message.getMetadata())).orElse(""));
-                    String origin = WebRequestRoute.origin(uri);
-                    int limit = limits.match(WS_MESSAGE, origin.isEmpty() ? null : origin, uri.getRawPath())
-                            .map(WebRouteMatcher.Match::value).orElse(-1);
-                    // This is a request limit. A reply to an outstanding call belongs to the session.
-                    if (limit >= 0 && WebBodyPolicy.tooLarge(message.getSerializedObject().getData(), limit)) {
-                        return ofNullable(openSessions.get(sessionKey(message)))
-                                .flatMap(session -> session.tryCompletePendingRequest(message))
-                                .or(() -> delegate.getInvoker(message));
-                    }
+                var session = ofNullable(openSessions.get(sessionKey(message)));
+                // This is a request limit. A reply to an outstanding call belongs to the session.
+                if (limited && route(messageRoutes, WS_MESSAGE, message).filter(l -> l >= 0 && WebBodyPolicy.tooLarge(
+                        message.getSerializedObject().getData(), l)).isPresent()) {
+                    return session.flatMap(s -> s.tryCompletePendingRequest(message))
+                            .or(() -> delegate.getInvoker(message));
                 }
-                return ofNullable(openSessions.get(sessionKey(message)))
-                        .flatMap(session -> session.tryHandleRequest(message, delegate)
-                                .or(() -> session.tryCompleteRequest(message)))
+                // Without sessions, messages are handled as they are. This also skips frames of other applications.
+                if (session.isEmpty() && !usesSession(message)) {
+                    return delegate.getInvoker(message);
+                }
+                // The first request can arrive before any handler used the session.
+                return DefaultSocketSession.tryHandleRequest(message, delegate)
+                        .or(() -> session.flatMap(s -> s.tryCompleteRequest(message)))
                         .or(() -> delegate.getInvoker(message));
             }
 

@@ -183,11 +183,11 @@ public class WebHandlerMatcher implements HandlerMatcher<Object, DeserializingMe
         }
         var result = new WebHandlerMatcher(handler, matchers, routeRegistry, selection);
         if (routeRegistry.sockets != null) {
-            routeRegistry.sockets.registerFrameLimits(type, result.routes);
+            routeRegistry.sockets.registerFrameRoutes(type, result.routes);
         } else {
             for (var resolver : parameterResolvers) {
                 if (resolver instanceof WebsocketHandlerDecorator sockets) {
-                    sockets.registerFrameLimits(type, result.routes);
+                    sockets.registerFrameRoutes(type, result.routes);
                 }
             }
         }

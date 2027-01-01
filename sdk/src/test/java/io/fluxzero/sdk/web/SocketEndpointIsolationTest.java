@@ -483,7 +483,7 @@ class SocketEndpointIsolationTest {
     record NamedUser(String id) implements User {
         @Override
         public boolean hasRole(String role) {
-            return false;
+            return id.startsWith(role);
         }
     }
 

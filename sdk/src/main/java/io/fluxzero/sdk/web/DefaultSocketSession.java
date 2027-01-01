@@ -163,6 +163,29 @@ public class DefaultSocketSession implements SocketSession {
         return response;
     }
 
+    /** A frame and the request in it, if any. Every socket handler sees each frame, so it is only parsed once. */
+    private record ParsedFrame(Data<byte[]> data, SocketRequest request, Data<byte[]> payload) {
+        static ParsedFrame of(DeserializingMessage message) {
+            var data = message.getSerializedObject().getData();
+            return message.getContext(ParsedFrame.class).filter(frame -> frame.data() == data).orElseGet(() -> {
+                ParsedFrame result = parse(data);
+                message.putContext(ParsedFrame.class, result);
+                return result;
+            });
+        }
+
+        private static ParsedFrame parse(Data<byte[]> data) {
+            try {
+                SocketRequest request = JsonUtils.fromJson(data.getValue(), SocketRequest.class);
+                if (request != null && request.isValid()) {
+                    return new ParsedFrame(data, request, new Data<>(JsonUtils.asBytes(request.getRequest()), null, 0));
+                }
+            } catch (Throwable ignored) {
+            }
+            return new ParsedFrame(data, null, null);
+        }
+    }
+
     static final class RequestMessage extends DeserializingMessage {
         final byte[] frame;
         final String format;
@@ -189,26 +212,16 @@ public class DefaultSocketSession implements SocketSession {
      * {@code Request failed} while the original cause is logged with the request ID for diagnosis.
      * Returns empty for invalid requests or when no handler matches.
      */
-    public Optional<HandlerInvoker> tryHandleRequest(DeserializingMessage message,
-                                                     Handler<DeserializingMessage> handler) {
-        SocketRequest request;
-        byte[] frame;
-        String format;
-        try {
-            var data = message.getSerializedObject().getData();
-            frame = data.getValue();
-            format = data.getFormat();
-            request = JsonUtils.fromJson(frame, SocketRequest.class);
-        } catch (Throwable ignored) {
-            return Optional.empty();
-        }
-        if (request == null || !request.isValid()) {
+    public static Optional<HandlerInvoker> tryHandleRequest(DeserializingMessage message,
+                                                            Handler<DeserializingMessage> handler) {
+        ParsedFrame frame = ParsedFrame.of(message);
+        SocketRequest request = frame.request();
+        if (request == null) {
             return Optional.empty();
         }
         // Another handler may have cached a request context for this frame, which has the envelope as its body.
-        var payload = message.withData(new Data<>(JsonUtils.asBytes(request.getRequest()), null, 0))
-                .withoutContext(DefaultWebRequestContext.class);
-        return new RequestMessage(payload, frame, format)
+        var payload = message.withData(frame.payload()).withoutContext(DefaultWebRequestContext.class);
+        return new RequestMessage(payload, frame.data().getValue(), frame.data().getFormat())
                 .apply(m -> handler.getInvoker(m)
                         .map(i -> new HandlerInvoker.DelegatingHandlerInvoker(i) {
                             @Override
@@ -236,7 +249,7 @@ public class DefaultSocketSession implements SocketSession {
                         }));
     }
 
-    private SocketResponse errorResponse(long requestId, Throwable error) {
+    private static SocketResponse errorResponse(long requestId, Throwable error) {
         Throwable cause = ofNullable(ObjectUtils.unwrapException(error)).orElse(error);
         if (cause instanceof FunctionalException) {
             return SocketResponse.error(requestId, ofNullable(cause.getMessage()).orElse("Request failed"));
