@@ -19,10 +19,15 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonSubTypes.Type;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationContext;
+import com.fasterxml.jackson.databind.JsonDeserializer;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 import io.fluxzero.common.MessageType;
@@ -41,6 +46,9 @@ import io.fluxzero.sdk.common.serialization.FilterContent;
 import io.fluxzero.sdk.common.serialization.UnknownTypeStrategy;
 import io.fluxzero.sdk.common.serialization.casting.Downcast;
 import io.fluxzero.sdk.common.serialization.casting.Upcast;
+import io.fluxzero.sdk.test.TestFixture;
+import io.fluxzero.sdk.tracking.handling.HandleQuery;
+import io.fluxzero.sdk.tracking.handling.Request;
 import io.fluxzero.sdk.tracking.handling.authentication.MockUser;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
 import lombok.AllArgsConstructor;
@@ -49,6 +57,8 @@ import lombok.Value;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -56,11 +66,17 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static io.fluxzero.common.serialization.JsonUtils.valueToTree;
@@ -351,7 +367,7 @@ class JacksonSerializerTest {
         List<Collection<String>> collections = List.of(
                 new ArrayList<>(List.of("value")), new LinkedList<>(List.of("value")),
                 new HashSet<>(List.of("value")), List.of("value"), Collections.singletonList("value"),
-                Arrays.asList("value"), local, inner);
+                Arrays.asList("value"), new ArrayBlockingQueue<>(1, false, List.of("value")), local, inner);
 
         collections.forEach(collection -> assertEquals(
                 parameterizedTypeName(collection.getClass(), String.class), serializer.serialize(collection).getType()));
@@ -365,6 +381,82 @@ class JacksonSerializerTest {
 
         maps.forEach(map -> assertEquals(parameterizedTypeName(map.getClass(), String.class, Integer.class),
                                          serializer.serialize(map).getType()));
+    }
+
+    @Test
+    void requesterReceivesCollectionAndMapViews() {
+        List<Object> views = views();
+        class Handler {
+            @HandleQuery
+            Object handle(GetView query) {
+                return views.get(query.index());
+            }
+        }
+
+        TestFixture.createAsync(new Handler()).whenApplying(fc -> IntStream.range(0, views.size())
+                        .mapToObj(i -> contentsInOrder(fc.queryGateway().sendAndWait(new GetView(i)))).toList())
+                .expectResult(views.stream().map(this::contentsInOrder).toList());
+    }
+
+    @Test
+    void recordsStandardTypesForViews() {
+        String foo = Foo.class.getName();
+        List<Foo> foos = new ArrayList<>(List.of(new Foo("b"), new Foo("a")));
+        TreeMap<String, Foo> sorted = new TreeMap<>(Map.of("a", foos.get(0), "b", foos.get(1)));
+
+        assertEquals("java.util.ArrayList<" + foo + ">", serializer.serialize(foos.reversed()).getType());
+        assertEquals("java.util.TreeMap<java.lang.String," + foo + ">",
+                     serializer.serialize(sorted.headMap("b")).getType());
+        assertEquals("java.util.LinkedHashMap<java.lang.String," + foo + ">",
+                     serializer.serialize(sorted.descendingMap()).getType());
+        assertEquals("java.util.TreeSet<java.lang.String>", serializer.serialize(sorted.navigableKeySet()).getType());
+        assertEquals("java.util.LinkedHashSet<java.lang.String>",
+                     serializer.serialize(sorted.descendingKeySet()).getType());
+        assertEquals("java.util.LinkedHashSet<java.util.Map$Entry<java.lang.String," + foo + ">>",
+                     serializer.serialize(sorted.entrySet()).getType());
+    }
+
+    @Test
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    void customDeserializerForStandardClassKeepsItsType() {
+        Class<?> type = List.of("a").reversed().getClass();
+        SimpleModule module = new SimpleModule();
+        module.addDeserializer((Class) type, new JsonDeserializer<List<?>>() {
+            @Override
+            public List<?> deserialize(JsonParser parser, DeserializationContext context) throws IOException {
+                parser.skipChildren();
+                return List.of("custom");
+            }
+        });
+        JacksonSerializer subject = new JacksonSerializer(JsonMapper.builder().addModule(module).build());
+
+        Data<byte[]> data = subject.serialize(List.of("a").reversed());
+        assertEquals(parameterizedTypeName(type, String.class), data.getType());
+        assertEquals(List.of("custom"), subject.deserialize(data));
+    }
+
+    private List<Object> views() {
+        List<Foo> list = new ArrayList<>(List.of(new Foo("c"), new Foo("a"), new Foo("b")));
+        LinkedHashMap<String, Foo> map = new LinkedHashMap<>();
+        list.forEach(foo -> map.put(foo.getFoo(), foo));
+        TreeMap<String, Foo> sortedMap = new TreeMap<>(map);
+        return List.of(
+                list.reversed(), list.subList(0, 2), new ArrayList<>().reversed(),
+                new LinkedList<>(list).reversed(), new CopyOnWriteArrayList<>(list).subList(0, 2),
+                new LinkedHashSet<>(list).reversed(), new ArrayDeque<>(list).reversed(),
+                map.reversed(), map.keySet(), map.values(), sortedMap.headMap("c"), sortedMap.descendingMap(),
+                sortedMap.keySet(), sortedMap.descendingKeySet(), Collections.emptySortedSet(),
+                map.entrySet(), new ArrayList<>(map.entrySet()), Collections.unmodifiableMap(map).entrySet(),
+                List.of(map.firstEntry()), new ConcurrentHashMap<>(Map.of("a", 1)).keySet(),
+                List.of(List.of("a", "b").reversed()), Map.of("key", List.of("a", "b").reversed()),
+                List.of(List.of("a", "b").reversed(), List.of("a")), List.of(Map.of("a", 1), Map.of("a", 1, "b", 2)));
+    }
+
+    private List<?> contentsInOrder(Object container) {
+        return List.copyOf(container instanceof Map<?, ?> map ? map.entrySet() : (Collection<?>) container);
+    }
+
+    record GetView(int index) implements Request<Object> {
     }
 
     private String parameterizedTypeName(Class<?> rawType, Class<?>... arguments) {

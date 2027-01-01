@@ -76,7 +76,7 @@ class EnumSerializationTest {
     void homogeneousContainersUseDeclaringEnumAndReadLegacyTypes() {
         var list = new ArrayList<>(List.of(Choice.SPECIAL));
         var map = new LinkedHashMap<>(Map.of(Choice.SPECIAL, Choice.SPECIAL));
-        for (Object value : List.of(list, map)) {
+        for (Object value : List.of(list, map, new ArrayList<>(map.entrySet()))) {
             Data<byte[]> data = serializer.serialize(value);
             assertFalse(data.getType().contains(LEGACY_TYPE));
             assertEquals(value, serializer.deserialize(data));
