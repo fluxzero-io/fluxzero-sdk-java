@@ -48,6 +48,7 @@ import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
 
 import java.lang.reflect.AccessibleObject;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
@@ -58,6 +59,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -65,6 +67,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 import static io.fluxzero.common.reflection.ReflectionUtils.getAnnotatedPropertyValue;
 import static java.util.Optional.ofNullable;
@@ -200,31 +203,38 @@ public class StatefulHandler implements Handler<DeserializingMessage> {
         Map<Object, String> repositoryAssociations = new LinkedHashMap<>(associations);
         memberCandidates.forEach(candidate -> mergeAssociations(repositoryAssociations,
                                                                 candidate.repositoryAssociations()));
+        Map<Object, Set<String>> sharedAssociations = alwaysMatch || memberAlwaysMatch ? Map.of()
+                : sharedAssociations(repositoryAssociations, memberCandidates);
         var matches = alwaysInvoke && !memberAlwaysMatch ? List.<Entry<?>>of()
                 : alwaysMatch || memberAlwaysMatch ? repository.getAll()
-                : repository.findByAssociation(repositoryAssociations);
-        if (matches.isEmpty()) {
-            var match = handlerMatcher.getInvoker(null, message)
-                    .filter(i -> {
-                        if (alreadyFiltered(i)) {
-                            return true;
-                        }
-                        String routingKey = ReflectionUtils.getAnnotatedProperty(targetClass, EntityId.class)
-                                .map(ReflectionUtils::getPropertyName)
-                                .flatMap(propertyName -> message.getRoutingKey(propertyName, false))
-                                .orElseGet(message::getMessageId);
-                        return canTrackerHandle(message, routingKey);
-                    });
-            return resolve(match, message).map(i -> new StatefulHandlerInvoker(i, null, message));
+                : sharedAssociations.isEmpty() ? repository.findByAssociation(repositoryAssociations)
+                : repository.findByAssociations(sharedAssociations);
+        Set<String> sharedMatches = sharedAssociations.isEmpty() ? Set.of()
+                : sharedMatches(matches, matchingMethods, memberCandidates, associations, repositoryAssociations);
+        if (matches.size() == sharedMatches.size()) {
+            var match = handlerMatcher.getInvoker(null, message);
+            if (match.isPresent() || matches.isEmpty()) {
+                return resolve(match.filter(i -> {
+                    if (alreadyFiltered(i)) {
+                        return true;
+                    }
+                    String routingKey = ReflectionUtils.getAnnotatedProperty(targetClass, EntityId.class)
+                            .map(ReflectionUtils::getPropertyName)
+                            .flatMap(propertyName -> message.getRoutingKey(propertyName, false))
+                            .orElseGet(message::getMessageId);
+                    return canTrackerHandle(message, routingKey);
+                }), message).map(i -> new StatefulHandlerInvoker(i, null, message));
+            }
         }
         List<HandlerInvoker> invokers = new ArrayList<>();
         for (Entry<?> entry : matches) {
             if (entry.getValue() == null) {
                 continue;
             }
-            StatefulEntryState state = new StatefulEntryState(entry);
+            boolean sharedMatch = sharedMatches.contains(entry.getId());
+            StatefulEntryState state = new StatefulEntryState(entry, sharedMatch);
             HandlerInvoker parentInvoker = null;
-            if (alwaysMatch || matchesParent(entry.getValue(), associations)) {
+            if (alwaysMatch || !sharedMatch && matchesParent(entry.getValue(), associations)) {
                 var match = handlerMatcher.getInvoker(entry.getValue(), message)
                         .filter(i -> alreadyFiltered(i) || canTrackerHandle(message, entry.getId()));
                 parentInvoker = resolve(match, message).orElse(null);
@@ -240,6 +250,56 @@ public class StatefulHandler implements Handler<DeserializingMessage> {
             }
         }
         return HandlerInvoker.join(invokers);
+    }
+
+    /**
+     * Returns all associations with every path at which their value may be found, or an empty map if no value has more
+     * than one path. A value has several paths if a member that handles the message shares it with the handler itself or
+     * with another member.
+     */
+    private static Map<Object, Set<String>> sharedAssociations(Map<Object, String> repositoryAssociations,
+                                                               List<StatefulMemberCandidate> memberCandidates) {
+        Map<Object, Set<String>> result = new LinkedHashMap<>();
+        for (StatefulMemberCandidate candidate : memberCandidates) {
+            if (!candidate.matchingMethods().isEmpty()) {
+                candidate.repositoryAssociations().forEach((value, path) -> {
+                    String firstPath = repositoryAssociations.get(value);
+                    if (!firstPath.isBlank() && !firstPath.equals(path)) {
+                        result.computeIfAbsent(value, v -> new LinkedHashSet<>(Set.of(firstPath))).add(path);
+                    }
+                });
+            }
+        }
+        if (!result.isEmpty()) {
+            repositoryAssociations.forEach((value, path) -> result.putIfAbsent(value, Set.of(path)));
+        }
+        return result;
+    }
+
+    /**
+     * Returns the IDs of handlers that are only found because a member shares a value. Such a match can only invoke the
+     * existing member. It does not keep the message from starting a new handler. If that makes no difference for the
+     * message, the result is empty.
+     */
+    private Set<String> sharedMatches(Collection<? extends Entry<?>> matches, List<Executable> matchingMethods,
+                                      List<StatefulMemberCandidate> memberCandidates, Map<Object, String> associations,
+                                      Map<Object, String> repositoryAssociations) {
+        boolean canCreate = Stream.concat(Stream.of(matchingMethods), memberCandidates.stream().map(
+                StatefulMemberCandidate::matchingMethods)).flatMap(List::stream).anyMatch(
+                        method -> method instanceof Constructor<?> || ReflectionUtils.isStatic(method));
+        if (!canCreate && associations.values().stream().noneMatch(String::isBlank)) {
+            return Set.of();
+        }
+        Set<String> result = new HashSet<>();
+        for (Entry<?> entry : matches) {
+            if (entry.getValue() != null && !handlerAssociations.matchesTarget(entry.getValue(), associations)) {
+                result.add(entry.getId());
+            }
+        }
+        if (!result.isEmpty()) {
+            repository.findByAssociation(repositoryAssociations).forEach(entry -> result.remove(entry.getId()));
+        }
+        return result;
     }
 
     private Optional<HandlerInvoker> resolve(Optional<HandlerInvoker> match, DeserializingMessage message) {
@@ -464,13 +524,15 @@ public class StatefulHandler implements Handler<DeserializingMessage> {
     protected class StatefulEntryState {
         private final String originalId;
         private final Object originalValue;
+        private final boolean sharedMatch;
         private final List<StatefulMemberMutation> memberMutations = new ArrayList<>();
         private String id;
         private Object value;
         private ImmutableEntity<?> root;
         private boolean deleted;
 
-        StatefulEntryState(Entry<?> entry) {
+        StatefulEntryState(Entry<?> entry, boolean sharedMatch) {
+            this.sharedMatch = sharedMatch;
             this.originalId = entry.getId();
             this.originalValue = entry.getValue();
             this.id = originalId;
@@ -770,7 +832,7 @@ public class StatefulHandler implements Handler<DeserializingMessage> {
                         .map(i -> new StatefulMemberInvoker(i, state, memberMessage, target, this))
                         .ifPresent(result::add);
             }
-            if (targets.isEmpty()) {
+            if (targets.isEmpty() && !state.sharedMatch) {
                 for (Entity<?> target : emptyTargets(state.root())) {
                     StatefulMemberMessage memberMessage = new StatefulMemberMessage(message, target);
                     var match = matcher.getInvoker(null, memberMessage)
