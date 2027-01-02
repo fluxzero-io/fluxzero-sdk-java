@@ -90,6 +90,8 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
     /** Whether this handler closes its open connections on shutdown, which is arranged when the first one opens. */
     @Getter(AccessLevel.NONE)
     AtomicBoolean closesOnShutdown = new AtomicBoolean();
+    @Getter(AccessLevel.NONE)
+    AtomicBoolean shuttingDown = new AtomicBoolean();
 
     @Getter(lazy = true)
     SocketEndpoint socketEndpoint = getTypeAnnotation(targetClass, SocketEndpoint.class);
@@ -143,7 +145,7 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
                         closeOnShutdown();
                         return new SocketEndpointWrapper(
                                 getSocketEndpoint(), new MutableHandler<>(targetClass, targetMatcher, false, null),
-                                () -> repository.remove(sId));
+                                () -> repository.remove(sId), shuttingDown);
                     }))
                             .flatMap(wrapper -> {
                                 Optional<HandlerInvoker> wrapperInvoker = wrapperMatcher.getInvoker(wrapper, message);
@@ -180,8 +182,10 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
     private void closeOnShutdown() {
         // One task for all connections, so a closed connection leaves nothing behind.
         Fluxzero.getOptionally().filter(fc -> closesOnShutdown.compareAndSet(false, true)).ifPresent(
-                fc -> fc.beforeShutdown(() -> repository.values().forEach(
-                        wrapper -> ObjectUtils.tryRun(wrapper::shutDown))));
+                fc -> fc.beforeShutdown(() -> {
+                    shuttingDown.set(true);
+                    repository.values().forEach(wrapper -> ObjectUtils.tryRun(wrapper::shutDown));
+                }));
     }
 
     @Override
@@ -224,7 +228,9 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
         private final SocketEndpoint annotation;
         private final MutableHandler<DeserializingMessage> targetHandler;
         private final Registration closeCallback;
+        private final AtomicBoolean shuttingDown;
         private final AtomicBoolean closed = new AtomicBoolean();
+        private final AtomicBoolean closedByShutdown = new AtomicBoolean();
 
         private volatile SocketSession session;
         /** Whether the connection was already closed when this endpoint got its first message. */
@@ -243,7 +249,8 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
         @HandleSocketOpen
         @HandleSocketMessage
         protected Object onOpenOrMessage(SocketSession session, DeserializingMessage message) {
-            if (this.session == null) {
+            boolean opening = this.session == null;
+            if (opening) {
                 this.session = session;
                 closedBefore = !session.isOpen();
                 closed.set(false);
@@ -272,6 +279,11 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
                     abort(1006);
                 }
                 throw t;
+            } finally {
+                if (opening && shuttingDown.get()) {
+                    // The shutdown may have skipped this connection, as its first message was still to be handled.
+                    ObjectUtils.tryRun(this::shutDown);
+                }
             }
         }
 
@@ -331,7 +343,7 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
 
         private void shutDown() {
             // There is no session before the first message. It is already closed if another thread is closing it.
-            if (session != null && session.isOpen()) {
+            if (session != null && session.isOpen() && closedByShutdown.compareAndSet(false, true)) {
                 abort(1001);
             }
         }

@@ -61,6 +61,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Stream;
 
+import static io.fluxzero.common.MessageType.WEBREQUEST;
 import static io.fluxzero.common.MessageType.WEBRESPONSE;
 import static io.fluxzero.sdk.web.HttpRequestMethod.WS_CLOSE;
 import static io.fluxzero.sdk.web.HttpRequestMethod.WS_MESSAGE;
@@ -510,6 +511,33 @@ class SocketEndpointIsolationTest {
         closing.join();
         assertEquals(List.of("s1 4000", "s2 1001"), closes.stream().sorted().toList());
         assertEquals(List.of("auction s1 closed 4000 by user-auction", "auction s2 closed 1001 by user-auction"),
+                     recorder.take());
+    }
+
+    /** The shutdown starts after the opening of the second connection was selected, but before it is handled. */
+    @ParameterizedTest
+    @EnumSource
+    @Timeout(30)
+    void connectionThatOpensDuringShutdownIsClosed(Mode mode) {
+        List<String> closes = new CopyOnWriteArrayList<>();
+        FluxzeroBuilder builder = recordingCloses(closes).addHandlerInterceptor((next, invoker) -> message -> {
+            if ("s2".equals(WebRequest.getSocketSessionId(message.getMetadata()))) {
+                recorder.gate("opening").complete(null);
+                recorder.gate("shutdown").join();
+            }
+            return next.apply(message);
+        }, WEBREQUEST);
+        TestFixture fixture = fixture(builder, mode, List.of(Auction.class))
+                .givenWebRequest(frame(WS_OPEN, "/auction/a", "s1"));
+        Fluxzero fluxzero = fixture.getFluxzero();
+        var opening = CompletableFuture.runAsync(
+                () -> fluxzero.execute(fc -> send(fc, frame(WS_OPEN, "/auction/a", "s2"))));
+        recorder.gate("opening").join();
+        fluxzero.beforeShutdown(() -> recorder.gate("shutdown").complete(null));
+        fluxzero.close(true);
+        opening.join();
+        assertEquals(List.of("s1 1001", "s2 1001"), closes.stream().sorted().toList());
+        assertEquals(List.of("auction s1 closed 1001 by user-auction", "auction s2 closed 1001 by user-auction"),
                      recorder.take());
     }
 
