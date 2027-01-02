@@ -91,6 +91,7 @@ import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import io.fluxzero.sdk.tracking.DefaultTracking;
 import io.fluxzero.sdk.tracking.TrackingException;
 import io.fluxzero.sdk.tracking.Tracker;
+import io.fluxzero.sdk.tracking.client.DefaultTracker;
 import io.fluxzero.sdk.tracking.handling.HandleMessage;
 import io.fluxzero.sdk.tracking.handling.HandleSchedule;
 import io.fluxzero.sdk.tracking.handling.HandlerInterceptor;
@@ -3717,7 +3718,7 @@ public class TestFixture implements Given<TestFixture>, When {
                                         }).toList()));
                 if (tracker.getMessageType() == SCHEDULE) {
                     pending.registerScheduleWorker(tracker);
-                    return batch -> processScheduleBatch(consumer, key, pending, batch);
+                    return batch -> processScheduleBatch(consumer, tracker, key, pending, batch);
                 }
             }
             return b -> {
@@ -3756,23 +3757,23 @@ public class TestFixture implements Given<TestFixture>, When {
             };
         }
 
-        private void processScheduleBatch(Consumer<MessageBatch> consumer, ActiveConsumer key,
+        private void processScheduleBatch(Consumer<MessageBatch> consumer, Tracker tracker, ActiveConsumer key,
                                           PendingConsumer pending, MessageBatch batch) {
             synchronized (testFixture.consumers) {
                 pending.runningScheduleBatches++;
             }
-            boolean completed = false;
+            MessageBatch completed = null;
             try {
                 consumer.accept(batch);
-                completed = true;
+                completed = DefaultTracker.completedBatch(tracker, batch);
             } finally {
                 synchronized (testFixture.consumers) {
                     pending.runningScheduleBatches--;
                     if (pending.isScheduleConsumerStopped()) {
                         testFixture.consumers.remove(key, pending);
                     }
-                    if (completed) {
-                        completeBatch(key, pending, batch);
+                    if (completed != null) {
+                        completeBatch(key, pending, completed);
                     }
                     testFixture.checkConsumers();
                 }
