@@ -39,6 +39,7 @@ import io.fluxzero.sdk.test.TestFixture;
 import io.fluxzero.sdk.tracking.Consumer;
 import io.fluxzero.sdk.tracking.ConsumerConfiguration;
 import io.fluxzero.sdk.tracking.Tracker;
+import io.fluxzero.sdk.tracking.handling.IllegalCommandException;
 import io.fluxzero.sdk.web.ApiDoc;
 import io.fluxzero.sdk.web.ApiDocInfo;
 import io.fluxzero.sdk.web.BodyBinding;
@@ -57,6 +58,7 @@ import io.fluxzero.sdk.web.HttpRequestMethod;
 import io.fluxzero.sdk.web.LocalServerConfig;
 import io.fluxzero.sdk.web.Path;
 import io.fluxzero.sdk.web.PathParam;
+import io.fluxzero.sdk.web.SocketEndpoint;
 import io.fluxzero.sdk.web.SocketSession;
 import io.fluxzero.sdk.web.WebRequest;
 import io.fluxzero.sdk.web.WebResponse;
@@ -2023,6 +2025,57 @@ class ProxyServerTest {
                     ws -> ws.sendText("{\"requestId\":43,\"request\":{\"label\":\"ok\"}}", true)))
                     .expectResult("{\"requestId\":43,\"result\":\"label=ok\"}");
             assertEquals(2, calls.get());
+        }
+
+        @Test
+        @SneakyThrows
+        void failedRequestToASocketEndpointKeepsTheConnectionOpen() {
+            testFixture.registerHandlers(BidEndpoint.class);
+            BlockingQueue<String> received = new LinkedBlockingQueue<>();
+            WebSocket webSocket = await(httpClient.newWebSocketBuilder().buildAsync(
+                    baseUri("/bids"), new WebSocket.Listener() {
+                        @Override
+                        public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
+                            received.add(data.toString());
+                            webSocket.request(1);
+                            return null;
+                        }
+
+                        @Override
+                        public CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) {
+                            received.add("closed " + statusCode);
+                            return null;
+                        }
+                    }));
+            try {
+                await(webSocket.sendText("{\"requestId\":1,\"request\":5}", true));
+                assertEquals("{\"requestId\":1,\"result\":\"highest 5\"}", received.poll(5, TimeUnit.SECONDS));
+                await(webSocket.sendText("{\"requestId\":2,\"request\":4}", true));
+                assertEquals("{\"requestId\":2,\"error\":\"Bid more than 5\"}", received.poll(5, TimeUnit.SECONDS));
+                await(webSocket.sendText("{\"requestId\":3,\"request\":6}", true));
+                assertEquals("{\"requestId\":3,\"result\":\"highest 6\"}", received.poll(5, TimeUnit.SECONDS));
+            } finally {
+                webSocket.abort();
+            }
+        }
+
+        @SocketEndpoint
+        @Path("/bids")
+        static class BidEndpoint {
+            private int highest;
+
+            @HandleSocketOpen
+            void open(SocketSession session) {
+            }
+
+            @HandleSocketMessage
+            String bid(Integer amount) {
+                if (amount <= highest) {
+                    throw new IllegalCommandException("Bid more than " + highest);
+                }
+                highest = amount;
+                return "highest " + highest;
+            }
         }
 
         @Test

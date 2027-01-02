@@ -15,6 +15,7 @@
 package io.fluxzero.sdk.web;
 
 import io.fluxzero.common.MessageType;
+import io.fluxzero.common.ObjectUtils;
 import io.fluxzero.common.Registration;
 import io.fluxzero.common.TaskScheduler;
 import io.fluxzero.common.api.tracking.ConsumerFilter;
@@ -39,6 +40,7 @@ import java.lang.reflect.Executable;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -85,6 +87,11 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
     HandlerMatcher<Object, DeserializingMessage> targetMatcher, wrapperMatcher;
     Map<Object, SocketEndpointWrapper> repository;
     HandlerAssociations associations;
+    /** Whether this handler closes its open connections on shutdown, which is arranged when the first one opens. */
+    @Getter(AccessLevel.NONE)
+    AtomicBoolean closesOnShutdown = new AtomicBoolean();
+    @Getter(AccessLevel.NONE)
+    AtomicBoolean shuttingDown = new AtomicBoolean();
 
     @Getter(lazy = true)
     SocketEndpoint socketEndpoint = getTypeAnnotation(targetClass, SocketEndpoint.class);
@@ -105,7 +112,8 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
         this.targetClass = targetClass;
         this.targetMatcher = targetMatcher;
         this.wrapperMatcher = wrapperMatcher;
-        this.repository = repositoryProvider.getRepository(SocketEndpointWrapper.class);
+        this.repository = repositoryProvider.getRepository(ClassSessions.class)
+                .computeIfAbsent(targetClass, type -> new ClassSessions());
         this.associations = new HandlerAssociations(targetClass, parameterResolvers, methodAnnotationProvider);
     }
 
@@ -130,10 +138,15 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
                         log.warn("No sessionId found in message {}", message.getMessageId());
                         return Optional.empty();
                     }
-                    return ofNullable(repository.computeIfAbsent(
-                            sessionId, sId -> !targetMatcher.canHandle(message) ? null : new SocketEndpointWrapper(
-                                    getSocketEndpoint(), new MutableHandler<>(targetClass, targetMatcher, false, null),
-                                    () -> repository.remove(sId))))
+                    return ofNullable(repository.computeIfAbsent(sessionId, sId -> {
+                        if (!targetMatcher.canHandle(message)) {
+                            return null;
+                        }
+                        closeOnShutdown();
+                        return new SocketEndpointWrapper(
+                                getSocketEndpoint(), new MutableHandler<>(targetClass, targetMatcher, false, null),
+                                () -> repository.remove(sId), shuttingDown);
+                    }))
                             .flatMap(wrapper -> {
                                 Optional<HandlerInvoker> wrapperInvoker = wrapperMatcher.getInvoker(wrapper, message);
                                 return wrapperInvoker.map(w -> {
@@ -158,15 +171,32 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
         }
         var messageAssociations = associations.associations(message, targetMatcher.matchingMethods(message));
         var wrapperInvokers = repository.values().stream()
+                // There is no instance yet while a connection opens, or if another handler handled the matching frame.
+                .filter(wrapper -> wrapper.unwrap() != null)
                 .filter(wrapper -> messageAssociations.isEmpty()
                                    || associations.matchesTarget(wrapper.unwrap(), messageAssociations))
                 .flatMap(wrapper -> targetMatcher.getInvoker(wrapper.unwrap(), message).stream());
         return HandlerInvoker.join(concat(targetMatcher.getInvoker(null, message).stream(), wrapperInvokers).toList());
     }
 
+    private void closeOnShutdown() {
+        // One task for all connections, so a closed connection leaves nothing behind.
+        Fluxzero.getOptionally().filter(fc -> closesOnShutdown.compareAndSet(false, true)).ifPresent(
+                fc -> fc.beforeShutdown(() -> {
+                    shuttingDown.set(true);
+                    repository.values().forEach(wrapper -> ObjectUtils.tryRun(wrapper::shutDown));
+                }));
+    }
+
     @Override
     public String toString() {
         return "SocketEndpointHandler[%s]".formatted(targetClass);
+    }
+
+    /**
+     * The open sessions of one endpoint class by session ID. Handlers of the same class share them across message types.
+     */
+    private static class ClassSessions extends ConcurrentHashMap<Object, SocketEndpointWrapper> {
     }
 
     /**
@@ -198,9 +228,13 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
         private final SocketEndpoint annotation;
         private final MutableHandler<DeserializingMessage> targetHandler;
         private final Registration closeCallback;
+        private final AtomicBoolean shuttingDown;
         private final AtomicBoolean closed = new AtomicBoolean();
+        private final AtomicBoolean closedByShutdown = new AtomicBoolean();
 
         private volatile SocketSession session;
+        /** Whether the connection was already closed when this endpoint got its first message. */
+        private volatile boolean closedBefore;
         private volatile Registration pingDeadline;
 
         @Getter(lazy = true)
@@ -215,13 +249,16 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
         @HandleSocketOpen
         @HandleSocketMessage
         protected Object onOpenOrMessage(SocketSession session, DeserializingMessage message) {
-            if (this.session == null) {
+            boolean opening = this.session == null;
+            if (opening) {
                 this.session = session;
+                closedBefore = !session.isOpen();
                 closed.set(false);
                 targetHandler.onDelete(() -> abort(1000));
-                Fluxzero.getOptionally().ifPresent(fc -> fc.beforeShutdown(() -> abort(1001)));
                 trySchedulePing();
             }
+            // A failed request is answered with an error. The connection stays usable, as with a failed future.
+            boolean closeOnError = message.getContext(SocketRequest.class).isEmpty();
             try {
                 Optional<HandlerInvoker> invoker = targetHandler.getInvoker(message);
                 if (invoker.isEmpty() && targetHandler.isEmpty()) {
@@ -231,14 +268,22 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
                         log.error(
                                 "SocketEndpoint of type {} is missing a factory handler method or default constructor.",
                                 targetHandler.getTargetClass());
+                        closeOnError = true;
                         throw e;
                     }
                     invoker = targetHandler.instantiateTarget().getInvoker(message);
                 }
                 return invoker.map(HandlerInvoker::invoke).orElse(null);
             } catch (Throwable t) {
-                abort(1006);
+                if (closeOnError) {
+                    abort(1006);
+                }
                 throw t;
+            } finally {
+                if (opening && shuttingDown.get()) {
+                    // The shutdown may have skipped this connection, as its first message was still to be handled.
+                    ObjectUtils.tryRun(this::shutDown);
+                }
             }
         }
 
@@ -254,7 +299,7 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
 
         protected void trySchedulePing() {
             ofNullable(getPingDelay()).ifPresent(delay -> {
-                if (isOpen()) {
+                if (session != null && isOpen()) {
                     var taskScheduler = Fluxzero.get().taskScheduler();
                     pingDeadline = taskScheduler.schedule(delay, () -> sendPing(getPingTimeout(), taskScheduler));
                 }
@@ -267,6 +312,10 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
                     log.warn("Failed to get a ping response in time for session {}. Closing connection.",
                              session.sessionId());
                     abort(1002);
+                    if (closedBefore) {
+                        // The close may already have been handled before this endpoint existed.
+                        release();
+                    }
                 });
                 try {
                     session.sendPing(getClass().getSimpleName());
@@ -282,9 +331,20 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
             try {
                 targetHandler.getInvoker(message).ifPresent(HandlerInvoker::invoke);
             } finally {
-                if (closed.compareAndSet(false, true)) {
-                    closeCallback.cancel();
-                }
+                release();
+            }
+        }
+
+        private void release() {
+            if (closed.compareAndSet(false, true)) {
+                closeCallback.cancel();
+            }
+        }
+
+        private void shutDown() {
+            // There is no session before the first message. It is already closed if another thread is closing it.
+            if (session != null && session.isOpen() && closedByShutdown.compareAndSet(false, true)) {
+                abort(1001);
             }
         }
 

@@ -32,7 +32,8 @@ import static java.util.concurrent.TimeUnit.SECONDS;
  * </p>
  *
  * <p>
- * Fluxzero creates a new endpoint instance per WebSocket session.
+ * Fluxzero creates a new endpoint instance per WebSocket session. An application can have several endpoint classes, each
+ * of which only handles the messages and notifications of its own sessions.
  * Non-socket handlers on the same endpoint, such as {@code @HandleEvent}, may also use
  * {@link io.fluxzero.sdk.tracking.handling.Association} to target only endpoint instances whose state matches the
  * incoming message instead of invoking every active session.
@@ -40,6 +41,12 @@ import static java.util.concurrent.TimeUnit.SECONDS;
  * but they are not exposed as regular injectable Spring beans. Type-level conditional annotations are still
  * respected, including {@link io.fluxzero.sdk.configuration.spring.ConditionalOnProperty} and
  * {@link io.fluxzero.sdk.configuration.spring.ConditionalOnMissingProperty}.
+ * </p>
+ *
+ * <p>
+ * If a {@link HandleSocketMessage} method throws an exception for a {@link SocketRequest}, the client gets an error for that
+ * request and the session stays open. An exception that is thrown for a message without a request ID, or while opening the
+ * session, closes the session.
  * </p>
  *
  * @see HandleSocketOpen

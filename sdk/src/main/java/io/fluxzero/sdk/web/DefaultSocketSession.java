@@ -30,9 +30,10 @@ import io.fluxzero.sdk.publishing.ResultGateway;
 import io.fluxzero.sdk.tracking.handling.Request;
 import io.fluxzero.sdk.tracking.handling.authentication.RefreshableUser;
 import io.fluxzero.sdk.tracking.handling.authentication.User;
-import lombok.AllArgsConstructor;
 import lombok.AccessLevel;
 import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+import lombok.Setter;
 import lombok.Value;
 import lombok.experimental.Accessors;
 import lombok.extern.slf4j.Slf4j;
@@ -47,9 +48,11 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 
+import static io.fluxzero.sdk.web.HttpRequestMethod.WS_OPEN;
 import static java.util.Optional.ofNullable;
 
 /**
@@ -72,7 +75,7 @@ import static java.util.Optional.ofNullable;
  * Sessions are identified by a unique session ID and can include custom headers. Delivery guarantees are honored
  * according to the underlying {@link ResultGateway} implementation.
  */
-@AllArgsConstructor
+@RequiredArgsConstructor
 @Slf4j
 public class DefaultSocketSession implements SocketSession {
     @Getter
@@ -96,6 +99,25 @@ public class DefaultSocketSession implements SocketSession {
     private final AtomicBoolean closed = new AtomicBoolean();
 
     private final Map<Long, PendingRequest<?>> pendingRequests = new ConcurrentHashMap<>();
+
+    /** The index of the message for which this session was created, or null if that message was not tracked. */
+    @Setter(AccessLevel.PACKAGE)
+    private volatile Long openIndex;
+
+    /** The index of the message that closed this session, or -1 if it is open or was closed without a tracked message. */
+    private final AtomicLong closeIndex = new AtomicLong(-1);
+
+    private final AtomicBoolean expired = new AtomicBoolean();
+
+    /** Whether this session was only created to close its connection, or to handle the close. */
+    @Getter(AccessLevel.PACKAGE)
+    @Setter(AccessLevel.PACKAGE)
+    private volatile boolean temporary;
+
+    /** Returns true the first time, so the removal of this session is only scheduled once. */
+    boolean expire() {
+        return expired.compareAndSet(false, true);
+    }
 
     /**
      * Returns the user currently associated with this socket session.
@@ -139,6 +161,29 @@ public class DefaultSocketSession implements SocketSession {
         return response;
     }
 
+    /** A frame and the request in it, if any. Every socket handler sees each frame, so it is only parsed once. */
+    private record ParsedFrame(Data<byte[]> data, SocketRequest request, Data<byte[]> payload) {
+        static ParsedFrame of(DeserializingMessage message) {
+            var data = message.getSerializedObject().getData();
+            return message.getContext(ParsedFrame.class).filter(frame -> frame.data() == data).orElseGet(() -> {
+                ParsedFrame result = parse(data);
+                message.putContext(ParsedFrame.class, result);
+                return result;
+            });
+        }
+
+        private static ParsedFrame parse(Data<byte[]> data) {
+            try {
+                SocketRequest request = JsonUtils.fromJson(data.getValue(), SocketRequest.class);
+                if (request != null && request.isValid()) {
+                    return new ParsedFrame(data, request, new Data<>(JsonUtils.asBytes(request.getRequest()), null, 0));
+                }
+            } catch (Throwable ignored) {
+            }
+            return new ParsedFrame(data, null, null);
+        }
+    }
+
     static final class RequestMessage extends DeserializingMessage {
         final byte[] frame;
         final String format;
@@ -165,24 +210,16 @@ public class DefaultSocketSession implements SocketSession {
      * {@code Request failed} while the original cause is logged with the request ID for diagnosis.
      * Returns empty for invalid requests or when no handler matches.
      */
-    public Optional<HandlerInvoker> tryHandleRequest(DeserializingMessage message,
-                                                     Handler<DeserializingMessage> handler) {
-        SocketRequest request;
-        byte[] frame;
-        String format;
-        try {
-            var data = message.getSerializedObject().getData();
-            frame = data.getValue();
-            format = data.getFormat();
-            request = JsonUtils.fromJson(frame, SocketRequest.class);
-        } catch (Throwable ignored) {
+    public static Optional<HandlerInvoker> tryHandleRequest(DeserializingMessage message,
+                                                            Handler<DeserializingMessage> handler) {
+        ParsedFrame frame = ParsedFrame.of(message);
+        SocketRequest request = frame.request();
+        if (request == null) {
             return Optional.empty();
         }
-        if (request == null || !request.isValid()) {
-            return Optional.empty();
-        }
-        var payload = message.withData(new Data<>(JsonUtils.asBytes(request.getRequest()), null, 0));
-        return new RequestMessage(payload, frame, format)
+        // Another handler may have cached a request context for this frame, which has the envelope as its body.
+        var payload = message.withData(frame.payload()).withoutContext(DefaultWebRequestContext.class);
+        return new RequestMessage(payload, frame.data().getValue(), frame.data().getFormat())
                 .apply(m -> handler.getInvoker(m)
                         .map(i -> new HandlerInvoker.DelegatingHandlerInvoker(i) {
                             @Override
@@ -192,6 +229,8 @@ public class DefaultSocketSession implements SocketSession {
 
                             @NotNull
                             private Object getSocketResponse() {
+                                // Unlike the message type, the context survives interceptors that replace the payload.
+                                m.putContext(SocketRequest.class, request);
                                 try {
                                     Object result = delegate.invoke();
                                     if (result instanceof CompletableFuture<?> future) {
@@ -208,7 +247,7 @@ public class DefaultSocketSession implements SocketSession {
                         }));
     }
 
-    private SocketResponse errorResponse(long requestId, Throwable error) {
+    private static SocketResponse errorResponse(long requestId, Throwable error) {
         Throwable cause = ofNullable(ObjectUtils.unwrapException(error)).orElse(error);
         if (cause instanceof FunctionalException) {
             return SocketResponse.error(requestId, ofNullable(cause.getMessage()).orElse("Request failed"));
@@ -307,16 +346,40 @@ public class DefaultSocketSession implements SocketSession {
 
     @Override
     public CompletableFuture<Void> close(int code, Guarantee guarantee) {
+        // Mark the session closed before sending, so a shutdown in the meantime does not close it again.
+        boolean firstClose = closed.compareAndSet(false, true);
         try {
             if (code < 1000 || code > 4999) {
                 throw new IllegalArgumentException("Invalid code: " + code);
             }
             return sendMessage(Message.asMessage(String.valueOf(code)).addMetadata("function", "close"), guarantee);
         } finally {
-            if (onClose()) {
+            if (firstClose) {
+                failPendingRequests();
                 abortCallback.accept(this, code);
             }
         }
+    }
+
+    /** Handles a message that closes this session. */
+    void onClose(DeserializingMessage message) {
+        ofNullable(message.getIndex()).ifPresent(closeIndex::set);
+        onClose();
+    }
+
+    /**
+     * Returns whether this session was closed before the given message. A consumer that runs behind can still get the
+     * message that opened this session after another consumer handled its close, or while the application closes it.
+     */
+    boolean isClosedBefore(DeserializingMessage message) {
+        if (isOpen()) {
+            return false;
+        }
+        Long index = message.getIndex();
+        return index == null || closeIndex.get() >= 0 && index > closeIndex.get()
+               // a connection is only opened once
+               || openIndex != null && index > openIndex
+                  && WS_OPEN.equals(WebRequest.getMethod(message.getMetadata()));
     }
 
     /**
@@ -324,12 +387,16 @@ public class DefaultSocketSession implements SocketSession {
      */
     public boolean onClose() {
         if (closed.compareAndSet(false, true)) {
-            pendingRequests.values()
-                    .forEach(f -> f.completeExceptionally(
-                            new IllegalStateException("Websocket session %s has closed".formatted(sessionId))));
+            failPendingRequests();
             return true;
         }
         return false;
+    }
+
+    private void failPendingRequests() {
+        pendingRequests.values()
+                .forEach(f -> f.completeExceptionally(
+                        new IllegalStateException("Websocket session %s has closed".formatted(sessionId))));
     }
 
     @Override
