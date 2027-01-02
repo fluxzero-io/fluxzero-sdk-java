@@ -39,13 +39,18 @@ import java.util.function.Predicate;
 import static io.fluxzero.sdk.tracking.IndexUtils.indexForCurrentTime;
 
 public class TestServerScheduleStore implements MessageStore, SchedulingClient {
-    private final TaskScheduler scheduler = new InMemoryTaskScheduler();
+    private final TaskScheduler scheduler;
     @Delegate
     private final InMemoryScheduleStore delegate;
     private volatile Deadline upcomingDeadline;
 
     public TestServerScheduleStore(InMemoryScheduleStore delegate) {
+        this(delegate, new InMemoryTaskScheduler());
+    }
+
+    public TestServerScheduleStore(InMemoryScheduleStore delegate, TaskScheduler scheduler) {
         this.delegate = delegate;
+        this.scheduler = scheduler;
         getBatch(indexForCurrentTime(), 1).stream().findFirst().map(SerializedMessage::getIndex)
                 .ifPresent(this::rescheduleNextDeadline);
     }

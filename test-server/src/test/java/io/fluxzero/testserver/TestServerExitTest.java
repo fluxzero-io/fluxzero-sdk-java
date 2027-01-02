@@ -31,17 +31,27 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TestServerExitTest {
     @Test
     void stoppingEmbeddedServersAllowsTheJvmToExit(@TempDir Path directory) throws Exception {
+        assertProcessExits(directory, "key-value");
+    }
+
+    @Test
+    void lookingUpAMissingScheduleAllowsTheJvmToExit(@TempDir Path directory) throws Exception {
+        assertProcessExits(directory, "scheduling");
+    }
+
+    private static void assertProcessExits(Path directory, String clientType) throws Exception {
         Path output = directory.resolve("server.log");
         Process child = new ProcessBuilder(
                 Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "-cp", System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")),
-                TestServerExitTest.class.getName())
+                TestServerExitTest.class.getName(), clientType)
                 .redirectErrorStream(true).redirectOutput(output.toFile()).start();
         try {
             assertTrue(child.waitFor(15, TimeUnit.SECONDS), "Server process did not exit. " + Files.readString(output));
@@ -58,7 +68,12 @@ class TestServerExitTest {
         var first = TestServer.startServer(address);
         var second = TestServer.startServer(address);
         int port = ((ServerConnector) second.getConnectors()[0]).getLocalPort();
-        openNamespace(port, "other");
+        boolean scheduling = args.length > 0 && "scheduling".equals(args[0]);
+        openNamespace(port, "other", scheduling);
+        if (scheduling) {
+            int firstPort = ((ServerConnector) first.getConnectors()[0]).getLocalPort();
+            openNamespace(firstPort, "other", true);
+        }
         var firstMetrics = TestServer.getMetricsMessageStore(first, "public");
         var metrics = TestServer.getMetricsMessageStore(second, "public");
         var other = TestServer.getMetricsMessageStore(second, "other");
@@ -71,11 +86,24 @@ class TestServerExitTest {
 
         // The second server must still be able to append its own shutdown metric.
         assertEquals(1, metrics.getBatch(0L, 10, true).size());
+        if (scheduling) {
+            openNamespace(port, "other", true);
+        }
         second.stop();
         second.join();
         assertEquals(2, metrics.getBatch(0L, 10, true).size());
         assertTrue(other.getBatch(0L, 10, true).size() > beforeStop);
 
+        if (!scheduling) {
+            verifyRejectedStarts(address);
+        }
+
+        Thread.getAllStackTraces().keySet().stream()
+                .filter(t -> !t.isDaemon() && t != Thread.currentThread())
+                .forEach(t -> System.out.println("Still running after join: " + t.getName()));
+    }
+
+    private static void verifyRejectedStarts(InetSocketAddress address) {
         // A rejected startup gives the caller no server handle to close.
         assertThrows(IllegalArgumentException.class, () ->
                 TestServer.startServer(address, false, ignored -> {}, Duration.ofSeconds(-1)));
@@ -86,18 +114,18 @@ class TestServerExitTest {
         System.setProperty("fluxzero.log.retention", Duration.ofSeconds(Long.MAX_VALUE).toString());
         var failure = assertThrows(CompletionException.class, () -> TestServer.startServer(address));
         assertInstanceOf(DateTimeException.class, failure.getCause());
-
-        Thread.getAllStackTraces().keySet().stream()
-                .filter(t -> !t.isDaemon() && t != Thread.currentThread())
-                .forEach(t -> System.out.println("Still running after join: " + t.getName()));
     }
 
-    private static void openNamespace(int port, String namespace) {
+    private static void openNamespace(int port, String namespace, boolean scheduling) {
         var client = WebSocketClient.newInstance(WebSocketClient.ClientConfig.builder()
                 .runtimeBaseUrl("ws://127.0.0.1:" + port).name("server-exit")
                 .namespace(namespace).disableMetrics(true).build());
         try {
-            client.getKeyValueClient().getValue("missing");
+            if (scheduling) {
+                assertNull(client.getSchedulingClient().getSchedule("missing"));
+            } else {
+                client.getKeyValueClient().getValue("missing");
+            }
         } finally {
             client.shutDown();
         }
