@@ -346,13 +346,16 @@ public class DefaultSocketSession implements SocketSession {
 
     @Override
     public CompletableFuture<Void> close(int code, Guarantee guarantee) {
+        // Mark the session closed before sending, so a shutdown in the meantime does not close it again.
+        boolean firstClose = closed.compareAndSet(false, true);
         try {
             if (code < 1000 || code > 4999) {
                 throw new IllegalArgumentException("Invalid code: " + code);
             }
             return sendMessage(Message.asMessage(String.valueOf(code)).addMetadata("function", "close"), guarantee);
         } finally {
-            if (onClose()) {
+            if (firstClose) {
+                failPendingRequests();
                 abortCallback.accept(this, code);
             }
         }
@@ -384,12 +387,16 @@ public class DefaultSocketSession implements SocketSession {
      */
     public boolean onClose() {
         if (closed.compareAndSet(false, true)) {
-            pendingRequests.values()
-                    .forEach(f -> f.completeExceptionally(
-                            new IllegalStateException("Websocket session %s has closed".formatted(sessionId))));
+            failPendingRequests();
             return true;
         }
         return false;
+    }
+
+    private void failPendingRequests() {
+        pendingRequests.values()
+                .forEach(f -> f.completeExceptionally(
+                        new IllegalStateException("Websocket session %s has closed".formatted(sessionId))));
     }
 
     @Override

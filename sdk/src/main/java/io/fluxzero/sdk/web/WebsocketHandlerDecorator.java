@@ -140,6 +140,11 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
     }
 
     protected DefaultSocketSession getOrCreateSocketSession(HasMessage m) {
+        return getOrCreateSocketSession(m, WS_CLOSE.equals(WebRequest.getMethod(m.getMetadata())));
+    }
+
+    /** @param temporary whether a session that does not exist yet is only created to close the connection */
+    private DefaultSocketSession getOrCreateSocketSession(HasMessage m, boolean temporary) {
         String namespace = m instanceof DeserializingMessage dm ? getConsumerNamespace(dm) : null;
         SessionKey key = new SessionKey(namespace, requireSocketSessionId(m.getMetadata()));
         return openSessions.computeIfAbsent(key, ignored -> {
@@ -151,7 +156,7 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
                                                    webResponseGateway.forNamespace(namespace), taskScheduler,
                                                    this::onAbort);
             session.setOpenIndex(m instanceof DeserializingMessage dm ? dm.getIndex() : null);
-            session.setTemporary(WS_CLOSE.equals(WebRequest.getMethod(m.getMetadata())));
+            session.setTemporary(temporary);
             return session;
         });
     }
@@ -560,12 +565,7 @@ public class WebsocketHandlerDecorator implements HandlerDecorator, ParameterRes
                                     return delegate.invoke(resultCombiner);
                                 } catch (Throwable e) {
                                     try {
-                                        boolean exists = openSessions.containsKey(sessionKey(message));
-                                        var session = getOrCreateSocketSession(message);
-                                        if (!exists) {
-                                            session.setTemporary(true);
-                                        }
-                                        session.close();
+                                        getOrCreateSocketSession(message, true).close();
                                     } catch (Throwable t) {
                                         e.addSuppressed(t);
                                     }

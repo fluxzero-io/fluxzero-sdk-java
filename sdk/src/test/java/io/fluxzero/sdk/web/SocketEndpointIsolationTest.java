@@ -22,6 +22,7 @@ import io.fluxzero.common.MessageType;
 import io.fluxzero.common.Registration;
 import io.fluxzero.common.api.Metadata;
 import io.fluxzero.common.application.SimplePropertySource;
+import io.fluxzero.common.reflection.ReflectionUtils;
 import io.fluxzero.sdk.Fluxzero;
 import io.fluxzero.sdk.common.HasMessage;
 import io.fluxzero.sdk.configuration.ApplicationProperties;
@@ -52,6 +53,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -452,6 +454,70 @@ class SocketEndpointIsolationTest {
         assertEquals(List.of("s1 1001", "s2 1001"), closes.stream().sorted().toList());
         assertEquals(List.of("auction s1 closed 1001 by user-auction", "chat s2 closed 1001 by user-chat"),
                      recorder.take());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void closedConnectionsLeaveNothingToShutDown(Mode mode) {
+        TestFixture fixture = fixture(mode, List.of(Auction.class, Chat.class));
+        List<Integer> tasks = new ArrayList<>();
+        for (String id : List.of("s1", "s2", "s3")) {
+            fixture.givenWebRequest(frame(WS_OPEN, "/auction/a", id))
+                    .givenWebRequest(frame(WS_CLOSE, "/auction/a", id, "1000"));
+            tasks.add(shutdownTasks(fixture.getFluxzero()).size());
+        }
+        assertEquals(1, tasks.stream().distinct().count(), "Shutdown tasks after each connection: " + tasks);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void openRequestFailsAfterTheCloseWasSent(Mode mode) {
+        List<String> closes = new CopyOnWriteArrayList<>();
+        fixture(recordingCloses(closes), mode, List.of(Auction.class))
+                .givenWebRequest(frame(WS_OPEN, "/auction/a", "s1"))
+                .whenExecuting(fc -> {
+                    SocketSession session = recorder.session("s1");
+                    session.sendRequest(new AskName(), Duration.ofSeconds(30))
+                            .whenComplete((name, e) -> session.close(4008));
+                    session.close(4000);
+                }).expectNoErrors();
+        // the client only uses the first close
+        assertEquals(List.of("s1 4000", "s1 4008"), closes);
+    }
+
+    /** The application is still sending the close of one connection in another thread when it shuts down. */
+    @ParameterizedTest
+    @EnumSource
+    @Timeout(30)
+    void shutdownDoesNotRepeatACloseInProgress(Mode mode) {
+        List<String> closes = new CopyOnWriteArrayList<>();
+        FluxzeroBuilder builder = recordingCloses(closes).addDispatchInterceptor((message, type, topic) -> {
+            if ("4000".equals(message.getPayload())) {
+                recorder.gate("closing").complete(null);
+                recorder.gate("shutdown").join();
+            }
+            return message;
+        }, WEBRESPONSE);
+        TestFixture fixture = fixture(builder, mode, List.of(Auction.class))
+                .givenWebRequest(frame(WS_OPEN, "/auction/a", "s1"))
+                .givenWebRequest(frame(WS_OPEN, "/auction/a", "s2"));
+        Fluxzero fluxzero = fixture.getFluxzero();
+        var closing = CompletableFuture.runAsync(
+                () -> fluxzero.execute(fc -> recorder.session("s1").close(4000)));
+        recorder.gate("closing").join();
+        fluxzero.beforeShutdown(() -> recorder.gate("shutdown").complete(null));
+        fluxzero.close(true);
+        closing.join();
+        assertEquals(List.of("s1 4000", "s2 1001"), closes.stream().sorted().toList());
+        assertEquals(List.of("auction s1 closed 4000 by user-auction", "auction s2 closed 1001 by user-auction"),
+                     recorder.take());
+    }
+
+    private static Collection<?> shutdownTasks(Fluxzero fluxzero) {
+        while (!(fluxzero instanceof DefaultFluxzero)) {
+            fluxzero = ReflectionUtils.<Fluxzero>getFieldValue("delegate", fluxzero).orElseThrow();
+        }
+        return ReflectionUtils.<Collection<?>>getFieldValue("cleanupTasks", fluxzero).orElseThrow();
     }
 
     private static FluxzeroBuilder recordingRequests(List<Long> requests) {

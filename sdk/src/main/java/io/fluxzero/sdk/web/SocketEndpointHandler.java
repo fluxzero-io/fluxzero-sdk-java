@@ -15,6 +15,7 @@
 package io.fluxzero.sdk.web;
 
 import io.fluxzero.common.MessageType;
+import io.fluxzero.common.ObjectUtils;
 import io.fluxzero.common.Registration;
 import io.fluxzero.common.TaskScheduler;
 import io.fluxzero.common.api.tracking.ConsumerFilter;
@@ -86,6 +87,9 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
     HandlerMatcher<Object, DeserializingMessage> targetMatcher, wrapperMatcher;
     Map<Object, SocketEndpointWrapper> repository;
     HandlerAssociations associations;
+    /** Whether this handler closes its open connections on shutdown, which is arranged when the first one opens. */
+    @Getter(AccessLevel.NONE)
+    AtomicBoolean closesOnShutdown = new AtomicBoolean();
 
     @Getter(lazy = true)
     SocketEndpoint socketEndpoint = getTypeAnnotation(targetClass, SocketEndpoint.class);
@@ -132,10 +136,15 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
                         log.warn("No sessionId found in message {}", message.getMessageId());
                         return Optional.empty();
                     }
-                    return ofNullable(repository.computeIfAbsent(
-                            sessionId, sId -> !targetMatcher.canHandle(message) ? null : new SocketEndpointWrapper(
-                                    getSocketEndpoint(), new MutableHandler<>(targetClass, targetMatcher, false, null),
-                                    () -> repository.remove(sId))))
+                    return ofNullable(repository.computeIfAbsent(sessionId, sId -> {
+                        if (!targetMatcher.canHandle(message)) {
+                            return null;
+                        }
+                        closeOnShutdown();
+                        return new SocketEndpointWrapper(
+                                getSocketEndpoint(), new MutableHandler<>(targetClass, targetMatcher, false, null),
+                                () -> repository.remove(sId));
+                    }))
                             .flatMap(wrapper -> {
                                 Optional<HandlerInvoker> wrapperInvoker = wrapperMatcher.getInvoker(wrapper, message);
                                 return wrapperInvoker.map(w -> {
@@ -166,6 +175,13 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
                                    || associations.matchesTarget(wrapper.unwrap(), messageAssociations))
                 .flatMap(wrapper -> targetMatcher.getInvoker(wrapper.unwrap(), message).stream());
         return HandlerInvoker.join(concat(targetMatcher.getInvoker(null, message).stream(), wrapperInvokers).toList());
+    }
+
+    private void closeOnShutdown() {
+        // One task for all connections, so a closed connection leaves nothing behind.
+        Fluxzero.getOptionally().filter(fc -> closesOnShutdown.compareAndSet(false, true)).ifPresent(
+                fc -> fc.beforeShutdown(() -> repository.values().forEach(
+                        wrapper -> ObjectUtils.tryRun(wrapper::shutDown))));
     }
 
     @Override
@@ -232,7 +248,6 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
                 closedBefore = !session.isOpen();
                 closed.set(false);
                 targetHandler.onDelete(() -> abort(1000));
-                Fluxzero.getOptionally().ifPresent(fc -> fc.beforeShutdown(() -> abort(1001)));
                 trySchedulePing();
             }
             // A failed request is answered with an error. The connection stays usable, as with a failed future.
@@ -311,6 +326,13 @@ public class SocketEndpointHandler implements Handler<DeserializingMessage> {
         private void release() {
             if (closed.compareAndSet(false, true)) {
                 closeCallback.cancel();
+            }
+        }
+
+        private void shutDown() {
+            // There is no session before the first message. It is already closed if another thread is closing it.
+            if (session != null && session.isOpen()) {
+                abort(1001);
             }
         }
 
